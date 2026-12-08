@@ -333,6 +333,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    */
   dispose(): void {
     this._stopKeepAlive();
+    this._clearAgentSilenceTimer();
     this._flushPendingOutput();
     this._detachRecoveryListeners();
     this._clearImageToast();
@@ -473,6 +474,63 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
+   * Current semantic Agent state inferred from OSC/BEL/stdout signals.
+   */
+  get agentState(): ITerminal.AgentState {
+    return this._agentState;
+  }
+
+  /**
+   * Short one-line summary for the current Agent state, if available.
+   */
+  get agentSummary(): string | null {
+    return this._agentSummary;
+  }
+
+  /**
+   * Signal emitted when the terminal's semantic Agent state changes.
+   */
+  get agentStateChanged(): ISignal<this, ITerminal.IAgentStateChange> {
+    return this._agentStateChanged;
+  }
+
+  /**
+   * Clear transient attention/done badges once the user focuses the pane.
+   */
+  clearAgentAttention(): void {
+    if (
+      this._agentState === 'done' ||
+      this._agentState === 'needs_attention' ||
+      this._agentState === 'error'
+    ) {
+      this._setAgentState('idle', null, 'cleared');
+    }
+  }
+
+  /**
+   * Extract the most recent plain-text lines from the xterm buffer for handoff.
+   */
+  getRecentOutput(maxLines = 80): string {
+    if (!this._isReady || !this._term) {
+      return '';
+    }
+    const buf = this._term.buffer.active;
+    const end = buf.length;
+    const start = Math.max(0, end - maxLines);
+    const lines: string[] = [];
+    for (let i = start; i < end; i++) {
+      const line = buf.getLine(i);
+      if (line) {
+        lines.push(line.translateToString(true));
+      }
+    }
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
+      lines.pop();
+    }
+    return lines.join('\n');
+  }
+
+  /**
    * Set the size of the terminal when attached if dirty.
    */
   protected onAfterAttach(msg: Message): void {
@@ -574,6 +632,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   protected onActivateRequest(msg: Message): void {
     this._term?.focus();
     this._syncSizeIfActive();
+    if (this._agentState === 'done') {
+      this._setAgentState('idle', null, 'viewed');
+    }
   }
 
   private _initialConnection() {
@@ -629,12 +690,59 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         this._setMobileCtrlArmed(false);
       }
       this._syncSizeIfActive();
+      this._lastInputAt = Date.now();
+      if (
+        this._agentState === 'needs_attention' ||
+        this._agentState === 'done' ||
+        this._agentState === 'error'
+      ) {
+        this._setAgentState(
+          payload.includes('\r') || payload.includes('\n') ? 'running' : 'idle',
+          null,
+          'user-input'
+        );
+      }
       this.session.send({
         type: 'stdin',
         content: [payload]
       });
       this._inputSent.emit(payload);
     });
+
+    term.onBell(() => {
+      if (this.isDisposed) {
+        return;
+      }
+      if (!this._isTerminalFocused()) {
+        this._setAgentState(
+          'needs_attention',
+          this._trans.__('Waiting for your attention'),
+          'bell'
+        );
+      }
+    });
+
+    // Capture iTerm2 OSC 9 and rxvt/Ghostty OSC 777 notifications emitted by
+    // Claude Code, Codex, and Gemini CLI when awaiting approval or finished.
+    try {
+      term.parser.registerOscHandler(9, data => {
+        const text = data.replace(/^4;[^;]*;?/, '').trim();
+        if (text && !/^[\d;]+$/.test(text)) {
+          this._setAgentState('needs_attention', text.slice(0, 96), 'osc9');
+        }
+        return false;
+      });
+      term.parser.registerOscHandler(777, data => {
+        const parts = data.split(';');
+        const msg = parts.slice(1).join(' — ').trim();
+        if (msg) {
+          this._setAgentState('needs_attention', msg.slice(0, 96), 'osc777');
+        }
+        return false;
+      });
+    } catch {
+      // Ignore if xterm parser is unavailable in test mocks.
+    }
 
     term.onTitleChange((title: string) => {
       this._shellTitle = title;
@@ -763,7 +871,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     switch (msg.type) {
       case 'stdout':
         if (msg.content) {
-          this._enqueueOutput(msg.content[0] as string);
+          const chunk = msg.content[0] as string;
+          this._enqueueOutput(chunk);
+          this._observeStdoutForAgentState(chunk);
         }
         break;
       case 'disconnect':
@@ -1637,7 +1747,171 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _trans: TranslationBundle;
   private _themeChanged = new Signal<this, void>(this);
   private _escapeHintRequested = new Signal<this, void>(this);
+  private _clearAgentSilenceTimer(): void {
+    if (this._agentSilenceTimer !== null) {
+      window.clearTimeout(this._agentSilenceTimer);
+      this._agentSilenceTimer = null;
+    }
+  }
+
+  private _setAgentState(
+    state: ITerminal.AgentState,
+    summary: string | null,
+    reason: string
+  ): void {
+    if (this._agentState === state && this._agentSummary === summary) {
+      return;
+    }
+    this._agentState = state;
+    this._agentSummary = summary;
+    if (state === 'running') {
+      if (this._agentRunningSince === 0) {
+        this._agentRunningSince = Date.now();
+      }
+    } else if (state === 'idle' || state === 'done') {
+      this._agentRunningSince = 0;
+    }
+    this._agentStateChanged.emit({ state, summary, reason });
+  }
+
+  private _stripAnsi(input: string): string {
+    let out = '';
+    let i = 0;
+    while (i < input.length) {
+      const code = input.charCodeAt(i);
+      if (code === 27) {
+        const next = input.charCodeAt(i + 1);
+        if (next === 91) {
+          // CSI: ESC [ ... final byte 0x40..0x7E
+          i += 2;
+          while (i < input.length) {
+            const c = input.charCodeAt(i);
+            i += 1;
+            if (c >= 64 && c <= 126) {
+              break;
+            }
+          }
+          continue;
+        }
+        if (next === 93) {
+          // OSC: ESC ] ... BEL or ST (ESC \)
+          i += 2;
+          while (i < input.length) {
+            const c = input.charCodeAt(i);
+            if (c === 7) {
+              i += 1;
+              break;
+            }
+            if (c === 27 && input.charCodeAt(i + 1) === 92) {
+              i += 2;
+              break;
+            }
+            i += 1;
+          }
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      out += input[i];
+      i += 1;
+    }
+    return out;
+  }
+
+  private _observeStdoutForAgentState(chunk: string): void {
+    if (!chunk || this.isDisposed) {
+      return;
+    }
+    const plain = this._stripAnsi(chunk).replace(/\r/g, '\n');
+
+    if (plain.trim().length > 0) {
+      this._recentPlainTail = (this._recentPlainTail + plain).slice(-1400);
+    }
+
+    const now = Date.now();
+    // Ignore tiny immediate keystroke echoes right after typing.
+    const isEcho = now - this._lastInputAt < 200 && plain.length <= 4;
+    if (
+      !isEcho &&
+      plain.trim().length >= 3 &&
+      this._agentState !== 'needs_attention'
+    ) {
+      if (this._agentRunningSince === 0) {
+        this._agentRunningSince = now;
+      }
+      if (this._agentState !== 'running') {
+        this._setAgentState('running', null, 'stdout');
+      }
+    }
+
+    this._clearAgentSilenceTimer();
+    this._agentSilenceTimer = window.setTimeout(() => {
+      this._agentSilenceTimer = null;
+      this._evaluateAgentSilence();
+    }, 1800);
+  }
+
+  private _evaluateAgentSilence(): void {
+    if (this.isDisposed) {
+      return;
+    }
+    const lines = this._recentPlainTail
+      .split('\n')
+      .map(ln => ln.trim())
+      .filter(ln => ln.length > 0);
+    const tailLines = lines.slice(-6);
+    const tailText = tailLines.join('\n');
+    const lastLine = tailLines[tailLines.length - 1] ?? '';
+
+    const needsApproval =
+      /do you want to|allow once|always allow|approve|waiting for (?:user|approval|input)|press enter|\[y\/n\]|\(y\/n\)|y\/n\?|yes, allow/i.test(
+        tailText
+      );
+    if (needsApproval) {
+      this._setAgentState(
+        'needs_attention',
+        lastLine.slice(0, 72) || this._trans.__('Waiting for approval'),
+        'prompt-heuristic'
+      );
+      return;
+    }
+
+    const runMs =
+      this._agentRunningSince > 0 ? Date.now() - this._agentRunningSince : 0;
+    const looksLikeError =
+      /traceback \(most recent|fatal:|unhandled exception|command not found|exit code [1-9]/i.test(
+        tailText
+      );
+    if (looksLikeError && runMs >= 800 && !this._isTerminalFocused()) {
+      this._setAgentState(
+        'error',
+        lastLine.slice(0, 72) || this._trans.__('Command error'),
+        'error-heuristic'
+      );
+      return;
+    }
+
+    const looksLikeShellPrompt = /[$#❯➜»>]\s*$/.test(lastLine);
+    if (looksLikeShellPrompt && runMs >= 2200) {
+      this._setAgentState(
+        this._isTerminalFocused() ? 'idle' : 'done',
+        this._isTerminalFocused() ? null : this._trans.__('Finished'),
+        'prompt-return'
+      );
+    }
+  }
+
   private _inputSent = new Signal<this, string>(this);
+  private _agentStateChanged = new Signal<this, ITerminal.IAgentStateChange>(
+    this
+  );
+  private _agentState: ITerminal.AgentState = 'idle';
+  private _agentSummary: string | null = null;
+  private _agentRunningSince = 0;
+  private _lastInputAt = 0;
+  private _recentPlainTail = '';
+  private _agentSilenceTimer: number | null = null;
   private _escapePressedOnce = false;
   private _escapeResetTimer: number | null = null;
   private _keepAliveTimer: number | null = null;

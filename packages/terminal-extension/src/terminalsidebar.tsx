@@ -70,11 +70,31 @@ export type TerminalSplitMode =
 export type TerminalTilePreset = '1x2' | '2x1' | '1+2' | '2x2';
 
 /**
+ * Built-in multi-Agent Space layout recipes.
+ */
+export type TerminalRecipeId = 'agent-trio' | 'dev-watch' | 'dual-review';
+
+/**
+ * Combined semantic Agent state and live git telemetry for a terminal session.
+ */
+export interface IAgentDisplayInfo {
+  state: ITerminal.AgentState;
+  summary: string | null;
+  foregroundProcess: string | null;
+  cwd: string | null;
+  branch?: string;
+  added?: number;
+  deleted?: number;
+  isWorktree?: boolean;
+}
+
+/**
  * Callbacks linking the Arc-style terminal sidebar to JupyterLab commands and widgets.
  */
 export interface ITerminalSidebarActions {
   isAvailable: () => boolean;
   getStatus: (name: string) => TerminalStatus;
+  getAgentInfo?: (name: string) => IAgentDisplayInfo;
   getPreferences: () => ITerminalPreferences;
   setPreference: <K extends keyof ITerminalPreferences>(
     key: K,
@@ -85,6 +105,13 @@ export interface ITerminalSidebarActions {
     groupId?: string | null,
     splitMode?: TerminalSplitMode
   ) => Promise<void>;
+  createWorktreeTerminal?: (groupId?: string | null) => Promise<void>;
+  openGitDiff?: (name?: string) => Promise<void>;
+  jumpNextAttention?: () => void;
+  emergencyStopAll?: (groupId?: string | null) => void;
+  handoffToPane?: (sourceName: string) => Promise<void>;
+  launchRecipe?: (recipe: TerminalRecipeId) => Promise<void>;
+  requestBrowserNotifications?: () => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
   toggleZoomPane: () => void;
@@ -562,13 +589,32 @@ function TerminalSidebarComponent({
     groupId?: string
   ) => {
     const status = actions.getStatus(name);
+    const agentInfo = actions.getAgentInfo?.(name);
+    const agentState = agentInfo?.state ?? 'idle';
     const displayTitle = model.getDisplayTitle(name);
     const customTitle = model.getCustomTitle(name);
     const shellTitle = model.getShellTitle(name);
+    const gitLabel =
+      agentInfo?.branch &&
+      ((agentInfo.added ?? 0) > 0 || (agentInfo.deleted ?? 0) > 0)
+        ? `${agentInfo.branch} +${agentInfo.added ?? 0} -${agentInfo.deleted ?? 0}`
+        : (agentInfo?.branch ?? '');
+    const metaLabel =
+      agentInfo?.summary ||
+      (agentState === 'needs_attention'
+        ? trans.__('waiting')
+        : agentState === 'done'
+          ? trans.__('done')
+          : agentState === 'error'
+            ? trans.__('error')
+            : agentInfo?.foregroundProcess
+              ? agentInfo.foregroundProcess
+              : gitLabel || `#${name}`);
     const subtitle =
-      customTitle && shellTitle && shellTitle !== customTitle
+      agentInfo?.summary ??
+      (customTitle && shellTitle && shellTitle !== customTitle
         ? shellTitle
-        : `#${name}`;
+        : gitLabel || `#${name}`);
     const isEditing = editingTerminal === name;
     const isDragging =
       dragPayload?.kind === 'terminal' && dragPayload.name === name;
@@ -693,7 +739,13 @@ function TerminalSidebarComponent({
         )}
       >
         <span
-          className={`jp-TerminalSidebar-statusDot jp-mod-${status}`}
+          className={[
+            'jp-TerminalSidebar-statusDot',
+            `jp-mod-${status}`,
+            agentState !== 'idle' ? `jp-mod-agent-${agentState}` : ''
+          ]
+            .filter(Boolean)
+            .join(' ')}
           aria-hidden="true"
         />
         <span className="jp-TerminalSidebar-itemIcon" aria-hidden="true">
@@ -725,7 +777,18 @@ function TerminalSidebarComponent({
         ) : (
           <span className="jp-TerminalSidebar-itemText">
             <span className="jp-TerminalSidebar-itemTitle">{displayTitle}</span>
-            <span className="jp-TerminalSidebar-itemMeta">{`#${name}`}</span>
+            <span
+              className={[
+                'jp-TerminalSidebar-itemMeta',
+                agentState === 'needs_attention' ? 'jp-mod-attention' : '',
+                agentState === 'error' ? 'jp-mod-error' : '',
+                agentState === 'done' ? 'jp-mod-done' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {metaLabel}
+            </span>
           </span>
         )}
 
@@ -1030,6 +1093,32 @@ function TerminalSidebarComponent({
           >
             {trans.__('Break Pane to Full Tab')}
           </button>
+          {actions.openGitDiff && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.openGitDiff?.(name);
+              }}
+            >
+              {trans.__('Open Visual Git Diff')}
+            </button>
+          )}
+          {actions.handoffToPane && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.handoffToPane?.(name);
+              }}
+            >
+              {trans.__('Send Output to Another Pane…')}
+            </button>
+          )}
           <div className="jp-TerminalSidebar-menuDivider" />
           <button
             type="button"
@@ -1534,6 +1623,110 @@ function TerminalSidebarComponent({
               ? trans.__('Restore Split Grid (⌘⇧↵)')
               : trans.__('Zoom Active Pane (⌘⇧↵)')}
           </button>
+          <div className="jp-TerminalSidebar-splitSectionLabel">
+            {trans.__('Git Worktree & Orchestration')}
+          </div>
+          <div className="jp-TerminalSidebar-splitPresetGrid">
+            {actions.createWorktreeTerminal && (
+              <button
+                type="button"
+                className="jp-TerminalSidebar-splitActionBtn"
+                onClick={() => {
+                  setShowSplitMenu(false);
+                  void actions.createWorktreeTerminal?.(null);
+                }}
+              >
+                {trans.__('+ Git Worktree')}
+              </button>
+            )}
+            {actions.openGitDiff && (
+              <button
+                type="button"
+                className="jp-TerminalSidebar-splitActionBtn"
+                onClick={() => {
+                  setShowSplitMenu(false);
+                  void actions.openGitDiff?.();
+                }}
+              >
+                {trans.__('Visual Git Diff')}
+              </button>
+            )}
+            {actions.emergencyStopAll && (
+              <button
+                type="button"
+                className="jp-TerminalSidebar-splitActionBtn jp-mod-danger"
+                title={trans.__(
+                  'Send Ctrl+C to all visible terminals to halt runaway loops'
+                )}
+                onClick={() => {
+                  setShowSplitMenu(false);
+                  actions.emergencyStopAll?.(null);
+                }}
+              >
+                {trans.__('Stop All (^C)')}
+              </button>
+            )}
+            {actions.requestBrowserNotifications && (
+              <button
+                type="button"
+                className="jp-TerminalSidebar-splitActionBtn"
+                title={trans.__(
+                  'Enable OS browser notifications when an Agent waits for approval'
+                )}
+                onClick={() => {
+                  void actions.requestBrowserNotifications?.();
+                }}
+              >
+                {trans.__('OS Alerts')}
+              </button>
+            )}
+          </div>
+          {actions.launchRecipe && (
+            <>
+              <div className="jp-TerminalSidebar-splitSectionLabel">
+                {trans.__('Space Recipes')}
+              </div>
+              <div className="jp-TerminalSidebar-splitPresetGrid">
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitPresetBtn"
+                  title={trans.__(
+                    'Create 1 Lead pane + 2 isolated Git Worktree coding panes'
+                  )}
+                  onClick={() => {
+                    setShowSplitMenu(false);
+                    void actions.launchRecipe?.('agent-trio');
+                  }}
+                >
+                  {trans.__('Agent Trio (Worktrees)')}
+                </button>
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitPresetBtn"
+                  title={trans.__('Create a 2×2 Agents + Tests + Logs grid')}
+                  onClick={() => {
+                    setShowSplitMenu(false);
+                    void actions.launchRecipe?.('dev-watch');
+                  }}
+                >
+                  {trans.__('Dev + Watch (2×2)')}
+                </button>
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitPresetBtn"
+                  title={trans.__(
+                    'Create side-by-side Claude + Codex review panes'
+                  )}
+                  onClick={() => {
+                    setShowSplitMenu(false);
+                    void actions.launchRecipe?.('dual-review');
+                  }}
+                >
+                  {trans.__('Dual Review (1×2)')}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1808,6 +2001,53 @@ function TerminalSidebarComponent({
           )}
         </div>
       </div>
+
+      {/* Needs-Attention Jump Banner */}
+      {(() => {
+        if (!actions.getAgentInfo || !actions.jumpNextAttention) {
+          return null;
+        }
+        const allNames = model.getAllTerminalNames();
+        let waitingCount = 0;
+        let errorCount = 0;
+        for (const tName of allNames) {
+          const st = actions.getAgentInfo(tName).state;
+          if (st === 'needs_attention') {
+            waitingCount += 1;
+          } else if (st === 'error') {
+            errorCount += 1;
+          }
+        }
+        const totalAlerts = waitingCount + errorCount;
+        if (totalAlerts === 0) {
+          return null;
+        }
+        const label =
+          waitingCount > 0 && errorCount > 0
+            ? trans.__('%1 waiting · %2 error', waitingCount, errorCount)
+            : waitingCount > 0
+              ? trans.__('%1 waiting for approval', waitingCount)
+              : trans.__('%1 terminal error', errorCount);
+        return (
+          <button
+            type="button"
+            className={[
+              'jp-TerminalSidebar-attentionBanner',
+              waitingCount === 0 && errorCount > 0 ? 'jp-mod-error' : ''
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            onClick={() => actions.jumpNextAttention?.()}
+            title={trans.__('Jump to next Agent needing attention (⌥⌘A)')}
+          >
+            <span className="jp-TerminalSidebar-attentionDot" />
+            <span className="jp-TerminalSidebar-attentionText">{label}</span>
+            <span className="jp-TerminalSidebar-attentionCta">
+              {trans.__('Jump ⌥⌘A')}
+            </span>
+          </button>
+        );
+      })()}
 
       {/* Inline New Group Creator */}
       {creatingGroup && (

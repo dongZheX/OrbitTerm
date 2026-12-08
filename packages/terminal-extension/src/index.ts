@@ -16,6 +16,7 @@ import {
   InputDialog,
   IThemeManager,
   MainAreaWidget,
+  Notification,
   showErrorMessage,
   WidgetTracker
 } from '@jupyterlab/apputils';
@@ -56,13 +57,23 @@ import { DockPanel, Menu, Widget } from '@lumino/widgets';
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { TerminalSearchProvider } from './searchprovider';
 import type {
+  IAgentDisplayInfo,
   ITerminalPreferences,
+  TerminalRecipeId,
   TerminalSplitMode,
   TerminalStatus,
   TerminalTilePreset
 } from './terminalsidebar';
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { TerminalSidebarWidget } from './terminalsidebar';
+import type { IServerTerminalTelemetry } from './agentapi';
+import {
+  createGitWorktree,
+  fetchTerminalTelemetry,
+  fetchUiActions,
+  postTerminalStatus
+} from './agentapi';
+import { SystemStatusWidget } from './systemstatus';
 
 /**
  * The command IDs used by the terminal plugin.
@@ -141,6 +152,18 @@ namespace CommandIDs {
   export const focusPaneUp = 'terminal:focus-pane-up';
 
   export const focusPaneDown = 'terminal:focus-pane-down';
+
+  export const jumpNextAttention = 'terminal:jump-next-attention';
+
+  export const createWorktree = 'terminal:create-worktree';
+
+  export const openGitDiff = 'terminal:open-git-diff';
+
+  export const emergencyStopAll = 'terminal:emergency-stop-all';
+
+  export const handoffContext = 'terminal:handoff-context';
+
+  export const launchRecipe = 'terminal:launch-recipe';
 }
 
 /**
@@ -289,6 +312,22 @@ function activate(
       isActive: () => escapeHintStatus.model.isActive,
       activeStateChanged: escapeHintStatus.model.stateChanged
     });
+
+    const systemStatus = new SystemStatusWidget(
+      serviceManager.serverSettings,
+      () => {
+        void commands.execute(CommandIDs.jumpNextAttention);
+      },
+      translator
+    );
+    statusBar.registerStatusItem(
+      '@jupyterlab/terminal-extension:system-status',
+      {
+        item: systemStatus,
+        align: 'left',
+        rank: 10
+      }
+    );
   }
 
   // If server terminals are unavailable, still show the sidebar with a clear
@@ -505,6 +544,383 @@ function activate(
   let savedZoomLayout: DockPanel.ILayoutConfig | null = null;
   let observedDock: DockPanel | null = null;
   let headerSyncQueued = false;
+  const serverTelemetry = new Map<string, IServerTerminalTelemetry>();
+  const lastAlertedStamp = new Map<string, number>();
+
+  const getAgentInfo = (name: string): IAgentDisplayInfo => {
+    const widget = tracker.find(w => w.content.session.name === name);
+    const telem = serverTelemetry.get(name);
+    const localState = widget?.content.agentState ?? 'idle';
+    const localSummary = widget?.content.agentSummary ?? null;
+    const hook = telem?.hook ?? null;
+
+    // Prefer explicit Agent hook state when fresh, otherwise combine local
+    // OSC/BEL/stdout heuristics with live foreground child process detection.
+    let state: ITerminal.AgentState = localState;
+    let summary: string | null = localSummary;
+    if (hook && hook.state !== 'idle') {
+      state = hook.state;
+      summary = hook.summary || localSummary;
+    } else if (state === 'idle' && telem?.hasActiveChild) {
+      state = 'running';
+    }
+
+    return {
+      state,
+      summary,
+      foregroundProcess: telem?.foregroundProcess ?? null,
+      cwd: telem?.cwd ?? null,
+      branch: telem?.git?.isRepo ? telem.git.branch : undefined,
+      added: telem?.git?.isRepo ? telem.git.added : undefined,
+      deleted: telem?.git?.isRepo ? telem.git.deleted : undefined,
+      isWorktree: telem?.git?.isRepo ? telem.git.isWorktree : undefined
+    };
+  };
+
+  const broadcastAgentSummary = (): void => {
+    const names = workspaceModel.getAllTerminalNames();
+    let running = 0;
+    let waiting = 0;
+    let error = 0;
+    let done = 0;
+    for (const n of names) {
+      const st = getAgentInfo(n).state;
+      if (st === 'running') {
+        running += 1;
+      } else if (st === 'needs_attention') {
+        waiting += 1;
+      } else if (st === 'error') {
+        error += 1;
+      } else if (st === 'done') {
+        done += 1;
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('jlab-agent-summary', {
+        detail: { total: names.length, running, waiting, error, done }
+      })
+    );
+    const sideTab = document.querySelector(
+      '.lm-TabBar-tab[data-id="jp-terminal-sidebar"]'
+    );
+    if (sideTab) {
+      const alertCount = waiting + error;
+      sideTab.classList.toggle('jp-mod-has-attention', alertCount > 0);
+      if (alertCount > 0) {
+        sideTab.setAttribute('data-attention-count', String(alertCount));
+      } else {
+        sideTab.removeAttribute('data-attention-count');
+      }
+    }
+  };
+
+  const notifyNeedsAttention = (
+    name: string,
+    summary: string | null,
+    isError: boolean
+  ): void => {
+    const now = Date.now();
+    const prev = lastAlertedStamp.get(name) ?? 0;
+    if (now - prev < 8000) {
+      return;
+    }
+    lastAlertedStamp.set(name, now);
+    const title = workspaceModel.getDisplayTitle(name);
+    const body =
+      summary ||
+      (isError
+        ? trans.__('Terminal reported an error')
+        : trans.__('Waiting for your approval or input'));
+
+    Notification.emit(
+      `${title}: ${body}`,
+      isError ? 'error' : 'warning',
+      {
+        autoClose: 7000,
+        actions: [
+          {
+            label: trans.__('Jump'),
+            callback: () => {
+              void openOrCreateTerminalWidget(name, 'tab-after');
+            }
+          }
+        ]
+      }
+    );
+
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      window.Notification.permission === 'granted' &&
+      (document.hidden || !document.hasFocus())
+    ) {
+      try {
+        const n = new window.Notification(`${title}`, { body });
+        n.onclick = () => {
+          window.focus();
+          void openOrCreateTerminalWidget(name, 'tab-after');
+        };
+      } catch {
+        // Ignore OS notification errors.
+      }
+    }
+  };
+
+  const requestBrowserNotifications = async (): Promise<void> => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      Notification.info(
+        trans.__('Browser notifications are not supported in this browser.'),
+        { autoClose: 3500 }
+      );
+      return;
+    }
+    const perm = await window.Notification.requestPermission();
+    if (perm === 'granted') {
+      Notification.success(
+        trans.__('OS alerts enabled for Agent approvals & errors.'),
+        { autoClose: 3000 }
+      );
+    } else {
+      Notification.warning(
+        trans.__('Browser notification permission was not granted.'),
+        { autoClose: 3500 }
+      );
+    }
+  };
+
+  const jumpNextAttention = (): void => {
+    const names = workspaceModel.getAllTerminalNames();
+    const priority = names.filter(n => {
+      const st = getAgentInfo(n).state;
+      return st === 'needs_attention' || st === 'error';
+    });
+    const fallbackDone = names.filter(n => getAgentInfo(n).state === 'done');
+    const candidates = priority.length > 0 ? priority : fallbackDone;
+    if (candidates.length === 0) {
+      Notification.info(trans.__('No Agents waiting for attention.'), {
+        autoClose: 2200
+      });
+      return;
+    }
+    const activeName = tracker.currentWidget?.content.session.name;
+    const idx = activeName ? candidates.indexOf(activeName) : -1;
+    const nextName = candidates[(idx + 1) % candidates.length];
+    void openOrCreateTerminalWidget(nextName, 'tab-after');
+  };
+
+  const openGitDiffForTerminal = async (name?: string): Promise<void> => {
+    const { VisualDiffWidget } = await import('./diffviewer');
+    const targetName = name ?? tracker.currentWidget?.content.session.name;
+    const cwd =
+      (targetName ? serverTelemetry.get(targetName)?.cwd : null) ?? '';
+    const diffWidget = new VisualDiffWidget(
+      cwd,
+      serviceManager.serverSettings,
+      translator
+    );
+    const refWidget =
+      (targetName ? findTerminalWidget(targetName) : null) ??
+      tracker.currentWidget ??
+      app.shell.currentWidget;
+    app.shell.add(diffWidget, 'main', {
+      mode: refWidget ? 'split-right' : 'tab-after',
+      ref: refWidget?.id
+    });
+    app.shell.activateById(diffWidget.id);
+  };
+
+  const createWorktreeTerminal = async (
+    groupId?: string | null,
+    explicitBranch?: string,
+    splitMode?: TerminalSplitMode
+  ): Promise<MainAreaWidget<ITerminal.ITerminal> | undefined> => {
+    let branch = explicitBranch?.trim() ?? '';
+    if (!branch) {
+      const result = await InputDialog.getText({
+        title: trans.__('New Terminal in Git Worktree'),
+        label: trans.__('Branch name (creates isolated worktree folder):'),
+        placeholder: trans.__('feat/agent-task'),
+        text: `agent/${new Date().toISOString().slice(11, 16).replace(':', '')}`
+      });
+      if (!result.button.accept || !result.value?.trim()) {
+        return undefined;
+      }
+      branch = result.value.trim();
+    }
+
+    const activeName = tracker.currentWidget?.content.session.name;
+    const baseCwd =
+      (activeName ? serverTelemetry.get(activeName)?.cwd : undefined) ??
+      undefined;
+    try {
+      const wt = await createGitWorktree(
+        serviceManager.serverSettings,
+        branch,
+        baseCwd
+      );
+      if (groupId !== undefined) {
+        workspaceModel.setPendingGroup(groupId);
+      }
+      const refWidget = tracker.currentWidget ?? app.shell.currentWidget;
+      const widget = (await commands.execute(CommandIDs.createNew, {
+        cwd: wt.path,
+        ...(splitMode ? { mode: splitMode } : {}),
+        ...(splitMode && refWidget ? { ref: refWidget.id } : {})
+      })) as MainAreaWidget<ITerminal.ITerminal> | undefined;
+      if (widget) {
+        const termName = widget.content.session.name;
+        workspaceModel.renameTerminal(termName, branch);
+        Notification.success(
+          trans.__('Created isolated worktree "%1" at %2', branch, wt.path),
+          { autoClose: 4000 }
+        );
+      }
+      return widget;
+    } catch (err) {
+      void showErrorMessage(
+        trans.__('Failed to Create Git Worktree'),
+        err instanceof Error ? err.message : String(err)
+      );
+      return undefined;
+    }
+  };
+
+  const emergencyStopAll = (groupId?: string | null): void => {
+    const targets: MainAreaWidget<ITerminal.ITerminal>[] = [];
+    if (groupId) {
+      const group = workspaceModel.groups.find(g => g.id === groupId);
+      for (const n of group?.terminalNames ?? []) {
+        const w = findTerminalWidget(n);
+        if (w && !w.isDisposed) {
+          targets.push(w);
+        }
+      }
+    } else {
+      targets.push(...getVisibleTerminalPanes());
+    }
+    for (const w of targets) {
+      w.content.session.send({ type: 'stdin', content: ['\x03'] });
+    }
+    Notification.warning(
+      trans.__('Sent Ctrl+C emergency stop to %1 terminal(s).', targets.length),
+      { autoClose: 3000 }
+    );
+  };
+
+  const handoffToPane = async (sourceName?: string): Promise<void> => {
+    const srcName = sourceName ?? tracker.currentWidget?.content.session.name;
+    if (!srcName) {
+      return;
+    }
+    const srcWidget = findTerminalWidget(srcName);
+    const otherNames = workspaceModel
+      .getAllTerminalNames()
+      .filter(n => n !== srcName);
+    if (otherNames.length === 0) {
+      Notification.info(
+        trans.__('Open at least two terminals to hand off context.'),
+        { autoClose: 3000 }
+      );
+      return;
+    }
+    const labels = otherNames.map(
+      n => `${workspaceModel.getDisplayTitle(n)} (#${n})`
+    );
+    const picked = await InputDialog.getItem({
+      title: trans.__('Send Output Context to Another Pane'),
+      label: trans.__('Target terminal pane:'),
+      items: labels
+    });
+    if (!picked.button.accept || !picked.value) {
+      return;
+    }
+    const idx = labels.indexOf(picked.value);
+    const targetName = otherNames[idx];
+    if (!targetName) {
+      return;
+    }
+    const snippet = srcWidget?.content.getRecentOutput?.(60) ?? '';
+    if (!snippet.trim()) {
+      Notification.warning(trans.__('Source terminal has no recent output.'), {
+        autoClose: 2500
+      });
+      return;
+    }
+    const targetWidget = await openOrCreateTerminalWidget(
+      targetName,
+      'tab-after'
+    );
+    if (targetWidget && !targetWidget.isDisposed) {
+      const header = `# Context from ${workspaceModel.getDisplayTitle(srcName)}:\n`;
+      targetWidget.content.paste(`${header}${snippet}\n`);
+      targetWidget.content.activate();
+      Notification.success(
+        trans.__(
+          'Sent %1 lines to %2',
+          snippet.split('\n').length,
+          workspaceModel.getDisplayTitle(targetName)
+        ),
+        { autoClose: 2500 }
+      );
+    }
+  };
+
+  const launchRecipe = async (recipe: TerminalRecipeId): Promise<void> => {
+    ensureUnzoomed();
+    const suffix = new Date().toISOString().slice(11, 16).replace(':', '');
+    if (recipe === 'agent-trio') {
+      const group = workspaceModel.createGroup(`Agents ${suffix}`, 'violet');
+      workspaceModel.setPendingGroup(group.id);
+      const lead = (await commands.execute(CommandIDs.createNew)) as
+        | MainAreaWidget<ITerminal.ITerminal>
+        | undefined;
+      if (lead) {
+        workspaceModel.renameTerminal(lead.content.session.name, 'Lead Agent');
+      }
+      const wt1 = await createWorktreeTerminal(
+        group.id,
+        `agent/coder-1-${suffix}`,
+        'split-right'
+      );
+      if (wt1) {
+        workspaceModel.renameTerminal(wt1.content.session.name, 'Coder 1');
+      }
+      const wt2 = await createWorktreeTerminal(
+        group.id,
+        `agent/coder-2-${suffix}`,
+        'split-bottom'
+      );
+      if (wt2) {
+        workspaceModel.renameTerminal(wt2.content.session.name, 'Coder 2');
+      }
+      await tileGroupTerminals(group.id);
+    } else if (recipe === 'dev-watch') {
+      const group = workspaceModel.createGroup(`Dev ${suffix}`, 'teal');
+      const titles = ['Agent 1', 'Agent 2', 'Tests', 'Logs'];
+      for (const title of titles) {
+        workspaceModel.setPendingGroup(group.id);
+        const w = (await commands.execute(CommandIDs.createNew)) as
+          | MainAreaWidget<ITerminal.ITerminal>
+          | undefined;
+        if (w) {
+          workspaceModel.renameTerminal(w.content.session.name, title);
+        }
+      }
+      await tileGroupTerminals(group.id);
+    } else {
+      const group = workspaceModel.createGroup(`Review ${suffix}`, 'indigo');
+      for (const title of ['Builder (Claude)', 'Reviewer (Codex)']) {
+        workspaceModel.setPendingGroup(group.id);
+        const w = (await commands.execute(CommandIDs.createNew)) as
+          | MainAreaWidget<ITerminal.ITerminal>
+          | undefined;
+        if (w) {
+          workspaceModel.renameTerminal(w.content.session.name, title);
+        }
+      }
+      await tileGroupTerminals(group.id);
+    }
+  };
 
   const scheduleMinimalTabSync = () => {
     if (headerSyncQueued) {
@@ -569,11 +985,18 @@ function activate(
 
     tracker.forEach(widget => {
       const isFocused = current === widget;
+      const tName = widget.content.session.name;
+      const agent = getAgentInfo(tName);
       widget.toggleClass('jp-Terminal-paneFocused', isFocused);
       widget.toggleClass(
         'jp-Terminal-paneUnfocused',
         visibleCount > 1 && !isFocused
       );
+      widget.toggleClass(
+        'jp-Terminal-paneAttention',
+        agent.state === 'needs_attention'
+      );
+      widget.toggleClass('jp-Terminal-paneError', agent.state === 'error');
       widget.toggleClass(
         'jp-Terminal-paneSynced',
         syncPanesEnabled && widget.isVisible
@@ -585,13 +1008,15 @@ function activate(
             showSidebarBtn: isFullscreen && widget === topLeftPane,
             showZoomBtn: visibleCount > 1 || zoomed,
             isZoomed: zoomed,
-            showFocusDot: visibleCount > 1
+            showFocusDot: visibleCount > 1,
+            agent
           });
         }
       }
       widget.contentHeader.update();
       widget.update();
     });
+    broadcastAgentSummary();
   };
 
   window.addEventListener('resize', scheduleMinimalTabSync);
@@ -1281,6 +1706,16 @@ function activate(
     {
       isAvailable: () => true,
       getStatus: getTerminalStatus,
+      getAgentInfo,
+      createWorktreeTerminal: async (groupId?: string | null) => {
+        await createWorktreeTerminal(groupId);
+      },
+      openGitDiff: openGitDiffForTerminal,
+      jumpNextAttention,
+      emergencyStopAll,
+      handoffToPane,
+      launchRecipe,
+      requestBrowserNotifications,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
         confirmBeforeClose,
@@ -1482,6 +1917,190 @@ function activate(
     }
   );
 
+  // Register Agentic orchestration, Git Worktree, Visual Diff, and Attention Routing commands.
+  commands.addCommand(CommandIDs.jumpNextAttention, {
+    label: trans.__('Jump to Next Agent Needing Attention'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: () => {
+      jumpNextAttention();
+    }
+  });
+  commands.addCommand(CommandIDs.createWorktree, {
+    label: trans.__('New Terminal in Git Worktree…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await createWorktreeTerminal(null);
+    }
+  });
+  commands.addCommand(CommandIDs.openGitDiff, {
+    label: trans.__('Open Visual Git Diff'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openGitDiffForTerminal();
+    }
+  });
+  commands.addCommand(CommandIDs.emergencyStopAll, {
+    label: trans.__('Emergency Stop All Visible Terminals (^C)'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: () => {
+      emergencyStopAll(null);
+    }
+  });
+  commands.addCommand(CommandIDs.handoffContext, {
+    label: trans.__('Send Terminal Output to Another Pane…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await handoffToPane();
+    }
+  });
+  commands.addCommand(CommandIDs.launchRecipe, {
+    label: trans.__('Launch Multi-Agent Space Recipe…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      const items = [
+        trans.__('Agent Trio (1 Lead + 2 Git Worktrees)'),
+        trans.__('Dev + Watch (2×2 Grid)'),
+        trans.__('Dual Review (Claude + Codex)')
+      ];
+      const picked = await InputDialog.getItem({
+        title: trans.__('Launch Agent Space Recipe'),
+        label: trans.__('Choose a multi-pane workspace recipe:'),
+        items
+      });
+      if (!picked.button.accept || !picked.value) {
+        return;
+      }
+      const idx = items.indexOf(picked.value);
+      const map: TerminalRecipeId[] = [
+        'agent-trio',
+        'dev-watch',
+        'dual-review'
+      ];
+      await launchRecipe(map[idx] ?? 'agent-trio');
+    }
+  });
+
+  if (palette) {
+    const agenticCategory = trans.__('Terminal');
+    for (const id of [
+      CommandIDs.jumpNextAttention,
+      CommandIDs.createWorktree,
+      CommandIDs.openGitDiff,
+      CommandIDs.emergencyStopAll,
+      CommandIDs.handoffContext,
+      CommandIDs.launchRecipe
+    ]) {
+      palette.addItem({ command: id, category: agenticCategory });
+    }
+  }
+
+  // Poll live backend terminal telemetry (Agent hook states, cwd, foreground process, git diff).
+  let telemetryBusy = false;
+  const pollTelemetry = async (): Promise<void> => {
+    if (telemetryBusy || document.hidden || tracker.size === 0) {
+      return;
+    }
+    telemetryBusy = true;
+    try {
+      const prevHooks = new Map<string, number>();
+      for (const [k, v] of serverTelemetry.entries()) {
+        if (v.hook) {
+          prevHooks.set(k, v.hook.updatedAt);
+        }
+      }
+      const latest = await fetchTerminalTelemetry(
+        serviceManager.serverSettings
+      );
+      serverTelemetry.clear();
+      for (const [k, v] of Object.entries(latest)) {
+        serverTelemetry.set(k, v);
+        if (
+          v.hook &&
+          (v.hook.state === 'needs_attention' || v.hook.state === 'error') &&
+          prevHooks.get(k) !== v.hook.updatedAt
+        ) {
+          const w = findTerminalWidget(k);
+          if (!w || app.shell.currentWidget !== w) {
+            notifyNeedsAttention(
+              k,
+              v.hook.summary || null,
+              v.hook.state === 'error'
+            );
+          }
+        }
+      }
+      notifySidebar();
+    } catch {
+      // Ignore transient network errors while polling telemetry.
+    } finally {
+      telemetryBusy = false;
+    }
+  };
+  window.setInterval(() => {
+    void pollTelemetry();
+  }, 2500);
+
+  // Bridge CLI `jlab open` / `jlab diff` / `jlab notify` actions straight into the DockPanel.
+  let lastUiActionId = 0;
+  let uiActionInitialized = false;
+  let uiActionBusy = false;
+  const pollUiActions = async (): Promise<void> => {
+    if (uiActionBusy || document.hidden) {
+      return;
+    }
+    uiActionBusy = true;
+    try {
+      const res = await fetchUiActions(
+        serviceManager.serverSettings,
+        lastUiActionId
+      );
+      if (!uiActionInitialized) {
+        uiActionInitialized = true;
+        lastUiActionId = res.latestId;
+        return;
+      }
+      lastUiActionId = Math.max(lastUiActionId, res.latestId);
+      for (const act of res.actions) {
+        const refWidget =
+          (act.terminal ? findTerminalWidget(act.terminal) : null) ??
+          tracker.currentWidget ??
+          app.shell.currentWidget;
+        if (act.type === 'open' && act.path) {
+          if (commands.hasCommand('docmanager:open')) {
+            void commands.execute('docmanager:open', {
+              path: act.path,
+              options: {
+                mode: act.mode ?? 'split-right',
+                ref: refWidget?.id
+              }
+            });
+          }
+        } else if (act.type === 'diff') {
+          const { VisualDiffWidget } = await import('./diffviewer');
+          const diffWidget = new VisualDiffWidget(
+            act.cwd ?? '',
+            serviceManager.serverSettings,
+            translator
+          );
+          app.shell.add(diffWidget, 'main', {
+            mode: act.mode ?? 'split-right',
+            ref: refWidget?.id
+          });
+          app.shell.activateById(diffWidget.id);
+        } else if (act.type === 'notify' && act.terminal) {
+          notifyNeedsAttention(act.terminal, act.message ?? null, false);
+        }
+      }
+    } catch {
+      // Ignore transient polling errors.
+    } finally {
+      uiActionBusy = false;
+    }
+  };
+  window.setInterval(() => {
+    void pollUiActions();
+  }, 1200);
+
   // iTerm2 + tmux conflict-free split pane keyboard shortcuts when a terminal is focused.
   const isMac =
     typeof navigator !== 'undefined' &&
@@ -1553,10 +2172,18 @@ function activate(
             event.preventDefault();
             event.stopPropagation();
             swapActivePane(1);
+          } else if (keyLower === 'a') {
+            event.preventDefault();
+            event.stopPropagation();
+            jumpNextAttention();
           }
         }
       } else if (event.altKey && !event.ctrlKey && !event.metaKey) {
-        if (event.shiftKey && keyLower === 'd') {
+        if (event.shiftKey && keyLower === 'a') {
+          event.preventDefault();
+          event.stopPropagation();
+          jumpNextAttention();
+        } else if (event.shiftKey && keyLower === 'd') {
           event.preventDefault();
           event.stopPropagation();
           void commands.execute(CommandIDs.splitRight);
@@ -1629,6 +2256,21 @@ function activate(
       }
     });
 
+    // React to zero-config Agent semantic state transitions (BEL/OSC/stdout)
+    widget.content.agentStateChanged?.connect((_sender, change) => {
+      if (
+        (change.state === 'needs_attention' || change.state === 'error') &&
+        app.shell.currentWidget !== widget
+      ) {
+        notifyNeedsAttention(
+          name,
+          change.summary,
+          change.state === 'error'
+        );
+      }
+      notifySidebar();
+    });
+
     const arcHeader = new ArcTerminalHeader(
       name,
       workspaceModel,
@@ -1653,6 +2295,19 @@ function activate(
           toggleSyncPanes();
         },
         isSynced: isSyncPanesEnabled,
+        onOpenDiff: () => {
+          void openGitDiffForTerminal(name);
+        },
+        onClearAttention: () => {
+          widget.content.clearAgentAttention?.();
+          void postTerminalStatus(
+            serviceManager.serverSettings,
+            name,
+            'idle',
+            ''
+          ).catch(() => undefined);
+          notifySidebar();
+        },
         onRename: () => {
           app.shell.activateById(sidebar.id);
           sidebar.requestRename(name);
@@ -3046,6 +3701,7 @@ interface IArcTerminalHeaderState {
   showZoomBtn: boolean;
   isZoomed: boolean;
   showFocusDot: boolean;
+  agent?: IAgentDisplayInfo;
 }
 
 /**
@@ -3064,6 +3720,8 @@ class ArcTerminalHeader extends Widget {
       onToggleZoom: () => void;
       onToggleSync: () => void;
       isSynced: () => boolean;
+      onOpenDiff: () => void;
+      onClearAttention: () => void;
       onRename: () => void;
       onShutdown: () => void;
     },
@@ -3167,6 +3825,38 @@ class ArcTerminalHeader extends Widget {
     });
     this.node.appendChild(this._titleEl);
 
+    // Clickable Git Branch + Diff pill (e.g. "main +42 -8") -> opens Visual Diff panel
+    this._gitBtn = document.createElement('button');
+    this._gitBtn.type = 'button';
+    this._gitBtn.className = 'jp-Terminal-arcHeaderGitPill';
+    this._gitBtn.style.display = 'none';
+    this._gitBtn.addEventListener('mousedown', event => {
+      event.stopPropagation();
+    });
+    this._gitBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this._gitBtn.blur();
+      this._callbacks.onOpenDiff();
+    });
+    this.node.appendChild(this._gitBtn);
+
+    // Semantic Agent attention/state badge (hidden when idle)
+    this._agentBtn = document.createElement('button');
+    this._agentBtn.type = 'button';
+    this._agentBtn.className = 'jp-Terminal-arcHeaderAgentPill';
+    this._agentBtn.style.display = 'none';
+    this._agentBtn.addEventListener('mousedown', event => {
+      event.stopPropagation();
+    });
+    this._agentBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this._agentBtn.blur();
+      this._callbacks.onClearAttention();
+    });
+    this.node.appendChild(this._agentBtn);
+
     const spacer = document.createElement('span');
     spacer.className = 'jp-Terminal-arcHeaderSpacer';
     this.node.appendChild(spacer);
@@ -3262,6 +3952,46 @@ class ArcTerminalHeader extends Widget {
         ? `${fullShellTitle} — ${this._trans.__('Double-click to rename')}`
         : this._trans.__('Double-click to rename terminal');
 
+    const agent = effectiveState.agent;
+    if (agent?.branch) {
+      const added = agent.added ?? 0;
+      const deleted = agent.deleted ?? 0;
+      const diffPart = added > 0 || deleted > 0 ? ` +${added} -${deleted}` : '';
+      this._gitBtn.style.display = 'inline-flex';
+      this._gitBtn.textContent = `${agent.isWorktree ? '⎇ ' : ''}${agent.branch}${diffPart}`;
+      this._gitBtn.classList.toggle(
+        'jp-mod-dirty',
+        added > 0 || deleted > 0
+      );
+      this._gitBtn.title = this._trans.__(
+        'Click to open Visual Git Diff (%1)',
+        agent.branch
+      );
+    } else {
+      this._gitBtn.style.display = 'none';
+    }
+
+    if (agent && agent.state !== 'idle') {
+      this._agentBtn.style.display = 'inline-flex';
+      this._agentBtn.className = `jp-Terminal-arcHeaderAgentPill jp-mod-${agent.state}`;
+      if (agent.state === 'needs_attention') {
+        this._agentBtn.textContent =
+          agent.summary || this._trans.__('Waiting');
+      } else if (agent.state === 'error') {
+        this._agentBtn.textContent = agent.summary || this._trans.__('Error');
+      } else if (agent.state === 'done') {
+        this._agentBtn.textContent = this._trans.__('Done');
+      } else {
+        this._agentBtn.textContent =
+          agent.foregroundProcess || this._trans.__('Running');
+      }
+      this._agentBtn.title =
+        agent.summary ||
+        this._trans.__('Agent status — click to acknowledge');
+    } else {
+      this._agentBtn.style.display = 'none';
+    }
+
     const synced = this._callbacks.isSynced();
     this._syncBtn.style.display = synced ? 'inline-flex' : 'none';
 
@@ -3285,6 +4015,8 @@ class ArcTerminalHeader extends Widget {
     onToggleZoom: () => void;
     onToggleSync: () => void;
     isSynced: () => boolean;
+    onOpenDiff: () => void;
+    onClearAttention: () => void;
     onRename: () => void;
     onShutdown: () => void;
   };
@@ -3301,6 +4033,8 @@ class ArcTerminalHeader extends Widget {
   private _spaceDot: HTMLSpanElement;
   private _spaceLabel: HTMLSpanElement;
   private _titleEl: HTMLSpanElement;
+  private _gitBtn: HTMLButtonElement;
+  private _agentBtn: HTMLButtonElement;
   private _syncBtn: HTMLButtonElement;
   private _splitRightBtn: HTMLButtonElement;
   private _splitDownBtn: HTMLButtonElement;

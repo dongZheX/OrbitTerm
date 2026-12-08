@@ -1033,21 +1033,49 @@
   flex-shrink: 0;
 }
 
+.jp-Terminal-paneFocused {
+  box-shadow: inset 0 0 0 1px
+    var(--md-sys-color-primary, var(--jp-brand-color1));
+}
+
+.jp-Terminal-paneAttention {
+  box-shadow: inset 0 0 0 1.5px var(--md-sys-color-warn, var(--jp-warn-color1));
+}
+
+.jp-Terminal-paneError {
+  box-shadow: inset 0 0 0 1.5px
+    var(--md-sys-color-error, var(--jp-error-color1));
+}
+
 .jp-Terminal-paneFocused .jp-Terminal-arcHeader {
   background-color: var(
-    --md-sys-color-surface-container-low,
+    --md-sys-color-surface-container,
     var(--jp-layout-color1)
   );
   color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
 }
 
 .jp-Terminal-paneUnfocused .jp-Terminal-arcHeader {
-  opacity: 0.62;
-  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+  opacity: 0.72;
+  transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Hide action icons on inactive panes until hovered for an ultra-calm split grid */
+.jp-Terminal-paneUnfocused .jp-Terminal-arcHeaderIconBtn {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .jp-Terminal-paneUnfocused .jp-Terminal-arcHeader:hover {
-  opacity: 0.95;
+  opacity: 1;
+}
+
+.jp-Terminal-paneUnfocused
+  .jp-Terminal-arcHeader:hover
+  .jp-Terminal-arcHeaderIconBtn {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .jp-Terminal-arcHeaderFocusDot {
@@ -1272,4 +1300,462 @@
   .jp-TerminalSidebar-groupHeader {
     min-height: 36px;
   }
+}
+
+/* Agent 4-state semantic indicators & attention routing */
+@keyframes jp-agent-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-agent-running {
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  animation: jp-agent-breathe 1.6s ease-in-out infinite;
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-agent-needs_attention {
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  box-shadow: 0 0 0 3px var(--md-sys-primary-glow, transparent);
+  animation: jp-agent-breathe 1.1s ease-in-out infinite;
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-agent-done {
+  background-color: var(--md-sys-color-success, var(--jp-success-color1));
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-agent-error {
+  background-color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-TerminalSidebar-itemMeta.jp-mod-attention {
+  color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  font-weight: 600;
+}
+
+.jp-TerminalSidebar-itemMeta.jp-mod-error {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+  font-weight: 600;
+}
+
+.jp-TerminalSidebar-itemMeta.jp-mod-done {
+  color: var(--md-sys-color-success, var(--jp-success-color1));
+}
+
+.jp-TerminalSidebar-attentionBanner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 4px 8px 6px;
+  padding: 6px 10px;
+  border-radius: var(--jp-ts-radius-sm);
+  border: 1px solid var(--md-sys-color-warn, var(--jp-warn-color1));
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.jp-TerminalSidebar-attentionBanner.jp-mod-error {
+  border-color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-TerminalSidebar-attentionDot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  flex-shrink: 0;
+  animation: jp-agent-breathe 1.1s ease-in-out infinite;
+}
+
+.jp-TerminalSidebar-attentionBanner.jp-mod-error
+  .jp-TerminalSidebar-attentionDot {
+  background-color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-TerminalSidebar-attentionText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-TerminalSidebar-attentionCta {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-size: var(--jp-ts-font-xs);
+}
+
+.jp-TerminalSidebar-splitActionBtn.jp-mod-danger {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+  border-color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+/* Activity bar attention count badge on Terminals sidebar icon */
+.lm-TabBar-tab[data-id='jp-terminal-sidebar'].jp-mod-has-attention {
+  position: relative;
+}
+
+.lm-TabBar-tab[data-id='jp-terminal-sidebar'].jp-mod-has-attention::after {
+  content: attr(data-attention-count);
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Pane header Git Branch/Diff pill and semantic Agent status pill */
+.jp-Terminal-arcHeaderGitPill,
+.jp-Terminal-arcHeaderAgentPill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  max-width: 180px;
+  padding: 0 7px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--md-sys-typescale-label-small-size, 11px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+  cursor: pointer;
+}
+
+.jp-Terminal-arcHeaderGitPill:hover {
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-arcHeaderGitPill.jp-mod-dirty {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-arcHeaderAgentPill.jp-mod-needs_attention {
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  border-color: transparent;
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-weight: 600;
+}
+
+.jp-Terminal-arcHeaderAgentPill.jp-mod-error {
+  background-color: var(--md-sys-color-error, var(--jp-error-color1));
+  border-color: transparent;
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-weight: 600;
+}
+
+.jp-Terminal-arcHeaderAgentPill.jp-mod-done {
+  border-color: var(--md-sys-color-success, var(--jp-success-color1));
+  color: var(--md-sys-color-success, var(--jp-success-color1));
+}
+
+.jp-Terminal-arcHeaderAgentPill.jp-mod-running {
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+}
+
+/* Built-in Visual Git Diff Viewer Panel */
+.jp-GitDiff-widget {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+}
+
+.jp-GitDiff {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.jp-GitDiff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  flex-wrap: wrap;
+}
+
+.jp-GitDiff-titleBlock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jp-GitDiff-branchBadge {
+  padding: 2px 9px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color3)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--jp-brand-color0));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+}
+
+.jp-GitDiff-worktreeTag {
+  padding: 2px 7px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-layout-color3)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color1));
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
+}
+
+.jp-GitDiff-repoPath {
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-GitDiff-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jp-GitDiff-totals,
+.jp-GitDiff-fileStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+}
+
+.jp-GitDiff-addCount {
+  color: var(--md-sys-color-success, var(--jp-success-color1));
+}
+
+.jp-GitDiff-delCount {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-GitDiff-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+}
+
+.jp-GitDiff-btn.jp-mod-danger {
+  border-color: var(--md-sys-color-error, var(--jp-error-color1));
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-GitDiff-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jp-GitDiff-empty {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-GitDiff-file {
+  flex-shrink: 0;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  overflow: hidden;
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-GitDiff-fileHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: none;
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+  text-align: left;
+}
+
+.jp-GitDiff-statusPill {
+  padding: 1px 6px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-layout-color3)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color1));
+  font-weight: 600;
+}
+
+.jp-GitDiff-filePath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-GitDiff-code {
+  margin: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-code-font-size);
+  line-height: 1.45;
+}
+
+.jp-GitDiff-line {
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.jp-GitDiff-line.jp-mod-meta {
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-weight: 600;
+}
+
+.jp-GitDiff-line.jp-mod-hunk {
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+}
+
+.jp-GitDiff-line.jp-mod-add {
+  color: var(--md-sys-color-success, var(--jp-success-color1));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-GitDiff-line.jp-mod-del {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+  background-color: var(
+    --md-sys-color-error-container,
+    var(--jp-error-color3)
+  );
+}
+
+/* Minimalist Hardware & Agent Status Bar Item */
+.jp-SystemStatus-widget {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+}
+
+.jp-SystemStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+}
+
+.jp-SystemStatus-metric {
+  white-space: nowrap;
+}
+
+.jp-SystemStatus-agentRunning {
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jp-SystemStatus-alertBtn {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: none;
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-SystemStatus-alertBtn.jp-mod-error {
+  background-color: var(--md-sys-color-error, var(--jp-error-color1));
 }

@@ -65,6 +65,21 @@ from .handlers.build_handler import Builder, BuildHandler, build_path
 from .handlers.error_handler import ErrorHandler
 from .handlers.extension_manager_handler import ExtensionHandler, extensions_handler_path
 from .handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from .handlers.agent_workspace_handler import (
+    GitDiffHandler,
+    GitWorktreeHandler,
+    SystemStatsHandler,
+    TerminalHistoryHandler,
+    TerminalStatusHandler,
+    UiActionHandler,
+    enhance_terminal_manager,
+    git_diff_path,
+    git_worktree_path,
+    system_stats_path,
+    terminal_history_path,
+    terminal_status_path,
+    ui_action_path,
+)
 from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
@@ -830,6 +845,10 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
     def initialize_handlers(self):  # noqa
         handlers = []
         self._configure_terminal_login_shell()
+        enhance_terminal_manager(
+            self.serverapp.web_app.settings.get("terminal_manager"),
+            self.serverapp,
+        )
 
         # Set config for Jupyterlab
         page_config = self.serverapp.web_app.settings.setdefault("page_config_data", {})
@@ -878,6 +897,12 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         build_handler = (build_path, BuildHandler, {"builder": builder})
         handlers.append(build_handler)
         handlers.append((terminal_paste_image_path, TerminalPasteImageHandler))
+        handlers.append((terminal_status_path, TerminalStatusHandler))
+        handlers.append((system_stats_path, SystemStatsHandler))
+        handlers.append((git_worktree_path, GitWorktreeHandler))
+        handlers.append((git_diff_path, GitDiffHandler))
+        handlers.append((ui_action_path, UiActionHandler))
+        handlers.append((terminal_history_path, TerminalHistoryHandler))
 
         errored = False
 

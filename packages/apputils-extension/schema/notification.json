@@ -46,7 +46,7 @@
         { "const": "false", "title": "Never" },
         { "const": "none", "title": "Ask (None)" }
       ],
-      "default": "none"
+      "default": "false"
     }
   },
   "type": "object"

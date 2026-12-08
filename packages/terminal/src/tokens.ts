@@ -96,6 +96,50 @@ export namespace ITerminal {
      * enabling tmux-style synchronized pane broadcasting.
      */
     readonly inputSent?: ISignal<this, string>;
+
+    /**
+     * Current semantic Agent execution state for this terminal.
+     */
+    readonly agentState?: AgentState;
+
+    /**
+     * Optional one-line summary describing the current Agent activity or prompt.
+     */
+    readonly agentSummary?: string | null;
+
+    /**
+     * Emitted whenever the semantic Agent state or summary changes.
+     */
+    readonly agentStateChanged?: ISignal<this, IAgentStateChange>;
+
+    /**
+     * Clear a pending needs-attention / done alert once the user has inspected it.
+     */
+    clearAgentAttention?(): void;
+
+    /**
+     * Read the last `maxLines` of plain text from the terminal scrollback buffer.
+     */
+    getRecentOutput?(maxLines?: number): string;
+  }
+
+  /**
+   * Semantic execution state for an AI Agent or CLI task running in a terminal.
+   */
+  export type AgentState =
+    | 'idle'
+    | 'running'
+    | 'needs_attention'
+    | 'done'
+    | 'error';
+
+  /**
+   * Payload emitted when a terminal's semantic Agent state changes.
+   */
+  export interface IAgentStateChange {
+    state: AgentState;
+    summary: string | null;
+    reason: string;
   }
   /**
    * Options for the terminal widget.
