@@ -21,6 +21,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -79,35 +80,126 @@ class RustPtyHandle:
 
 
 class RustPtyDaemon:
-    """Manages the `jupyterlab-pty-rs` sidecar process and its loopback HTTP/WS API."""
+    """Manages the `jupyterlab-pty-rs` daemon and its loopback HTTP/WS API.
 
-    def __init__(self, binary: Path, logger: logging.Logger | None = None) -> None:
+    In persistent mode (default for real JupyterLab runs), the daemon runs in
+    its own process group and writes its loopback port/token to
+    `~/.jupyter/jupyterlab-pty-rs.json` (mode `0600`). Restarting `jupyter lab`
+    reattaches to the live daemon so running shells, coding agents, 1 MiB
+    scrollback buffers, and sidebar groups survive server restarts intact.
+    """
+
+    def __init__(
+        self,
+        binary: Path,
+        logger: logging.Logger | None = None,
+        *,
+        persistent: bool = True,
+        state_file: Path | None = None,
+    ) -> None:
         self.binary = binary
         self.log = logger or logging.getLogger(__name__)
+        self.persistent = persistent
+        self.state_file = state_file or (
+            Path(os.environ["JLAB_PTY_STATE_FILE"]).expanduser()
+            if os.environ.get("JLAB_PTY_STATE_FILE")
+            else Path.home() / ".jupyter" / "jupyterlab-pty-rs.json"
+        )
         self.token = secrets.token_hex(24)
         self.port: int = 0
         self.pid: int = 0
         self._proc: subprocess.Popen[bytes] | None = None
 
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        if pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+            return True
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
     @property
     def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None and self.port > 0
+        if self.port <= 0:
+            return False
+        if self._proc is not None:
+            return self._proc.poll() is None
+        return self._pid_alive(self.pid)
+
+    def _try_reattach(self) -> bool:
+        if not self.persistent or not self.state_file.is_file():
+            return False
+        try:
+            state = json.loads(self.state_file.read_text(encoding="utf-8"))
+            port = int(state["port"])
+            pid = int(state["pid"])
+            token = str(state["token"])
+        except Exception:
+            return False
+        if port <= 0 or not self._pid_alive(pid):
+            return False
+
+        old_port, old_pid, old_token = self.port, self.pid, self.token
+        self.port, self.pid, self.token = port, pid, token
+        try:
+            sessions = self.list_sessions(timeout=1.0)
+            if isinstance(sessions, list):
+                self._proc = None
+                self.log.info(
+                    "Reattached to persistent Rust PTY daemon (pid=%s port=%s, %d session(s))",
+                    self.pid,
+                    self.port,
+                    len(sessions),
+                )
+                return True
+        except Exception:
+            pass
+
+        self.port, self.pid, self.token = old_port, old_pid, old_token
+        return False
+
+    def _save_state(self) -> None:
+        if not self.persistent:
+            return
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.state_file.with_suffix(".tmp")
+            payload = {
+                "port": self.port,
+                "pid": self.pid,
+                "token": self.token,
+                "binary": str(self.binary),
+            }
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+            os.replace(tmp_path, self.state_file)
+        except Exception as err:
+            self.log.warning("Could not persist Rust PTY state file %s: %s", self.state_file, err)
 
     def start(self, timeout: float = 3.0) -> bool:
         if self.is_running:
             return True
+        if self._try_reattach():
+            return True
 
+        self.token = secrets.token_hex(24)
         env = os.environ.copy()
         env["JLAB_PTY_PORT"] = "0"
         env["JLAB_PTY_TOKEN"] = self.token
-        env["JLAB_PTY_WATCH_STDIN"] = "1"
+        env["JLAB_PTY_WATCH_STDIN"] = "0" if self.persistent else "1"
 
         try:
             self._proc = subprocess.Popen(
                 [str(self.binary)],
-                stdin=subprocess.PIPE,
+                stdin=subprocess.DEVNULL if self.persistent else subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
+                start_new_session=self.persistent,
                 env=env,
             )
         except OSError as err:
@@ -140,10 +232,26 @@ class RustPtyDaemon:
             self.stop()
             return False
 
-        atexit.register(self.stop)
-        self.log.info(
-            "Rust PTY engine active (jupyterlab-pty-rs pid=%s port=%s)", self.pid, self.port
-        )
+        if self.persistent:
+            try:
+                self._proc.stdout.close()
+            except Exception:
+                pass
+            # Detach Python Popen reference so GC / Jupyter exit leaves the daemon alive.
+            self._proc = None
+            self._save_state()
+            self.log.info(
+                "Persistent Rust PTY daemon started (jupyterlab-pty-rs pid=%s port=%s)",
+                self.pid,
+                self.port,
+            )
+        else:
+            atexit.register(self.stop)
+            self.log.info(
+                "Rust PTY engine active (jupyterlab-pty-rs pid=%s port=%s)",
+                self.pid,
+                self.port,
+            )
         return True
 
     def stop(self) -> None:
@@ -185,6 +293,10 @@ class RustPtyDaemon:
             if not raw:
                 return None
             return json.loads(raw.decode("utf-8"))
+
+    def list_sessions(self, timeout: float = 2.0) -> list[dict[str, Any]]:
+        data = self._http_json("GET", "/sessions", timeout=timeout)
+        return data if isinstance(data, list) else []
 
     def create_session(
         self,
@@ -228,8 +340,30 @@ class RustPtyDaemon:
         )
 
 
-def attach_rust_pty(term_manager: Any, serverapp: Any, logger: logging.Logger) -> bool:
-    """Start `jupyterlab-pty-rs` and bind it to `term_manager` if available."""
+def _should_use_persistent_daemon(workspaces_dir: str | None) -> bool:
+    """Use persistent detached mode for normal user sessions; ephemeral for temp tests."""
+    if os.environ.get("JLAB_PTY_EPHEMERAL") == "1" or os.environ.get("JLAB_PTY_PERSISTENT") == "0":
+        return False
+    if os.environ.get("JLAB_PTY_PERSISTENT") == "1":
+        return True
+    if workspaces_dir:
+        try:
+            ws_real = os.path.realpath(workspaces_dir)
+            tmp_roots = (os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp"))
+            if any(ws_real == root or ws_real.startswith(root + os.sep) for root in tmp_roots):
+                return False
+        except Exception:
+            pass
+    return True
+
+
+def attach_rust_pty(
+    term_manager: Any,
+    serverapp: Any,
+    logger: logging.Logger,
+    workspaces_dir: str | None = None,
+) -> bool:
+    """Start or reattach `jupyterlab-pty-rs` and bind it to `term_manager`."""
     if os.environ.get("JLAB_DISABLE_RUST_PTY") == "1":
         return False
     if term_manager is None or getattr(term_manager, "_rust_pty_attached", False):
@@ -239,11 +373,36 @@ def attach_rust_pty(term_manager: Any, serverapp: Any, logger: logging.Logger) -
     if binary is None:
         return False
 
-    daemon = RustPtyDaemon(binary, logger=logger)
+    persistent = _should_use_persistent_daemon(workspaces_dir)
+    daemon = RustPtyDaemon(binary, logger=logger, persistent=persistent)
     if not daemon.start():
         return False
 
     serverapp.web_app.settings["rust_pty_daemon"] = daemon
+
+    # Hydrate any surviving sessions from a persistent daemon right into term_manager
+    # so `/api/terminals`, sidebar Spaces/groups, and open tabs restore immediately.
+    try:
+        restored = 0
+        for sess in daemon.list_sessions():
+            sid = str(sess.get("id") or "").strip()
+            if not sid:
+                continue
+            if sess.get("alive", True):
+                pid = sess.get("pid")
+                term_manager.terminals[sid] = RustPtyHandle(
+                    sid, pid if isinstance(pid, int) else None
+                )
+                restored += 1
+            else:
+                try:
+                    daemon.delete_session(sid)
+                except Exception:
+                    pass
+        if restored > 0:
+            logger.info("Restored %d persistent terminal session(s) from Rust PTY daemon", restored)
+    except Exception as err:
+        logger.warning("Failed to hydrate sessions from Rust PTY daemon: %s", err)
 
     original_new_named = term_manager.new_named_terminal
     original_terminate = term_manager.terminate
@@ -253,7 +412,7 @@ def attach_rust_pty(term_manager: Any, serverapp: Any, logger: logging.Logger) -
         default_shell = shell_cmd[0]
 
     def rust_new_named_terminal(**kwargs: Any) -> tuple[str, Any]:
-        if not daemon.is_running:
+        if not daemon.is_running and not daemon.start():
             return original_new_named(**kwargs)
 
         extra_env = dict(kwargs.get("extra_env") or {})

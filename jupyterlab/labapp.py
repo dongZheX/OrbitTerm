@@ -851,7 +851,12 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers = []
         self._configure_terminal_login_shell()
         term_manager = self.serverapp.web_app.settings.get("terminal_manager")
-        rust_pty_active = attach_rust_pty(term_manager, self.serverapp, self.log)
+        rust_pty_active = attach_rust_pty(
+            term_manager,
+            self.serverapp,
+            self.log,
+            workspaces_dir=self.workspaces_dir,
+        )
         if not rust_pty_active:
             enhance_terminal_manager(term_manager, self.serverapp)
 
