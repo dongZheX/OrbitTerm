@@ -2298,6 +2298,9 @@ function activate(
         onOpenDiff: () => {
           void openGitDiffForTerminal(name);
         },
+        onUploadImage: () => {
+          widget.content.pickAndAttachImages?.();
+        },
         onClearAttention: () => {
           widget.content.clearAgentAttention?.();
           void postTerminalStatus(
@@ -3721,6 +3724,7 @@ class ArcTerminalHeader extends Widget {
       onToggleSync: () => void;
       isSynced: () => boolean;
       onOpenDiff: () => void;
+      onUploadImage: () => void;
       onClearAttention: () => void;
       onRename: () => void;
       onShutdown: () => void;
@@ -3880,6 +3884,16 @@ class ArcTerminalHeader extends Widget {
     });
     this.node.appendChild(this._syncBtn);
 
+    // Upload Image over HTTP (works on remote servers without SSH / xclip / HTTPS)
+    this._imageBtn = makeIconBtn(
+      'R:2,3,12,10,1.6|M2.5 11.2l3.1-3.2 2.4 2.4 2.2-2.2 3.3 3|M5.6 6.2h.01',
+      this._trans.__(
+        'Upload Image to Terminal (works without SSH/xclip; or use ⌘V / Drag & Drop)'
+      ),
+      () => this._callbacks.onUploadImage()
+    );
+    this.node.appendChild(this._imageBtn);
+
     // Split Right (left pane + plus on right = unmistakable "add split right")
     this._splitRightBtn = makeIconBtn(
       'R:1.8,2.5,5.2,11,1.4|M11.6 5.5v5|M9.1 8h5',
@@ -4016,6 +4030,7 @@ class ArcTerminalHeader extends Widget {
     onToggleSync: () => void;
     isSynced: () => boolean;
     onOpenDiff: () => void;
+    onUploadImage: () => void;
     onClearAttention: () => void;
     onRename: () => void;
     onShutdown: () => void;
@@ -4036,6 +4051,7 @@ class ArcTerminalHeader extends Widget {
   private _gitBtn: HTMLButtonElement;
   private _agentBtn: HTMLButtonElement;
   private _syncBtn: HTMLButtonElement;
+  private _imageBtn: HTMLButtonElement;
   private _splitRightBtn: HTMLButtonElement;
   private _splitDownBtn: HTMLButtonElement;
   private _zoomBtn: HTMLButtonElement;

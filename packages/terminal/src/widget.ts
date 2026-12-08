@@ -531,6 +531,33 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
+   * Open a native image picker, upload selected images over HTTP to the server,
+   * and inject their paths into the terminal (works without SSH / xclip / HTTPS).
+   */
+  pickAndAttachImages(): void {
+    if (this.isDisposed || typeof document === 'undefined') {
+      return;
+    }
+    if (!this._imageFileInput) {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.multiple = true;
+      input.className = 'jp-Terminal-mobileFileInput';
+      input.addEventListener('change', () => {
+        const files = input.files ? Array.from(input.files) : [];
+        input.value = '';
+        if (files.length > 0) {
+          void this._attachImages(files);
+        }
+      });
+      this.node.appendChild(input);
+      this._imageFileInput = input;
+    }
+    this._imageFileInput.click();
+  }
+
+  /**
    * Set the size of the terminal when attached if dirty.
    */
   protected onAfterAttach(msg: Message): void {
@@ -828,9 +855,27 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         }
       }
 
-      // Do not add any Ctrl+C/Ctrl+V handling on macOS,
-      // where Cmd+C/Cmd+V works as intended.
+      // On macOS, Cmd+V triggers the native browser paste event (handling images
+      // over both HTTP and HTTPS). When users press Ctrl+V (Claude Code's image
+      // paste shortcut), intercept it if Async Clipboard API is available so we
+      // upload clipboard images over HTTP instead of sending raw \x16 to a remote
+      // host that lacks xclip / ssh -X. If no image is in the clipboard, forward
+      // \x16 so Vim visual-block mode keeps working.
       if (Platform.IS_MAC) {
+        if (
+          event.type === 'keydown' &&
+          event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          event.key.toLowerCase() === 'v' &&
+          typeof navigator.clipboard?.read === 'function'
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          void this._tryMacCtrlVImageOrForward();
+          return false;
+        }
         return true;
       }
 
@@ -1830,6 +1875,19 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
 
     const now = Date.now();
+    // Surface a one-time actionable hint if Claude Code complains about remote xclip/SSH.
+    if (
+      !this._shownSshClipboardTip &&
+      /can't read your clipboard over ssh/i.test(plain)
+    ) {
+      this._shownSshClipboardTip = true;
+      Notification.info(
+        this._trans.__(
+          'Tip: Press Cmd+V (Mac), drag & drop an image, or click the Image icon in the pane bar to upload screenshots directly over HTTP — no ssh -X or xclip needed.'
+        ),
+        { autoClose: 8000 }
+      );
+    }
     // Ignore tiny immediate keystroke echoes right after typing.
     const isEcho = now - this._lastInputAt < 200 && plain.length <= 4;
     if (
@@ -1902,6 +1960,35 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
   }
 
+  private async _tryMacCtrlVImageOrForward(): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
+    try {
+      if (typeof navigator.clipboard?.read === 'function') {
+        const items = await navigator.clipboard.read();
+        const imageBlobs: Blob[] = [];
+        for (const item of items) {
+          const imageType = item.types.find(type => type.startsWith('image/'));
+          if (imageType) {
+            imageBlobs.push(await item.getType(imageType));
+          }
+        }
+        if (imageBlobs.length > 0) {
+          await this._attachImages(imageBlobs);
+          return;
+        }
+      }
+    } catch {
+      // Fall through and send raw Ctrl+V (\x16) if clipboard read was denied.
+    }
+    if (!this.isDisposed) {
+      this._syncSizeIfActive();
+      this.session.send({ type: 'stdin', content: ['\x16'] });
+      this._inputSent.emit('\x16');
+    }
+  }
+
   private _inputSent = new Signal<this, string>(this);
   private _agentStateChanged = new Signal<this, ITerminal.IAgentStateChange>(
     this
@@ -1912,6 +1999,8 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _lastInputAt = 0;
   private _recentPlainTail = '';
   private _agentSilenceTimer: number | null = null;
+  private _shownSshClipboardTip = false;
+  private _imageFileInput: HTMLInputElement | null = null;
   private _escapePressedOnce = false;
   private _escapeResetTimer: number | null = null;
   private _keepAliveTimer: number | null = null;
@@ -2062,26 +2151,12 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       )
     );
 
-    const fileInput = document.createElement('input');
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.multiple = true;
-    fileInput.className = 'jp-Terminal-mobileFileInput';
-    fileInput.addEventListener('change', () => {
-      const files = fileInput.files ? Array.from(fileInput.files) : [];
-      fileInput.value = '';
-      if (files.length > 0) {
-        void this._attachImages(files);
-      }
-    });
-    bar.appendChild(fileInput);
-
     bar.appendChild(
       makeKeyBtn(
         this._trans.__('Img'),
         this._trans.__('Upload photo/screenshot to terminal'),
         () => {
-          fileInput.click();
+          this.pickAndAttachImages();
         },
         'jp-mod-accent'
       )

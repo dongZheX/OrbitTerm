@@ -121,6 +121,11 @@ export namespace ITerminal {
      * Read the last `maxLines` of plain text from the terminal scrollback buffer.
      */
     getRecentOutput?(maxLines?: number): string;
+
+    /**
+     * Open a native file picker to upload image(s) to the server and paste their path(s).
+     */
+    pickAndAttachImages?(): void;
   }
 
   /**
