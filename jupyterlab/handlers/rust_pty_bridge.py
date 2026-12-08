@@ -406,6 +406,7 @@ def attach_rust_pty(
 
     original_new_named = term_manager.new_named_terminal
     original_terminate = term_manager.terminate
+    original_terminate_all = term_manager.terminate_all
     default_shell: str | None = None
     shell_cmd = getattr(term_manager, "shell_command", None)
     if isinstance(shell_cmd, list) and shell_cmd and isinstance(shell_cmd[0], str):
@@ -466,8 +467,36 @@ def attach_rust_pty(
             return
         await original_terminate(name, force=force)
 
+    async def rust_terminate_all() -> None:
+        # On graceful JupyterLab shutdown (`Ctrl+C` / `SIGTERM`), keep persistent
+        # Rust PTY sessions alive so running agents (`agy`, `claude`, `codex`)
+        # and scrollback survive server restarts uninterrupted.
+        if daemon.persistent:
+            kept = [
+                name
+                for name, term in list(term_manager.terminals.items())
+                if getattr(term, "is_rust_pty", False)
+            ]
+            other = [
+                name
+                for name, term in list(term_manager.terminals.items())
+                if not getattr(term, "is_rust_pty", False)
+            ]
+            for name in other:
+                await original_terminate(name, force=True)
+            for name in kept:
+                term_manager.terminals.pop(name, None)
+            if kept:
+                logger.info(
+                    "Detaching %d persistent Rust PTY session(s) across JupyterLab restart",
+                    len(kept),
+                )
+            return
+        await original_terminate_all()
+
     term_manager.new_named_terminal = rust_new_named_terminal
     term_manager.terminate = rust_terminate
+    term_manager.terminate_all = rust_terminate_all
     term_manager._rust_pty_attached = True
     _install_terminado_ws_compat()
     return True

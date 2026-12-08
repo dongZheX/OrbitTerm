@@ -220,7 +220,9 @@ export class TerminalWorkspaceModel {
       return;
     }
     const resolvedGroupId =
-      targetGroupId !== undefined ? targetGroupId : this._pendingGroupId;
+      targetGroupId !== undefined
+        ? targetGroupId
+        : (this._pendingGroupId ?? this._lastKnownGroup.get(name) ?? null);
     this._pendingGroupId = null;
 
     if (resolvedGroupId) {
@@ -228,6 +230,7 @@ export class TerminalWorkspaceModel {
       if (group) {
         group.terminalNames.push(name);
         group.collapsed = false;
+        this._lastKnownGroup.set(name, group.id);
         this._emitChanged();
         return;
       }
@@ -466,8 +469,13 @@ export class TerminalWorkspaceModel {
     insertIndex = Math.max(0, Math.min(insertIndex, destList.length));
     destList.splice(insertIndex, 0, name);
 
-    if (targetGroup && targetGroup.collapsed) {
-      targetGroup.collapsed = false;
+    if (targetGroup) {
+      this._lastKnownGroup.set(name, targetGroup.id);
+      if (targetGroup.collapsed) {
+        targetGroup.collapsed = false;
+      }
+    } else {
+      this._lastKnownGroup.delete(name);
     }
 
     this._emitChanged();
@@ -568,6 +576,12 @@ export class TerminalWorkspaceModel {
     this._pinned = nextPinned;
     this._groups = nextGroups;
     this._ungrouped = nextUngrouped;
+    this._lastKnownGroup.clear();
+    for (const group of nextGroups) {
+      for (const name of group.terminalNames) {
+        this._lastKnownGroup.set(name, group.id);
+      }
+    }
 
     const rawTitles = data['customTitles'];
     if (
@@ -622,6 +636,7 @@ export class TerminalWorkspaceModel {
   private _shellTitles = new Map<string, string>();
   private _minimalTabMode = false;
   private _pendingGroupId: string | null = null;
+  private _lastKnownGroup = new Map<string, string>();
   private _groupSeq = 0;
   private _changed = new Signal<this, void>(this);
 }

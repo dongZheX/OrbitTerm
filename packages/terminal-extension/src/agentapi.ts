@@ -155,3 +155,23 @@ export async function fetchUiActions(
     `lab/api/ui-action?since=${since}`
   );
 }
+
+export async function fetchSharedTerminalWorkspace(
+  settings: ServerConnection.ISettings
+): Promise<unknown> {
+  const data = await requestJson<{ state?: unknown }>(
+    settings,
+    'lab/api/terminal-workspace'
+  );
+  return data.state ?? null;
+}
+
+export async function saveSharedTerminalWorkspace(
+  settings: ServerConnection.ISettings,
+  state: unknown
+): Promise<void> {
+  await requestJson(settings, 'lab/api/terminal-workspace', {
+    method: 'PUT',
+    body: JSON.stringify({ state })
+  });
+}

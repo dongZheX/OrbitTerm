@@ -71,6 +71,7 @@ from .handlers.agent_workspace_handler import (
     SystemStatsHandler,
     TerminalHistoryHandler,
     TerminalStatusHandler,
+    TerminalWorkspaceStateHandler,
     UiActionHandler,
     enhance_terminal_manager,
     git_diff_path,
@@ -78,6 +79,7 @@ from .handlers.agent_workspace_handler import (
     system_stats_path,
     terminal_history_path,
     terminal_status_path,
+    terminal_workspace_path,
     ui_action_path,
 )
 from .handlers.rust_pty_bridge import (
@@ -849,6 +851,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
 
     def initialize_handlers(self):  # noqa
         handlers = []
+        self.serverapp.web_app.settings["lab_workspaces_dir"] = self.workspaces_dir
         self._configure_terminal_login_shell()
         term_manager = self.serverapp.web_app.settings.get("terminal_manager")
         rust_pty_active = attach_rust_pty(
@@ -935,6 +938,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((git_diff_path, GitDiffHandler))
         handlers.append((ui_action_path, UiActionHandler))
         handlers.append((terminal_history_path, TerminalHistoryHandler))
+        handlers.append((terminal_workspace_path, TerminalWorkspaceStateHandler))
         handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
 
         errored = False

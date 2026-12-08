@@ -69,9 +69,11 @@ import { TerminalSidebarWidget } from './terminalsidebar';
 import type { IServerTerminalTelemetry } from './agentapi';
 import {
   createGitWorktree,
+  fetchSharedTerminalWorkspace,
   fetchTerminalTelemetry,
   fetchUiActions,
-  postTerminalStatus
+  postTerminalStatus,
+  saveSharedTerminalWorkspace
 } from './agentapi';
 import { SystemStatusWidget } from './systemstatus';
 
@@ -479,17 +481,23 @@ function activate(
 
   const saveWorkspaceThrottler = new Throttler(
     () => {
-      if (!stateDB) {
-        return;
+      const snapshot = workspaceModel.toJSON();
+      void saveSharedTerminalWorkspace(
+        serviceManager.serverSettings,
+        snapshot
+      ).catch(reason => {
+        console.warn('Failed to save shared terminal workspace state.', reason);
+      });
+      if (stateDB) {
+        void stateDB
+          .save(
+            TERMINAL_WORKSPACE_STATE_DB_ID,
+            snapshot as unknown as Record<string, never>
+          )
+          .catch(reason => {
+            console.warn('Failed to save terminal workspace state.', reason);
+          });
       }
-      void stateDB
-        .save(
-          TERMINAL_WORKSPACE_STATE_DB_ID,
-          workspaceModel.toJSON() as unknown as Record<string, never>
-        )
-        .catch(reason => {
-          console.warn('Failed to save terminal workspace state.', reason);
-        });
     },
     { limit: 300, edge: 'trailing' }
   );
@@ -1031,23 +1039,34 @@ function activate(
     }
   });
 
-  // Load persisted workspace state, then reconcile with live server terminals.
+  // Load persisted workspace state (shared server-side first so Spaces/groups
+  // survive across browser tabs, `/lab/workspaces/auto-*`, ports, and restarts),
+  // then reconcile with live server terminals.
   const workspaceReady = (async () => {
-    if (stateDB) {
+    let loadedState: unknown = null;
+    try {
+      loadedState = await fetchSharedTerminalWorkspace(
+        serviceManager.serverSettings
+      );
+    } catch {
+      // Fallback to per-workspace stateDB if endpoint unavailable.
+    }
+    if (!loadedState && stateDB) {
       try {
-        const saved = await stateDB.fetch(TERMINAL_WORKSPACE_STATE_DB_ID);
-        if (saved) {
-          workspaceModel.fromJSON(saved);
-        }
+        loadedState = await stateDB.fetch(TERMINAL_WORKSPACE_STATE_DB_ID);
       } catch (reason) {
         console.warn('Failed to load terminal workspace state.', reason);
       }
     }
-    workspaceLoaded = true;
+    if (loadedState) {
+      workspaceModel.fromJSON(loadedState);
+    }
     await serviceManager.terminals.ready;
     workspaceModel.syncRunning(
       Array.from(serviceManager.terminals.running(), model => model.name)
     );
+    lastSavedWorkspaceDigest = JSON.stringify(workspaceModel.toJSON());
+    workspaceLoaded = true;
     applyWorkspaceTitlesToWidgets();
     syncMinimalTabMode();
   })();

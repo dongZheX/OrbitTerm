@@ -37,6 +37,7 @@ git_worktree_path = r"/lab/api/git-worktree"
 git_diff_path = r"/lab/api/git-diff"
 ui_action_path = r"/lab/api/ui-action"
 terminal_history_path = r"/lab/api/terminal-history/(?P<name>[^/]+)"
+terminal_workspace_path = r"/lab/api/terminal-workspace"
 
 _VALID_AGENT_STATES = frozenset({"idle", "running", "needs_attention", "done", "error"})
 _SHELL_NAMES = frozenset({"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "login"})
@@ -755,3 +756,45 @@ class TerminalHistoryHandler(APIHandler):
             raw = raw.replace("\r\n", "\n").replace("\r", "\n")
 
         self.finish(json.dumps({"name": name, "content": raw, "plain": plain}))
+
+
+class TerminalWorkspaceStateHandler(APIHandler):
+    """Persist terminal Spaces/groups globally across browser tabs, ports, and restarts."""
+
+    def _state_file(self) -> Path:
+        ws_dir = self.settings.get("lab_workspaces_dir")
+        if isinstance(ws_dir, str) and ws_dir.strip():
+            base = Path(ws_dir).expanduser()
+        else:
+            base = Path.home() / ".jupyter" / "lab" / "workspaces"
+        return base / "terminal-workspace.json"
+
+    @web.authenticated
+    def get(self) -> None:
+        path = self._state_file()
+        if not path.is_file():
+            self.finish(json.dumps({"state": None}))
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+        self.finish(json.dumps({"state": data}))
+
+    @web.authenticated
+    def put(self) -> None:
+        body = self.get_json_body()
+        if not isinstance(body, dict):
+            raise web.HTTPError(400, "Expected JSON object body.")
+        state = body.get("state", body)
+        if not isinstance(state, dict):
+            raise web.HTTPError(400, "'state' must be a JSON object.")
+        path = self._state_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = path.with_suffix(".tmp")
+            tmp_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_path, path)
+        except OSError as err:
+            raise web.HTTPError(500, f"Failed to persist terminal workspace state: {err}") from err
+        self.finish(json.dumps({"ok": True}))
