@@ -5,6 +5,7 @@
  * @module terminal
  */
 
+export * from './agentstate';
 export * from './manager';
 export * from './tokens';
 export * from './widget';

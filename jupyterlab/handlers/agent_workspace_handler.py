@@ -12,6 +12,7 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import json
 import os
@@ -39,12 +40,18 @@ terminal_history_path = r"/lab/api/terminal-history/(?P<name>[^/]+)"
 
 _VALID_AGENT_STATES = frozenset({"idle", "running", "needs_attention", "done", "error"})
 _SHELL_NAMES = frozenset({"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "login"})
+_AGENT_CLI_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("agy", re.compile(r"(?:^|/)(?:agy|antigravity-cli)(?:\b|$)", re.IGNORECASE)),
+    ("claude", re.compile(r"(?:^|/)claude(?:-code)?(?:\b|$)", re.IGNORECASE)),
+    ("codex", re.compile(r"(?:^|/)codex(?:\b|$)", re.IGNORECASE)),
+    ("gemini", re.compile(r"(?:^|/)gemini(?:-cli)?(?:\b|$)", re.IGNORECASE)),
+)
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _SAFE_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 _RING_BUFFER_MAX_CHARS = 512 * 1024
-_SYSTEM_STATS_CACHE_TTL = 2.0
-_GIT_INFO_CACHE_TTL = 3.5
+_SYSTEM_STATS_CACHE_TTL = 5.0
+_GIT_INFO_CACHE_TTL = 8.0
 
 
 class ByteCappedRingBuffer(collections.deque):
@@ -261,24 +268,36 @@ def _collect_system_stats() -> dict[str, Any]:
     }
 
 
-def _inspect_terminal_process(term: Any) -> tuple[str | None, str | None, bool]:
-    """Return `(cwd, foreground_process_name, has_active_child)` for a terminado PtyWithClients."""
+def _detect_agent_kind(name: str, cmdline: list[str]) -> str | None:
+    haystack = " ".join([name, *cmdline[:4]])
+    for kind, pattern in _AGENT_CLI_PATTERNS:
+        if pattern.search(haystack):
+            return kind
+    return None
+
+
+def _inspect_terminal_process(term: Any) -> tuple[str | None, str | None, bool, str | None]:
+    """Return `(cwd, foreground_process_name, has_active_child, agent_kind)`."""
     if psutil is None:
-        return None, None, False
+        return None, None, False, None
     ptyproc = getattr(term, "ptyproc", None)
     pid = getattr(ptyproc, "pid", None)
     if not isinstance(pid, int):
-        return None, None, False
+        return None, None, False, None
     try:
         proc = psutil.Process(pid)
         cwd = proc.cwd()
         children = proc.children(recursive=True)
         active_name: str | None = None
-        for child in reversed(children):
+        agent_kind: str | None = None
+        for child in children:
             try:
-                cname = child.name()
-                if cname and cname.lower() not in _SHELL_NAMES:
-                    active_name = cname
+                cname = child.name() or ""
+                cmdline = child.cmdline() or []
+                detected = _detect_agent_kind(cname, cmdline)
+                if detected:
+                    agent_kind = detected
+                    active_name = detected
                     try:
                         child_cwd = child.cwd()
                         if child_cwd:
@@ -288,9 +307,25 @@ def _inspect_terminal_process(term: Any) -> tuple[str | None, str | None, bool]:
                     break
             except Exception:
                 continue
-        return cwd, active_name, active_name is not None
+
+        if active_name is None:
+            for child in reversed(children):
+                try:
+                    cname = child.name()
+                    if cname and cname.lower() not in _SHELL_NAMES:
+                        active_name = cname
+                        try:
+                            child_cwd = child.cwd()
+                            if child_cwd:
+                                cwd = child_cwd
+                        except Exception:
+                            pass
+                        break
+                except Exception:
+                    continue
+        return cwd, active_name, active_name is not None, agent_kind
     except Exception:
-        return None, None, False
+        return None, None, False, None
 
 
 def enhance_terminal_manager(term_manager: Any, serverapp: Any) -> None:
@@ -348,25 +383,35 @@ class TerminalStatusHandler(APIHandler):
     """Get or update semantic Agent status, live cwd, foreground process, and git stats."""
 
     @web.authenticated
-    def get(self) -> None:
+    async def get(self) -> None:
         store = _get_store(self.settings)
         term_manager = self.settings.get("terminal_manager")
         terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
         include_git = self.get_query_argument("git", "1") != "0"
+        snapshot = list(terminals.items())
 
-        result: dict[str, Any] = {}
-        for name, term in list(terminals.items()):
-            cwd, fg_proc, has_child = _inspect_terminal_process(term)
-            hook = store.statuses.get(name)
-            git_info = store.get_cached_git_info(cwd) if (include_git and cwd) else {"isRepo": False}
-            result[name] = {
-                "name": name,
-                "cwd": cwd,
-                "foregroundProcess": fg_proc,
-                "hasActiveChild": has_child,
-                "hook": hook,
-                "git": git_info,
-            }
+        def _collect() -> dict[str, Any]:
+            out: dict[str, Any] = {}
+            for name, term in snapshot:
+                cwd, fg_proc, has_child, agent_kind = _inspect_terminal_process(term)
+                hook = store.statuses.get(name)
+                git_info = (
+                    store.get_cached_git_info(cwd)
+                    if (include_git and cwd)
+                    else {"isRepo": False}
+                )
+                out[name] = {
+                    "name": name,
+                    "cwd": cwd,
+                    "foregroundProcess": fg_proc,
+                    "hasActiveChild": has_child,
+                    "agentKind": agent_kind,
+                    "hook": hook,
+                    "git": git_info,
+                }
+            return out
+
+        result = await asyncio.to_thread(_collect)
 
         # Prune stale hooks for shut-down terminals.
         for dead in [k for k in store.statuses if k not in terminals]:
@@ -400,9 +445,10 @@ class SystemStatsHandler(APIHandler):
     """Return lightweight cached CPU / RAM / GPU telemetry."""
 
     @web.authenticated
-    def get(self) -> None:
+    async def get(self) -> None:
         store = _get_store(self.settings)
-        self.finish(json.dumps(store.get_system_stats()))
+        stats = await asyncio.to_thread(store.get_system_stats)
+        self.finish(json.dumps(stats))
 
 
 class GitWorktreeHandler(APIHandler):
@@ -539,85 +585,85 @@ class GitDiffHandler(APIHandler):
     """Return structured per-file unified diff for the Visual Diff panel."""
 
     @web.authenticated
-    def get(self) -> None:
+    async def get(self) -> None:
         cwd = self.get_query_argument("cwd", "") or _resolve_root_dir(self)
-        info = _probe_git_info(cwd)
-        if not info.get("isRepo"):
-            self.finish(json.dumps({"isRepo": False, "files": []}))
-            return
+        payload = await asyncio.to_thread(_collect_git_diff, cwd)
+        self.finish(json.dumps(payload))
 
-        repo_root = info["repoRoot"]
-        status_res = _run_git(repo_root, ["status", "--porcelain"])
-        numstat_res = _run_git(repo_root, ["diff", "--numstat", "HEAD"])
-        if numstat_res.returncode != 0:
-            numstat_res = _run_git(repo_root, ["diff", "--numstat"])
 
-        counts: dict[str, tuple[int, int]] = {}
-        for line in numstat_res.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 3:
-                a = int(parts[0]) if parts[0].isdigit() else 0
-                d = int(parts[1]) if parts[1].isdigit() else 0
-                counts[parts[2]] = (a, d)
+def _collect_git_diff(cwd: str) -> dict[str, Any]:
+    info = _probe_git_info(cwd)
+    if not info.get("isRepo"):
+        return {"isRepo": False, "files": []}
 
-        files: list[dict[str, Any]] = []
-        max_files = 60
-        for raw_line in status_res.stdout.splitlines()[:max_files]:
-            if len(raw_line) < 4:
-                continue
-            code = raw_line[:2].strip() or "M"
-            rel_path = raw_line[3:].strip()
-            if " -> " in rel_path:
-                rel_path = rel_path.split(" -> ", 1)[1].strip()
-            added, deleted = counts.get(rel_path, (0, 0))
+    repo_root = info["repoRoot"]
+    status_res = _run_git(repo_root, ["status", "--porcelain"])
+    numstat_res = _run_git(repo_root, ["diff", "--numstat", "HEAD"])
+    if numstat_res.returncode != 0:
+        numstat_res = _run_git(repo_root, ["diff", "--numstat"])
 
-            if code == "??":
-                full = Path(repo_root) / rel_path
-                diff_text = ""
-                if full.is_file():
-                    try:
-                        text = full.read_text(encoding="utf-8", errors="replace")
-                        lines = text.splitlines()[:400]
-                        added = len(lines)
-                        diff_text = "\n".join(f"+{ln}" for ln in lines)
-                    except OSError:
-                        diff_text = "(unreadable file)"
-                files.append(
-                    {
-                        "path": rel_path,
-                        "status": "untracked",
-                        "added": added,
-                        "deleted": 0,
-                        "diff": diff_text[:32000],
-                    }
-                )
-            else:
-                d_res = _run_git(repo_root, ["diff", "HEAD", "--", rel_path], timeout=5.0)
-                if d_res.returncode != 0:
-                    d_res = _run_git(repo_root, ["diff", "--", rel_path], timeout=5.0)
-                files.append(
-                    {
-                        "path": rel_path,
-                        "status": code,
-                        "added": added,
-                        "deleted": deleted,
-                        "diff": d_res.stdout[:48000],
-                    }
-                )
+    counts: dict[str, tuple[int, int]] = {}
+    for line in numstat_res.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3:
+            a = int(parts[0]) if parts[0].isdigit() else 0
+            d = int(parts[1]) if parts[1].isdigit() else 0
+            counts[parts[2]] = (a, d)
 
-        self.finish(
-            json.dumps(
+    files: list[dict[str, Any]] = []
+    max_files = 60
+    for raw_line in status_res.stdout.splitlines()[:max_files]:
+        if len(raw_line) < 4:
+            continue
+        code = raw_line[:2].strip() or "M"
+        rel_path = raw_line[3:].strip()
+        if " -> " in rel_path:
+            rel_path = rel_path.split(" -> ", 1)[1].strip()
+        added, deleted = counts.get(rel_path, (0, 0))
+
+        if code == "??":
+            full = Path(repo_root) / rel_path
+            diff_text = ""
+            if full.is_file():
+                try:
+                    text = full.read_text(encoding="utf-8", errors="replace")
+                    lines = text.splitlines()[:400]
+                    added = len(lines)
+                    diff_text = "\n".join(f"+{ln}" for ln in lines)
+                except OSError:
+                    diff_text = "(unreadable file)"
+            files.append(
                 {
-                    "isRepo": True,
-                    "repoRoot": repo_root,
-                    "branch": info.get("branch", "HEAD"),
-                    "isWorktree": info.get("isWorktree", False),
-                    "totalAdded": sum(f["added"] for f in files),
-                    "totalDeleted": sum(f["deleted"] for f in files),
-                    "files": files,
+                    "path": rel_path,
+                    "status": "untracked",
+                    "added": added,
+                    "deleted": 0,
+                    "diff": diff_text[:32000],
                 }
             )
-        )
+        else:
+            d_res = _run_git(repo_root, ["diff", "HEAD", "--", rel_path], timeout=5.0)
+            if d_res.returncode != 0:
+                d_res = _run_git(repo_root, ["diff", "--", rel_path], timeout=5.0)
+            files.append(
+                {
+                    "path": rel_path,
+                    "status": code,
+                    "added": added,
+                    "deleted": deleted,
+                    "diff": d_res.stdout[:48000],
+                }
+            )
+
+    return {
+        "isRepo": True,
+        "repoRoot": repo_root,
+        "branch": info.get("branch", "HEAD"),
+        "isWorktree": info.get("isWorktree", False),
+        "totalAdded": sum(f["added"] for f in files),
+        "totalDeleted": sum(f["deleted"] for f in files),
+        "files": files,
+    }
 
 
 class UiActionHandler(APIHandler):
@@ -678,7 +724,7 @@ class TerminalHistoryHandler(APIHandler):
     """Return buffered scrollback for a running terminal session."""
 
     @web.authenticated
-    def get(self, name: str) -> None:
+    async def get(self, name: str) -> None:
         term_manager = self.settings.get("terminal_manager")
         terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
         term = terminals.get(name)
@@ -687,9 +733,18 @@ class TerminalHistoryHandler(APIHandler):
 
         plain = self.get_query_argument("plain", "0") == "1"
         try:
-            max_chars = min(int(self.get_query_argument("maxChars", "65536")), _RING_BUFFER_MAX_CHARS)
+            max_chars = min(int(self.get_query_argument("maxChars", "65536")), 1024 * 1024)
         except ValueError:
             max_chars = 65536
+
+        if getattr(term, "is_rust_pty", False):
+            daemon = self.settings.get("rust_pty_daemon")
+            if daemon is not None and daemon.is_running:
+                raw = await asyncio.to_thread(
+                    daemon.get_history, name, max_bytes=max_chars, plain=plain
+                )
+                self.finish(json.dumps({"name": name, "content": raw, "plain": plain}))
+                return
 
         buf = getattr(term, "read_buffer", None)
         raw = "".join(buf) if buf else ""

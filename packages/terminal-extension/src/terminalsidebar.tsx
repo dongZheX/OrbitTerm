@@ -81,6 +81,7 @@ export interface IAgentDisplayInfo {
   state: ITerminal.AgentState;
   summary: string | null;
   foregroundProcess: string | null;
+  agentKind?: 'agy' | 'claude' | 'codex' | 'gemini' | null;
   cwd: string | null;
   branch?: string;
   added?: number;

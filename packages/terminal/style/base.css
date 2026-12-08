@@ -9,6 +9,7 @@
   flex-direction: column;
   min-width: 240px;
   min-height: 120px;
+  contain: layout style;
 }
 
 .jp-Terminal-termHost {
@@ -17,6 +18,7 @@
   width: 100%;
   overflow: hidden;
   position: relative;
+  contain: strict;
 }
 
 .jp-Terminal-body {

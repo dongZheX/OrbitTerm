@@ -1,0 +1,598 @@
+"""Bridge between JupyterLab's Tornado server and the `jupyterlab-pty-rs` sidecar.
+
+When the native Rust PTY binary is available, this module spawns a single
+per-server sidecar bound to `127.0.0.1:0` with a random `X-PTY-Token`,
+routes `/api/terminals` lifecycle calls to it, and proxies raw binary
+WebSocket frames on `/lab/api/pty-ws/<name>`.
+
+If the binary is absent or fails to start, JupyterLab falls back cleanly
+to the standard `terminado` backend without error.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+import logging
+import os
+import platform
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from jupyter_core.utils import ensure_async
+from jupyter_server._tz import utcnow
+from jupyter_server.auth.utils import warn_disabled_authorization
+from jupyter_server.base.handlers import JupyterHandler
+from jupyter_server.base.websocket import WebSocketMixin
+from tornado import httpclient, web
+from tornado.websocket import WebSocketClientConnection, WebSocketHandler, websocket_connect
+
+rust_pty_ws_path = r"/lab/api/pty-ws/(?P<name>[^/]+)"
+_WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+
+def _find_rust_pty_binary() -> Path | None:
+    """Locate the compiled `jupyterlab-pty-rs` executable if present."""
+    override = os.environ.get("JLAB_PTY_BIN")
+    if override:
+        p = Path(override).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return p
+
+    here = Path(__file__).resolve()
+    arch_bin = f"jupyterlab-pty-rs-{sys.platform}-{platform.machine().lower()}"
+    candidates = [
+        here.parent.parent / "bin" / arch_bin,
+        here.parent.parent / "bin" / "jupyterlab-pty-rs",
+        here.parent.parent.parent / "rust-pty" / "target" / "release" / "jupyterlab-pty-rs",
+    ]
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+
+    which_bin = shutil.which("jupyterlab-pty-rs")
+    if which_bin:
+        return Path(which_bin)
+    return None
+
+
+class RustPtyHandle:
+    """Lightweight handle stored in `terminal_manager.terminals` for Rust PTY sessions."""
+
+    is_rust_pty = True
+
+    def __init__(self, name: str, pid: int | None) -> None:
+        self.name = name
+        self.ptyproc = SimpleNamespace(pid=pid)
+        self.last_activity = utcnow()
+        self.clients: list[Any] = []
+
+
+class RustPtyDaemon:
+    """Manages the `jupyterlab-pty-rs` sidecar process and its loopback HTTP/WS API."""
+
+    def __init__(self, binary: Path, logger: logging.Logger | None = None) -> None:
+        self.binary = binary
+        self.log = logger or logging.getLogger(__name__)
+        self.token = secrets.token_hex(24)
+        self.port: int = 0
+        self.pid: int = 0
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None and self.port > 0
+
+    def start(self, timeout: float = 3.0) -> bool:
+        if self.is_running:
+            return True
+
+        env = os.environ.copy()
+        env["JLAB_PTY_PORT"] = "0"
+        env["JLAB_PTY_TOKEN"] = self.token
+        env["JLAB_PTY_WATCH_STDIN"] = "1"
+
+        try:
+            self._proc = subprocess.Popen(
+                [str(self.binary)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=env,
+            )
+        except OSError as err:
+            self.log.warning("Failed to launch jupyterlab-pty-rs (%s): %s", self.binary, err)
+            self._proc = None
+            return False
+
+        # Read single-line JSON handshake: {"port": N, "pid": P}
+        deadline = time.monotonic() + timeout
+        line_bytes = b""
+        assert self._proc.stdout is not None
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                self.log.warning(
+                    "jupyterlab-pty-rs exited early with code %s", self._proc.returncode
+                )
+                self.stop()
+                return False
+            line_bytes = self._proc.stdout.readline()
+            if line_bytes:
+                break
+            time.sleep(0.02)
+
+        try:
+            handshake = json.loads(line_bytes.decode("utf-8", errors="replace").strip())
+            self.port = int(handshake["port"])
+            self.pid = int(handshake.get("pid", self._proc.pid))
+        except Exception as err:
+            self.log.warning("Invalid jupyterlab-pty-rs handshake %r: %s", line_bytes, err)
+            self.stop()
+            return False
+
+        atexit.register(self.stop)
+        self.log.info(
+            "Rust PTY engine active (jupyterlab-pty-rs pid=%s port=%s)", self.pid, self.port
+        )
+        return True
+
+    def stop(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self.port = 0
+        if proc is None:
+            return
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def _http_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 3.0,
+    ) -> Any:
+        url = f"http://127.0.0.1:{self.port}{path}"
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"X-PTY-Token": self.token}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if not raw:
+                return None
+            return json.loads(raw.decode("utf-8"))
+
+    def create_session(
+        self,
+        session_id: str,
+        cwd: str | None = None,
+        shell: str | None = None,
+        env: dict[str, str] | None = None,
+        rows: int = 24,
+        cols: int = 80,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"id": session_id, "rows": rows, "cols": cols}
+        if cwd:
+            body["cwd"] = cwd
+        if shell:
+            body["shell"] = shell
+        if env:
+            body["env"] = env
+        return self._http_json("POST", "/sessions", body)
+
+    def delete_session(self, session_id: str) -> None:
+        encoded = urllib.parse.quote(session_id, safe="")
+        try:
+            self._http_json("DELETE", f"/sessions/{encoded}")
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+
+    def get_history(self, session_id: str, max_bytes: int = 65536, plain: bool = False) -> str:
+        encoded = urllib.parse.quote(session_id, safe="")
+        query = f"max_bytes={int(max_bytes)}&plain={1 if plain else 0}"
+        data = self._http_json("GET", f"/sessions/{encoded}/history?{query}")
+        if isinstance(data, dict):
+            return str(data.get("content") or "")
+        return ""
+
+    def ws_request(self, session_id: str) -> httpclient.HTTPRequest:
+        encoded = urllib.parse.quote(session_id, safe="")
+        return httpclient.HTTPRequest(
+            url=f"ws://127.0.0.1:{self.port}/ws/{encoded}",
+            headers={"X-PTY-Token": self.token},
+        )
+
+
+def attach_rust_pty(term_manager: Any, serverapp: Any, logger: logging.Logger) -> bool:
+    """Start `jupyterlab-pty-rs` and bind it to `term_manager` if available."""
+    if os.environ.get("JLAB_DISABLE_RUST_PTY") == "1":
+        return False
+    if term_manager is None or getattr(term_manager, "_rust_pty_attached", False):
+        return bool(getattr(term_manager, "_rust_pty_attached", False))
+
+    binary = _find_rust_pty_binary()
+    if binary is None:
+        return False
+
+    daemon = RustPtyDaemon(binary, logger=logger)
+    if not daemon.start():
+        return False
+
+    serverapp.web_app.settings["rust_pty_daemon"] = daemon
+
+    original_new_named = term_manager.new_named_terminal
+    original_terminate = term_manager.terminate
+    default_shell: str | None = None
+    shell_cmd = getattr(term_manager, "shell_command", None)
+    if isinstance(shell_cmd, list) and shell_cmd and isinstance(shell_cmd[0], str):
+        default_shell = shell_cmd[0]
+
+    def rust_new_named_terminal(**kwargs: Any) -> tuple[str, Any]:
+        if not daemon.is_running:
+            return original_new_named(**kwargs)
+
+        extra_env = dict(kwargs.get("extra_env") or {})
+        extra_env.setdefault("PROMPT_EOL_MARK", "")
+        token = getattr(getattr(serverapp, "identity_provider", None), "token", "") or ""
+        conn_url = getattr(serverapp, "connection_url", "") or ""
+        if conn_url:
+            extra_env.setdefault("JLAB_SERVER_URL", conn_url.split("?", 1)[0].rstrip("/"))
+        if token:
+            extra_env.setdefault("JLAB_TOKEN", token)
+
+        term_name = kwargs.get("name")
+        if not term_name:
+            next_name = getattr(term_manager, "next_available_name", None)
+            term_name = next_name() if callable(next_name) else str(len(term_manager.terminals) + 1)
+        term_name = str(term_name)
+        extra_env["JLAB_TERMINAL_NAME"] = term_name
+
+        cwd = (
+            kwargs.get("cwd")
+            or getattr(term_manager, "cwd", None)
+            or getattr(serverapp, "root_dir", None)
+            or serverapp.web_app.settings.get("server_root_dir")
+            or os.getcwd()
+        )
+        info = daemon.create_session(
+            session_id=term_name,
+            cwd=str(cwd),
+            shell=default_shell,
+            env=extra_env,
+        )
+        pid = info.get("pid") if isinstance(info, dict) else None
+        handle = RustPtyHandle(term_name, pid if isinstance(pid, int) else None)
+        term_manager.terminals[term_name] = handle
+        return term_name, handle
+
+    async def rust_terminate(name: str, force: bool = False) -> None:
+        term = term_manager.terminals.get(name)
+        if getattr(term, "is_rust_pty", False):
+            term_manager.terminals.pop(name, None)
+            try:
+                await asyncio.to_thread(daemon.delete_session, name)
+            except Exception as err:
+                logger.warning("Failed to delete Rust PTY session %s: %s", name, err)
+            try:
+                from jupyter_server_terminals.terminalmanager import RUNNING_TOTAL
+
+                RUNNING_TOTAL.dec()
+            except Exception:
+                pass
+            return
+        await original_terminate(name, force=force)
+
+    term_manager.new_named_terminal = rust_new_named_terminal
+    term_manager.terminate = rust_terminate
+    term_manager._rust_pty_attached = True
+    _install_terminado_ws_compat()
+    return True
+
+
+def _install_terminado_ws_compat() -> None:
+    """Allow legacy `/terminals/websocket/<name>` JSON clients to attach to Rust PTY sessions."""
+    try:
+        from jupyter_server_terminals.handlers import TermSocket
+    except Exception:
+        return
+    if getattr(TermSocket, "_rust_pty_compat_installed", False):
+        return
+
+    orig_open = TermSocket.open
+    orig_on_message = TermSocket.on_message
+    orig_on_close = TermSocket.on_close
+
+    async def compat_open(self: Any, url_component: str | None = None) -> Any:
+        name = url_component or getattr(self, "term_name", "")
+        term = getattr(self.term_manager, "terminals", {}).get(name)
+        if not getattr(term, "is_rust_pty", False):
+            return orig_open(self, url_component)
+
+        daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
+        if daemon is None or not daemon.is_running:
+            self.close(code=1011, reason="Rust PTY daemon unavailable")
+            return None
+
+        self._rust_compat_active = True
+        self._rust_compat_closed = False
+        self._rust_compat_name = name
+        self._rust_compat_upstream = None
+        self._rust_compat_task = None
+        self._rust_compat_pending: list[bytes] = []
+        self.term_name = name
+        self.terminal = term
+
+        try:
+            upstream = await websocket_connect(
+                daemon.ws_request(name),
+                max_message_size=_WS_MAX_MESSAGE_BYTES,
+            )
+        except Exception:
+            self.close(code=1011, reason="Upstream PTY connect failed")
+            return None
+
+        if self._rust_compat_closed:
+            upstream.close()
+            return None
+
+        self._rust_compat_upstream = upstream
+        self.write_message(json.dumps(["setup", {}]))
+        for frame in self._rust_compat_pending:
+            upstream.write_message(frame, binary=True)
+        self._rust_compat_pending.clear()
+
+        async def _pump() -> None:
+            try:
+                while not self._rust_compat_closed:
+                    msg = await upstream.read_message()
+                    if msg is None or self._rust_compat_closed or self.ws_connection is None:
+                        break
+                    if isinstance(msg, bytes) and len(msg) > 0:
+                        op = msg[0]
+                        if op in (0, 2) and len(msg) > 1:
+                            text = msg[1:].decode("utf-8", errors="replace")
+                            self.write_message(json.dumps(["stdout", text]))
+                        elif op == 3:
+                            self.write_message(json.dumps(["disconnect", 1]))
+                            break
+            except Exception:
+                pass
+            finally:
+                if not self._rust_compat_closed:
+                    try:
+                        self.close(code=1000)
+                    except Exception:
+                        pass
+
+        self._rust_compat_task = asyncio.create_task(_pump())
+        return None
+
+    async def compat_on_message(self: Any, message: Any) -> Any:
+        if not getattr(self, "_rust_compat_active", False):
+            return await orig_on_message(self, message)
+        try:
+            data = json.loads(message)
+        except Exception:
+            return None
+        if not isinstance(data, list) or not data:
+            return None
+        msg_type = data[0]
+        frame: bytes | None = None
+        if msg_type == "stdin" and len(data) >= 2:
+            frame = b"\x00" + str(data[1]).encode("utf-8")
+        elif msg_type == "set_size" and len(data) >= 3:
+            rows = max(1, min(65535, int(data[1])))
+            cols = max(1, min(65535, int(data[2])))
+            frame = bytes([1, (rows >> 8) & 0xFF, rows & 0xFF, (cols >> 8) & 0xFF, cols & 0xFF])
+        if frame is not None:
+            upstream = getattr(self, "_rust_compat_upstream", None)
+            if upstream is None:
+                self._rust_compat_pending.append(frame)
+            else:
+                upstream.write_message(frame, binary=True)
+        return None
+
+    def compat_on_close(self: Any) -> Any:
+        if not getattr(self, "_rust_compat_active", False):
+            return orig_on_close(self)
+        self._rust_compat_closed = True
+        upstream = getattr(self, "_rust_compat_upstream", None)
+        if upstream is not None:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+            self._rust_compat_upstream = None
+        task = getattr(self, "_rust_compat_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+            self._rust_compat_task = None
+        return None
+
+    TermSocket.open = compat_open  # type: ignore[method-assign]
+    TermSocket.on_message = compat_on_message  # type: ignore[method-assign]
+    TermSocket.on_close = compat_on_close  # type: ignore[method-assign]
+    TermSocket._rust_pty_compat_installed = True
+
+
+class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
+    """Zero-copy binary WebSocket proxy between the browser and `jupyterlab-pty-rs`."""
+
+    auth_resource = "terminals"
+
+    def initialize(self) -> None:
+        self._upstream: WebSocketClientConnection | None = None
+        self._pump_task: asyncio.Task[None] | None = None
+        self._ping_task: asyncio.Task[None] | None = None
+        self._pending_in: list[bytes] = []
+        self._term_name: str = ""
+        self._last_activity_mark: float = 0.0
+        self._closed: bool = False
+
+    def get_compression_options(self) -> dict[str, Any] | None:
+        # Avoid permessage-deflate CPU overhead on local/LAN PTY bursts.
+        return None
+
+    async def get(self, name: str, *args: Any, **kwargs: Any) -> None:
+        user = self.current_user
+        if not user:
+            raise web.HTTPError(403)
+        if self.authorizer is None:
+            warn_disabled_authorization()  # type: ignore[unreachable]
+        elif not await ensure_async(
+            self.authorizer.is_authorized(self, user, "execute", self.auth_resource)
+        ):
+            raise web.HTTPError(403)
+
+        daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
+        term_manager = self.settings.get("terminal_manager")
+        if daemon is None or not daemon.is_running:
+            raise web.HTTPError(503, "Rust PTY daemon is not running")
+        if term_manager is None or name not in getattr(term_manager, "terminals", {}):
+            raise web.HTTPError(404, f"Terminal not found: {name}")
+
+        self._term_name = name
+        resp = super().get(name, *args, **kwargs)
+        if resp is not None:
+            await ensure_async(resp)  # type: ignore[arg-type]
+
+    async def open(self, name: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        self._term_name = name
+        daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
+        if daemon is None or not daemon.is_running:
+            self.close(code=1011, reason="Rust PTY daemon unavailable")
+            return
+
+        try:
+            self._upstream = await websocket_connect(
+                daemon.ws_request(name),
+                max_message_size=_WS_MAX_MESSAGE_BYTES,
+                ping_interval=25,
+                ping_timeout=60,
+            )
+        except Exception as err:
+            self.log.warning("Upstream Rust PTY WS connect failed for %s: %s", name, err)
+            self.close(code=1011, reason="Upstream PTY connect failed")
+            return
+
+        if self._closed:
+            self._upstream.close()
+            self._upstream = None
+            return
+
+        for frame in self._pending_in:
+            try:
+                self._upstream.write_message(frame, binary=True)
+            except Exception:
+                break
+        self._pending_in.clear()
+
+        self._pump_task = asyncio.create_task(self._pump_upstream())
+        self._ping_task = asyncio.create_task(self._keepalive_ping())
+
+    async def _keepalive_ping(self) -> None:
+        """Send periodic WebSocket Ping frames so proxies keep idle panes alive."""
+        try:
+            while not self._closed:
+                await asyncio.sleep(25)
+                if self._closed or self.ws_connection is None:
+                    break
+                try:
+                    self.ping(b"")
+                except Exception:
+                    break
+        except asyncio.CancelledError:
+            pass
+
+    async def _pump_upstream(self) -> None:
+        upstream = self._upstream
+        if upstream is None:
+            return
+        try:
+            while not self._closed:
+                msg = await upstream.read_message()
+                if msg is None:
+                    break
+                if self._closed or self.ws_connection is None:
+                    break
+                if isinstance(msg, bytes):
+                    self.write_message(msg, binary=True)
+                else:
+                    self.write_message(msg, binary=False)
+                self._touch_activity()
+        except Exception:
+            pass
+        finally:
+            if not self._closed:
+                try:
+                    self.close(code=1000)
+                except Exception:
+                    pass
+
+    def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
+        if self._closed:
+            return
+        payload = message if isinstance(message, bytes) else message.encode("utf-8")
+        if self._upstream is None:
+            if len(self._pending_in) < 128:
+                self._pending_in.append(payload)
+            return
+        try:
+            self._upstream.write_message(payload, binary=True)
+            self._touch_activity()
+        except Exception:
+            pass
+
+    def on_close(self) -> None:
+        self._closed = True
+        self._pending_in.clear()
+        if self._upstream is not None:
+            try:
+                self._upstream.close()
+            except Exception:
+                pass
+            self._upstream = None
+        if self._pump_task is not None and not self._pump_task.done():
+            self._pump_task.cancel()
+            self._pump_task = None
+        if self._ping_task is not None and not self._ping_task.done():
+            self._ping_task.cancel()
+            self._ping_task = None
+
+    def _touch_activity(self) -> None:
+        now = time.monotonic()
+        if now - self._last_activity_mark < 1.0:
+            return
+        self._last_activity_mark = now
+        ts = utcnow()
+        self.application.settings["terminal_last_activity"] = ts
+        term_manager = self.settings.get("terminal_manager")
+        if term_manager is not None:
+            term = getattr(term_manager, "terminals", {}).get(self._term_name)
+            if term is not None:
+                term.last_activity = ts

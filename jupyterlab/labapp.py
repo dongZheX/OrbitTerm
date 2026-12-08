@@ -80,6 +80,11 @@ from .handlers.agent_workspace_handler import (
     terminal_status_path,
     ui_action_path,
 )
+from .handlers.rust_pty_bridge import (
+    RustPtyWebSocketHandler,
+    attach_rust_pty,
+    rust_pty_ws_path,
+)
 from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
@@ -845,14 +850,36 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
     def initialize_handlers(self):  # noqa
         handlers = []
         self._configure_terminal_login_shell()
-        enhance_terminal_manager(
-            self.serverapp.web_app.settings.get("terminal_manager"),
-            self.serverapp,
-        )
+        term_manager = self.serverapp.web_app.settings.get("terminal_manager")
+        rust_pty_active = attach_rust_pty(term_manager, self.serverapp, self.log)
+        if not rust_pty_active:
+            enhance_terminal_manager(term_manager, self.serverapp)
 
         # Set config for Jupyterlab
         page_config = self.serverapp.web_app.settings.setdefault("page_config_data", {})
         page_config.update(get_static_page_config(logger=self.log, level="all"))
+        page_config["rustPtyAvailable"] = rust_pty_active
+
+        # Hide rarely used Extension Manager and Table of Contents sidebars via
+        # page_config_hook (which runs after LabHandler merges disk page_config).
+        default_disabled = (
+            "@jupyterlab/toc-extension:tracker",
+            "@jupyterlab/extensionmanager-extension:plugin",
+        )
+        prev_hook = self.serverapp.web_app.settings.get("page_config_hook")
+
+        def _agentic_page_config_hook(handler, config_data):
+            if callable(prev_hook):
+                config_data = prev_hook(handler, config_data)
+            disabled = list(config_data.get("disabledExtensions") or [])
+            for ext_id in default_disabled:
+                if ext_id not in disabled:
+                    disabled.append(ext_id)
+            config_data["disabledExtensions"] = disabled
+            config_data["rustPtyAvailable"] = rust_pty_active
+            return config_data
+
+        self.serverapp.web_app.settings["page_config_hook"] = _agentic_page_config_hook
 
         page_config.setdefault("buildAvailable", not self.core_mode and not self.dev_mode)
         page_config.setdefault("buildCheck", not self.core_mode and not self.dev_mode)
@@ -903,6 +930,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((git_diff_path, GitDiffHandler))
         handlers.append((ui_action_path, UiActionHandler))
         handlers.append((terminal_history_path, TerminalHistoryHandler))
+        handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
 
         errored = False
 

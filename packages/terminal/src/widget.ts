@@ -24,6 +24,7 @@ import type { Unicode11Addon } from '@xterm/addon-unicode11';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { ITerminal } from '.';
+import { classifyAgentViewport } from './agentstate';
 import { compactTerminalTitle } from './manager';
 
 /**
@@ -334,6 +335,14 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   dispose(): void {
     this._stopKeepAlive();
     this._clearAgentSilenceTimer();
+    if (this._titleChangeTimer !== null) {
+      window.clearTimeout(this._titleChangeTimer);
+      this._titleChangeTimer = null;
+    }
+    if (this._resizeSendTimer !== null) {
+      window.clearTimeout(this._resizeSendTimer);
+      this._resizeSendTimer = null;
+    }
     this._flushPendingOutput();
     this._detachRecoveryListeners();
     this._clearImageToast();
@@ -717,14 +726,19 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         this._setMobileCtrlArmed(false);
       }
       this._syncSizeIfActive();
-      this._lastInputAt = Date.now();
+      const now = Date.now();
+      this._lastInputAt = now;
+      const isSubmit = payload.includes('\r') || payload.includes('\n');
+      if (isSubmit) {
+        this._lastSubmitAt = now;
+      }
       if (
         this._agentState === 'needs_attention' ||
         this._agentState === 'done' ||
         this._agentState === 'error'
       ) {
         this._setAgentState(
-          payload.includes('\r') || payload.includes('\n') ? 'running' : 'idle',
+          isSubmit ? 'running' : 'idle',
           null,
           'user-input'
         );
@@ -773,10 +787,25 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
     term.onTitleChange((title: string) => {
       this._shellTitle = title;
-      this.title.caption = title;
-      if (this._customTitle === null) {
-        this.title.label = compactTerminalTitle(title);
+      if (this._customTitle !== null) {
+        return;
       }
+      if (this._titleChangeTimer !== null) {
+        return;
+      }
+      this._titleChangeTimer = window.setTimeout(() => {
+        this._titleChangeTimer = null;
+        if (this.isDisposed || this._customTitle !== null || !this._shellTitle) {
+          return;
+        }
+        const compact = compactTerminalTitle(this._shellTitle);
+        if (this.title.caption !== this._shellTitle) {
+          this.title.caption = this._shellTitle;
+        }
+        if (this.title.label !== compact) {
+          this.title.label = compact;
+        }
+      }, 400);
     });
 
     term.onSelectionChange(() => {
@@ -915,7 +944,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
     switch (msg.type) {
       case 'stdout':
-        if (msg.content) {
+        if (msg.binaryContent && msg.binaryContent.byteLength > 0) {
+          this._enqueueBinaryOutput(msg.binaryContent);
+          this._observeBinaryStdoutForAgentState(msg.binaryContent);
+        } else if (msg.content) {
           const chunk = msg.content[0] as string;
           this._enqueueOutput(chunk);
           this._observeStdoutForAgentState(chunk);
@@ -927,6 +959,27 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         break;
       default:
         break;
+    }
+  }
+
+  private _enqueueBinaryOutput(chunk: Uint8Array): void {
+    if (chunk.byteLength === 0) {
+      return;
+    }
+    if (
+      typeof window === 'undefined' ||
+      typeof window.requestAnimationFrame !== 'function'
+    ) {
+      this._term.write(chunk);
+      return;
+    }
+    this._pendingBinaryChunks.push(chunk);
+    this._pendingBinaryBytes += chunk.byteLength;
+    if (this._outputFlushFrame === null) {
+      this._outputFlushFrame = window.requestAnimationFrame(() => {
+        this._outputFlushFrame = null;
+        this._flushPendingOutput();
+      });
     }
   }
 
@@ -955,29 +1008,82 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       window.cancelAnimationFrame(this._outputFlushFrame);
       this._outputFlushFrame = null;
     }
-    if (this._pendingOutput && !this.isDisposed && this._isReady) {
+    if (this.isDisposed || !this._isReady) {
+      this._pendingOutput = '';
+      this._pendingBinaryChunks.length = 0;
+      this._pendingBinaryBytes = 0;
+      return;
+    }
+
+    let needMoreFrames = false;
+
+    if (this._pendingBinaryBytes > 0) {
+      const budget = 256 * 1024;
+      if (this._pendingBinaryChunks.length === 1) {
+        const single = this._pendingBinaryChunks[0];
+        if (single.byteLength <= budget) {
+          this._pendingBinaryChunks.length = 0;
+          this._pendingBinaryBytes = 0;
+          this._term.write(single);
+        } else {
+          const slice = single.subarray(0, budget);
+          this._pendingBinaryChunks[0] = single.subarray(budget);
+          this._pendingBinaryBytes -= budget;
+          this._term.write(slice);
+          needMoreFrames = true;
+        }
+      } else {
+        const writeLen = Math.min(this._pendingBinaryBytes, budget);
+        const merged = new Uint8Array(writeLen);
+        let offset = 0;
+        while (offset < writeLen && this._pendingBinaryChunks.length > 0) {
+          const head = this._pendingBinaryChunks[0];
+          const remaining = writeLen - offset;
+          if (head.byteLength <= remaining) {
+            merged.set(head, offset);
+            offset += head.byteLength;
+            this._pendingBinaryChunks.shift();
+          } else {
+            merged.set(head.subarray(0, remaining), offset);
+            this._pendingBinaryChunks[0] = head.subarray(remaining);
+            offset += remaining;
+          }
+        }
+        this._pendingBinaryBytes = Math.max(
+          0,
+          this._pendingBinaryBytes - writeLen
+        );
+        this._term.write(merged);
+        if (this._pendingBinaryBytes > 0) {
+          needMoreFrames = true;
+        }
+      }
+    }
+
+    if (this._pendingOutput) {
       if (this._pendingOutput.length > MAX_STDOUT_CHARS_PER_FRAME) {
         const slice = this._pendingOutput.slice(0, MAX_STDOUT_CHARS_PER_FRAME);
         this._pendingOutput = this._pendingOutput.slice(
           MAX_STDOUT_CHARS_PER_FRAME
         );
         this._term.write(slice);
-        if (
-          typeof window !== 'undefined' &&
-          typeof window.requestAnimationFrame === 'function'
-        ) {
-          this._outputFlushFrame = window.requestAnimationFrame(() => {
-            this._outputFlushFrame = null;
-            this._flushPendingOutput();
-          });
-        }
+        needMoreFrames = true;
       } else {
         const data = this._pendingOutput;
         this._pendingOutput = '';
         this._term.write(data);
       }
-    } else {
-      this._pendingOutput = '';
+    }
+
+    if (
+      needMoreFrames &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      this._outputFlushFrame = window.requestAnimationFrame(() => {
+        this._outputFlushFrame = null;
+        this._flushPendingOutput();
+      });
     }
   }
 
@@ -1288,7 +1394,6 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     ) {
       return;
     }
-    this._webglRetries = 0;
     this._attachWebglRenderer();
   }
 
@@ -1301,15 +1406,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       this._term.loadAddon(addon);
       this._webglAddon = addon;
       addon.onContextLoss(() => {
+        // Fall back cleanly to the DOM renderer rather than fighting the
+        // browser's WebGL context limit with repeated re-creations that flash.
         this._disposeWebglRenderer();
-        if (this._webglRetries < 2 && !this.isDisposed) {
-          this._webglRetries += 1;
-          this._attachWebglRenderer();
-        } else {
-          console.warn(
-            'WebGL context lost repeatedly; falling back to the DOM terminal renderer.'
-          );
-        }
       });
     } catch (error) {
       console.warn(
@@ -1360,6 +1459,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       window.clearInterval(this._disconnectedRetryTimer);
       this._disconnectedRetryTimer = null;
     }
+    if (this._connectionBannerTimer !== null) {
+      window.clearTimeout(this._connectionBannerTimer);
+      this._connectionBannerTimer = null;
+    }
   }
 
   private _onConnectionStatusChanged(
@@ -1369,8 +1472,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     if (this.isDisposed) {
       return;
     }
-    this._syncConnectionBanner(status);
     if (status === 'connected') {
+      this._sessionEndedOnServer = false;
+      this._syncConnectionBanner(status);
       if (this._disconnectedRetryTimer !== null) {
         window.clearInterval(this._disconnectedRetryTimer);
         this._disconnectedRetryTimer = null;
@@ -1378,28 +1482,92 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       if (this._isReady) {
         this._setSessionSize();
       }
+    } else if (status === 'connecting') {
+      this._syncConnectionBanner(status);
     } else if (status === 'disconnected') {
-      if (
-        this._disconnectedRetryTimer === null &&
-        typeof window !== 'undefined'
-      ) {
-        this._disconnectedRetryTimer = window.setInterval(() => {
-          if (
-            !this.isDisposed &&
-            document.visibilityState !== 'hidden' &&
-            navigator.onLine !== false &&
-            this.session.connectionStatus === 'disconnected'
-          ) {
-            void this.reconnect().catch(() => {
-              // Keep banner visible for manual retry.
-            });
+      this._syncConnectionBanner(status);
+      void this._probeSessionMissingOnServer().then(isMissing => {
+        if (this.isDisposed || this.session.connectionStatus !== 'disconnected') {
+          return;
+        }
+        if (isMissing) {
+          this._sessionEndedOnServer = true;
+          if (this._disconnectedRetryTimer !== null) {
+            window.clearInterval(this._disconnectedRetryTimer);
+            this._disconnectedRetryTimer = null;
           }
-        }, DISCONNECTED_RETRY_MS);
-      }
+          this._renderConnectionBanner('disconnected');
+          return;
+        }
+        if (
+          this._disconnectedRetryTimer === null &&
+          typeof window !== 'undefined'
+        ) {
+          this._disconnectedRetryTimer = window.setInterval(() => {
+            if (
+              !this.isDisposed &&
+              !this._sessionEndedOnServer &&
+              document.visibilityState !== 'hidden' &&
+              navigator.onLine !== false &&
+              this.session.connectionStatus === 'disconnected'
+            ) {
+              void this.reconnect().catch(() => {
+                // Keep banner visible for manual retry.
+              });
+            }
+          }, DISCONNECTED_RETRY_MS);
+        }
+      });
     }
   }
 
+  private async _probeSessionMissingOnServer(): Promise<boolean> {
+    try {
+      const settings = this.session.serverSettings;
+      const base = settings.baseUrl.replace(/\/+$/, '');
+      const url = `${base}/api/terminals/${encodeURIComponent(this.session.name)}`;
+      const response = await ServerConnection.makeRequest(
+        url,
+        { method: 'GET' },
+        settings
+      );
+      return response.status === 404;
+    } catch {
+      return false;
+    }
+  }
+
+  private async _restartDeadSession(): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
+    const settings = this.session.serverSettings;
+    const base = settings.baseUrl.replace(/\/+$/, '');
+    const url = `${base}/api/terminals`;
+    const resp = await ServerConnection.makeRequest(
+      url,
+      {
+        method: 'POST',
+        body: JSON.stringify({ name: this.session.name })
+      },
+      settings
+    );
+    if (!resp.ok) {
+      throw new Error(`Failed to recreate terminal session (${resp.status})`);
+    }
+    this._sessionEndedOnServer = false;
+    if (this._isReady) {
+      this._term.write('\r\n[Started fresh terminal session]\r\n');
+    }
+    await this.reconnect();
+  }
+
   private _syncConnectionBanner(status: TerminalNS.ConnectionStatus): void {
+    if (this._connectionBannerTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this._connectionBannerTimer);
+      this._connectionBannerTimer = null;
+    }
+
     if (status === 'connected') {
       if (this._connectionBanner) {
         this._connectionBanner.remove();
@@ -1408,6 +1576,29 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
 
+    // Avoid flashing the "Reconnecting…" banner during normal initial opens or
+    // brief sub-second network blips.
+    if (
+      status === 'connecting' &&
+      !this._connectionBanner &&
+      typeof window !== 'undefined'
+    ) {
+      this._connectionBannerTimer = window.setTimeout(() => {
+        this._connectionBannerTimer = null;
+        if (!this.isDisposed && this.session.connectionStatus === 'connecting') {
+          this._renderConnectionBanner('connecting');
+        }
+      }, 1500);
+      return;
+    }
+
+    this._renderConnectionBanner(status);
+  }
+
+  private _renderConnectionBanner(status: TerminalNS.ConnectionStatus): void {
+    if (status === 'connected') {
+      return;
+    }
     if (!this._connectionBanner) {
       const banner = document.createElement('div');
       banner.className = 'jp-Terminal-connectionBanner';
@@ -1421,26 +1612,41 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
     const message = document.createElement('span');
     message.className = 'jp-Terminal-connectionMessage';
-    message.textContent =
-      status === 'connecting'
-        ? this._trans.__('Reconnecting to terminal session…')
-        : this._trans.__(
-            'Connection interrupted. Your background session may still be running.'
-          );
+    if (status === 'disconnected' && this._sessionEndedOnServer) {
+      message.textContent = this._trans.__(
+        'Terminal session ended (server was restarted or closed).'
+      );
+    } else {
+      message.textContent =
+        status === 'connecting'
+          ? this._trans.__('Reconnecting to terminal session…')
+          : this._trans.__(
+              'Connection interrupted. Your background session may still be running.'
+            );
+    }
     this._connectionBanner.appendChild(message);
 
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'jp-Terminal-connectionBtn';
-    button.textContent =
-      status === 'connecting'
-        ? this._trans.__('Retry Now')
-        : this._trans.__('Reconnect');
-    button.addEventListener('click', () => {
-      void this.reconnect().catch(reason => {
-        console.warn('Manual terminal reconnect failed.', reason);
+    if (status === 'disconnected' && this._sessionEndedOnServer) {
+      button.textContent = this._trans.__('Restart Shell');
+      button.addEventListener('click', () => {
+        void this._restartDeadSession().catch(reason => {
+          console.warn('Failed to restart terminal session.', reason);
+        });
       });
-    });
+    } else {
+      button.textContent =
+        status === 'connecting'
+          ? this._trans.__('Retry Now')
+          : this._trans.__('Reconnect');
+      button.addEventListener('click', () => {
+        void this.reconnect().catch(reason => {
+          console.warn('Manual terminal reconnect failed.', reason);
+        });
+      });
+    }
     this._connectionBanner.appendChild(button);
   }
 
@@ -1471,15 +1677,6 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _onNetworkOrVisibilityRecover = (): void => {
     if (this.isDisposed || document.visibilityState === 'hidden') {
       return;
-    }
-    // Refresh xterm glyph atlas after GPU sleep / tab switch to avoid blank or
-    // corrupted characters in WebGL browsers.
-    if (this._isReady && this._termOpened) {
-      try {
-        this._term.clearTextureAtlas();
-      } catch {
-        // Ignore if renderer does not use a texture atlas.
-      }
     }
     if (this.session.connectionStatus !== 'disconnected') {
       return;
@@ -1616,7 +1813,33 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     ) {
       return;
     }
-    this._sendRawSessionSize();
+    // Send initial size immediately on connect; debounce subsequent resizes
+    // (sidebar toggle, splitter drag, fullscreen) so full-screen TUIs like agy
+    // or Claude Code receive one clean SIGWINCH instead of a redraw storm.
+    if (allowInitial) {
+      this._sendRawSessionSize();
+      return;
+    }
+    if (this._resizeSendTimer !== null) {
+      window.clearTimeout(this._resizeSendTimer);
+    }
+    this._resizeSendTimer = window.setTimeout(() => {
+      this._resizeSendTimer = null;
+      if (this.isDisposed || !this._term) {
+        return;
+      }
+      if (!this._canResizePty(false)) {
+        return;
+      }
+      if (
+        this._lastSentSize &&
+        this._lastSentSize.rows === this._term.rows &&
+        this._lastSentSize.cols === this._term.cols
+      ) {
+        return;
+      }
+      this._sendRawSessionSize();
+    }, 150);
   }
 
   private _setThemeAttribute(theme: string | null | undefined) {
@@ -1864,99 +2087,137 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     return out;
   }
 
+  private _getViewportBottomLines(count = 16): string[] {
+    if (!this._isReady || !this._term) {
+      return [];
+    }
+    const buf = this._term.buffer.active;
+    const end = Math.min(buf.length, buf.viewportY + this._term.rows);
+    const start = Math.max(0, end - count);
+    const lines: string[] = [];
+    for (let i = start; i < end; i++) {
+      const line = buf.getLine(i);
+      if (line) {
+        lines.push(line.translateToString(true));
+      }
+    }
+    return lines;
+  }
+
+  private _observeBinaryStdoutForAgentState(chunk: Uint8Array): void {
+    if (chunk.byteLength === 0 || this.isDisposed) {
+      return;
+    }
+    const now = Date.now();
+    const shouldAnalyze =
+      now - this._lastAgentSampleAt >= 280 || this._agentState !== 'running';
+    if (shouldAnalyze) {
+      const tail =
+        chunk.byteLength > 768
+          ? chunk.subarray(chunk.byteLength - 768)
+          : chunk;
+      const sample = this._agentTextDecoder.decode(tail, { stream: false });
+      this._observeStdoutForAgentState(sample);
+      return;
+    }
+    if (
+      this._agentSilenceTimer === null ||
+      now - this._lastSilenceResetAt >= 400
+    ) {
+      this._lastSilenceResetAt = now;
+      this._clearAgentSilenceTimer();
+      this._agentSilenceTimer = window.setTimeout(() => {
+        this._agentSilenceTimer = null;
+        this._evaluateAgentSilence();
+      }, 1800);
+    }
+  }
+
   private _observeStdoutForAgentState(chunk: string): void {
     if (!chunk || this.isDisposed) {
       return;
     }
-    const plain = this._stripAnsi(chunk).replace(/\r/g, '\n');
-
-    if (plain.trim().length > 0) {
-      this._recentPlainTail = (this._recentPlainTail + plain).slice(-1400);
-    }
-
     const now = Date.now();
-    // Surface a one-time actionable hint if Claude Code complains about remote xclip/SSH.
-    if (
-      !this._shownSshClipboardTip &&
-      /can't read your clipboard over ssh/i.test(plain)
-    ) {
-      this._shownSshClipboardTip = true;
-      Notification.info(
-        this._trans.__(
-          'Tip: Press Cmd+V (Mac), drag & drop an image, or click the Image icon in the pane bar to upload screenshots directly over HTTP — no ssh -X or xclip needed.'
-        ),
-        { autoClose: 8000 }
-      );
-    }
-    // Ignore tiny immediate keystroke echoes right after typing.
-    const isEcho = now - this._lastInputAt < 200 && plain.length <= 4;
-    if (
-      !isEcho &&
-      plain.trim().length >= 3 &&
-      this._agentState !== 'needs_attention'
-    ) {
-      if (this._agentRunningSince === 0) {
-        this._agentRunningSince = now;
+    // Sample only the tail of each chunk so rapid TUI redraws (e.g. agy / Claude
+    // Code streaming at 60 FPS) never block the main thread with ANSI stripping.
+    const sample = chunk.length > 768 ? chunk.slice(-768) : chunk;
+    const shouldAnalyze =
+      now - this._lastAgentSampleAt >= 280 || this._agentState !== 'running';
+    if (shouldAnalyze) {
+      this._lastAgentSampleAt = now;
+      const plain = this._stripAnsi(sample).replace(/\r/g, '\n');
+
+      // Surface a one-time actionable hint if Claude Code complains about remote xclip/SSH.
+      if (
+        !this._shownSshClipboardTip &&
+        /can't read your clipboard over ssh/i.test(plain)
+      ) {
+        this._shownSshClipboardTip = true;
+        Notification.info(
+          this._trans.__(
+            'Tip: Press Cmd+V (Mac), drag & drop an image, or click the Image icon in the pane bar to upload screenshots directly over HTTP — no ssh -X or xclip needed.'
+          ),
+          { autoClose: 8000 }
+        );
       }
-      if (this._agentState !== 'running') {
-        this._setAgentState('running', null, 'stdout');
+
+      // Ignore TUI input-box redraws right after non-Enter typing so typing a
+      // prompt inside agy / Claude Code / Codex does not falsely mark Running.
+      const recentlyTypedWithoutSubmit =
+        now - this._lastInputAt < 500 && now - this._lastSubmitAt > 800;
+      const isAutonomousBurst =
+        !recentlyTypedWithoutSubmit && plain.trim().length >= 3;
+
+      if (isAutonomousBurst && this._agentState !== 'needs_attention') {
+        const recentlySubmitted = now - this._lastSubmitAt < 2500;
+        this._autonomousBurstCount += 1;
+        if (recentlySubmitted || this._autonomousBurstCount >= 2) {
+          if (this._agentRunningSince === 0) {
+            this._agentRunningSince = now;
+          }
+          if (this._agentState !== 'running') {
+            this._setAgentState('running', null, 'stdout');
+          }
+        }
       }
     }
 
-    this._clearAgentSilenceTimer();
-    this._agentSilenceTimer = window.setTimeout(() => {
-      this._agentSilenceTimer = null;
-      this._evaluateAgentSilence();
-    }, 1800);
+    // Only reschedule silence evaluation at most every 400ms to avoid timer churn.
+    if (
+      this._agentSilenceTimer === null ||
+      now - this._lastSilenceResetAt >= 400
+    ) {
+      this._lastSilenceResetAt = now;
+      this._clearAgentSilenceTimer();
+      this._agentSilenceTimer = window.setTimeout(() => {
+        this._agentSilenceTimer = null;
+        this._evaluateAgentSilence();
+      }, 1800);
+    }
   }
 
   private _evaluateAgentSilence(): void {
     if (this.isDisposed) {
       return;
     }
-    const lines = this._recentPlainTail
-      .split('\n')
-      .map(ln => ln.trim())
-      .filter(ln => ln.length > 0);
-    const tailLines = lines.slice(-6);
-    const tailText = tailLines.join('\n');
-    const lastLine = tailLines[tailLines.length - 1] ?? '';
-
-    const needsApproval =
-      /do you want to|allow once|always allow|approve|waiting for (?:user|approval|input)|press enter|\[y\/n\]|\(y\/n\)|y\/n\?|yes, allow/i.test(
-        tailText
-      );
-    if (needsApproval) {
-      this._setAgentState(
-        'needs_attention',
-        lastLine.slice(0, 72) || this._trans.__('Waiting for approval'),
-        'prompt-heuristic'
-      );
-      return;
-    }
-
-    const runMs =
+    this._autonomousBurstCount = 0;
+    const lines = this._getViewportBottomLines(16);
+    const wasRunningMs =
       this._agentRunningSince > 0 ? Date.now() - this._agentRunningSince : 0;
-    const looksLikeError =
-      /traceback \(most recent|fatal:|unhandled exception|command not found|exit code [1-9]/i.test(
-        tailText
-      );
-    if (looksLikeError && runMs >= 800 && !this._isTerminalFocused()) {
-      this._setAgentState(
-        'error',
-        lastLine.slice(0, 72) || this._trans.__('Command error'),
-        'error-heuristic'
-      );
-      return;
-    }
+    const verdict = classifyAgentViewport(lines, {
+      wasRunningMs,
+      isFocused: this._isTerminalFocused()
+    });
+    this._setAgentState(verdict.state, verdict.summary, verdict.reason);
 
-    const looksLikeShellPrompt = /[$#❯➜»>]\s*$/.test(lastLine);
-    if (looksLikeShellPrompt && runMs >= 2200) {
-      this._setAgentState(
-        this._isTerminalFocused() ? 'idle' : 'done',
-        this._isTerminalFocused() ? null : this._trans.__('Finished'),
-        'prompt-return'
-      );
+    // While an Agent's viewport still displays an active thinking/working
+    // indicator during a quiet LLM pause, re-check periodically until it completes.
+    if (verdict.state === 'running') {
+      this._clearAgentSilenceTimer();
+      this._agentSilenceTimer = window.setTimeout(() => {
+        this._agentSilenceTimer = null;
+        this._evaluateAgentSilence();
+      }, 1800);
     }
   }
 
@@ -1997,8 +2258,13 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _agentSummary: string | null = null;
   private _agentRunningSince = 0;
   private _lastInputAt = 0;
-  private _recentPlainTail = '';
+  private _lastSubmitAt = 0;
+  private _autonomousBurstCount = 0;
+  private _lastAgentSampleAt = 0;
+  private _lastSilenceResetAt = 0;
   private _agentSilenceTimer: number | null = null;
+  private _titleChangeTimer: number | null = null;
+  private _resizeSendTimer: number | null = null;
   private _shownSshClipboardTip = false;
   private _imageFileInput: HTMLInputElement | null = null;
   private _escapePressedOnce = false;
@@ -2008,6 +2274,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _lastDevicePixelRatio =
     typeof window !== 'undefined' ? window.devicePixelRatio : 1;
   private _pendingOutput = '';
+  private _pendingBinaryChunks: Uint8Array[] = [];
+  private _pendingBinaryBytes = 0;
+  private _agentTextDecoder = new TextDecoder('utf-8', { fatal: false });
   private _outputFlushFrame: number | null = null;
   private _webglAddon: WebglAddon | null = null;
   private _sendMobileSequence(sequence: string): void {
@@ -2251,8 +2520,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this.node.style.removeProperty('--jp-mobile-kb-offset');
   }
 
-  private _webglRetries = 0;
   private _connectionBanner: HTMLElement | null = null;
+  private _connectionBannerTimer: number | null = null;
+  private _sessionEndedOnServer = false;
   private _dropOverlay: HTMLElement | null = null;
   private _dragDepth = 0;
   private _imageToast: HTMLElement | null = null;

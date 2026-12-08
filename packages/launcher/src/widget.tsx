@@ -207,20 +207,6 @@ export class Launcher extends VDomRenderer<ILauncher.IModel> {
       }
     });
 
-    // Build Mission Control quick-start actions from available commands.
-    const notebookCategory = this._trans.__('Notebook');
-    const firstNotebookItem: ILauncher.IItemOptions | undefined =
-      categories[notebookCategory]?.[0];
-
-    const heroActions: Array<{
-      id: string;
-      accent: 'primary' | 'notebook' | 'spaces' | 'command';
-      title: string;
-      description: string;
-      badge: string;
-      onLaunch: () => void;
-    }> = [];
-
     const runCommand = (
       command: string,
       args: Parameters<CommandRegistry['execute']>[1] = {}
@@ -244,129 +230,89 @@ export class Launcher extends VDomRenderer<ILauncher.IModel> {
         });
     };
 
-    if (this._commands.hasCommand('terminal:create-new')) {
-      heroActions.push({
-        id: 'new-terminal',
-        accent: 'primary',
-        title: this._trans.__('Agent Terminal'),
-        description: this._trans.__(
-          'Shell ready for Claude Code & CLIs with image paste'
-        ),
-        badge: this._trans.__('Shell'),
-        onLaunch: () => runCommand('terminal:create-new', { cwd: this.cwd })
-      });
-    }
-
-    if (firstNotebookItem) {
-      const nbArgs = { ...firstNotebookItem.args, cwd: this.cwd };
-      const nbLabel =
-        this._commands.label(firstNotebookItem.command, nbArgs) ||
-        this._trans.__('New Notebook');
-      heroActions.push({
-        id: 'new-notebook',
-        accent: 'notebook',
-        title: this._trans.__('New Notebook'),
-        description: this._trans.__('Launch %1 interactive workspace', nbLabel),
-        badge: this._trans.__('Notebook'),
-        onLaunch: () => runCommand(firstNotebookItem.command, nbArgs)
-      });
-    }
-
-    if (this._commands.hasCommand('terminal:show-sidebar')) {
-      heroActions.push({
-        id: 'terminal-spaces',
-        accent: 'spaces',
-        title: this._trans.__('Terminal Spaces'),
-        description: this._trans.__(
-          'Pin, rename, and group sessions in the Arc sidebar'
-        ),
-        badge: this._trans.__('Spaces'),
-        onLaunch: () => runCommand('terminal:show-sidebar')
-      });
-    }
-
-    const hasPalette = this._commands.hasCommand(
-      'apputils:activate-command-palette'
-    );
-    if (hasPalette) {
-      heroActions.push({
-        id: 'command-palette',
-        accent: 'command',
-        title: this._trans.__('Command Palette'),
-        description: this._trans.__(
-          'Jump to any command, file, setting, or theme'
-        ),
-        badge: this._trans.__('Quick Jump'),
-        onLaunch: () => runCommand('apputils:activate-command-palette')
-      });
-    }
-
     const displayCwd = this.cwd || '~';
 
-    // Wrap the sections in body and content divs.
-    return (
-      <div className="jp-Launcher-body jp-zoom-target">
-        <div className="jp-Launcher-content">
-          <div className="jp-Launcher-hero">
-            <div className="jp-Launcher-heroTop">
-              <span className="jp-Launcher-heroBadge">
-                {this._trans.__('Mission Control')}
-              </span>
-              <div className="jp-Launcher-cwd">
-                <h3>{displayCwd}</h3>
+    // When terminal commands are available, keep the Launcher focused and
+    // minimal with terminal workflows only.
+    if (this._commands.hasCommand('terminal:create-new')) {
+      const terminalActions: Array<{
+        id: string;
+        accent: 'primary' | 'secondary';
+        title: string;
+        description: string;
+        badge: string;
+        onLaunch: () => void;
+      }> = [
+        {
+          id: 'new-terminal',
+          accent: 'primary',
+          title: this._trans.__('New Terminal'),
+          description: this._trans.__(
+            'Open a native shell session in the current folder'
+          ),
+          badge: this._trans.__('Shell'),
+          onLaunch: () => runCommand('terminal:create-new', { cwd: this.cwd })
+        }
+      ];
+
+      if (this._commands.hasCommand('terminal:create-worktree')) {
+        terminalActions.push({
+          id: 'new-worktree',
+          accent: 'secondary',
+          title: this._trans.__('Git Worktree'),
+          description: this._trans.__(
+            'Isolated branch and directory for parallel agents'
+          ),
+          badge: this._trans.__('Git'),
+          onLaunch: () => runCommand('terminal:create-worktree')
+        });
+      }
+
+      if (this._commands.hasCommand('terminal:launch-recipe')) {
+        terminalActions.push({
+          id: 'launch-recipe',
+          accent: 'secondary',
+          title: this._trans.__('Workspace Recipe'),
+          description: this._trans.__(
+            'Launch a multi-pane layout for coding agents'
+          ),
+          badge: this._trans.__('Layout'),
+          onLaunch: () => runCommand('terminal:launch-recipe')
+        });
+      }
+
+      if (this._commands.hasCommand('terminal:show-sidebar')) {
+        terminalActions.push({
+          id: 'terminal-spaces',
+          accent: 'secondary',
+          title: this._trans.__('Terminal Spaces'),
+          description: this._trans.__(
+            'Switch, group, or restore running sessions'
+          ),
+          badge: this._trans.__('Spaces'),
+          onLaunch: () => runCommand('terminal:show-sidebar')
+        });
+      }
+
+      return (
+        <div className="jp-Launcher-body jp-mod-terminalOnly jp-zoom-target">
+          <div className="jp-Launcher-content jp-mod-terminalOnly">
+            <div className="jp-Launcher-hero">
+              <div className="jp-Launcher-heroTop">
+                <h1 className="jp-Launcher-heroTitle">
+                  {this._trans.__('Terminal')}
+                </h1>
+                <div className="jp-Launcher-cwd">
+                  <h3>{displayCwd}</h3>
+                </div>
               </div>
-            </div>
-            <h1 className="jp-Launcher-heroTitle">
-              {this._trans.__('What are we building today?')}
-            </h1>
-            <p className="jp-Launcher-heroSubtitle">
-              {this._trans.__(
-                'Start an agent-ready terminal with image paste, open a notebook, or jump anywhere in your workspace.'
-              )}
-            </p>
-            {hasPalette && (
-              <button
-                type="button"
-                className="jp-Launcher-heroSearch"
-                onClick={event => {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                  runCommand('apputils:activate-command-palette');
-                }}
-              >
-                <svg
-                  className="jp-Launcher-heroIcon"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <circle
-                    cx="7"
-                    cy="7"
-                    r="4.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <path
-                    d="M10.4 10.4L13.5 13.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <span className="jp-Launcher-heroSearchText">
-                  {this._trans.__(
-                    'Run a command, open a file, or switch space…'
-                  )}
-                </span>
-                <kbd className="jp-Launcher-heroKbd">
-                  {this._trans.__('⌘K')}
-                </kbd>
-              </button>
-            )}
-            {heroActions.length > 0 && (
+              <p className="jp-Launcher-heroSubtitle">
+                {this._trans.__(
+                  'Fast shell workspace for coding agents and CLIs.'
+                )}
+              </p>
               <div className="jp-Launcher-heroGrid">
-                {heroActions.map(action => (
+                {terminalActions.map(action => (
                   <button
                     key={action.id}
                     type="button"
@@ -397,10 +343,16 @@ export class Launcher extends VDomRenderer<ILauncher.IModel> {
                   </button>
                 ))}
               </div>
-            )}
+            </div>
           </div>
-          {sections}
         </div>
+      );
+    }
+
+    // Fallback when terminal commands are absent (e.g. standalone unit tests).
+    return (
+      <div className="jp-Launcher-body jp-zoom-target">
+        <div className="jp-Launcher-content">{sections}</div>
       </div>
     );
   }

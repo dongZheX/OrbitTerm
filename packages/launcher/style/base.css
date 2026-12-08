@@ -41,6 +41,10 @@
   justify-content: center;
 }
 
+.jp-Launcher-body.jp-mod-terminalOnly {
+  align-items: center;
+}
+
 .jp-Launcher-content {
   width: 100%;
   max-width: 1080px;
@@ -48,6 +52,11 @@
   padding: var(--jp-private-launcher-top-padding)
     var(--jp-private-launcher-side-padding) 48px;
   box-sizing: border-box;
+}
+
+.jp-Launcher-content.jp-mod-terminalOnly {
+  max-width: 680px;
+  padding: 24px 28px;
 }
 
 /* Agentic Mission Control Hero */
@@ -190,7 +199,7 @@
 
 .jp-Launcher-heroGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 

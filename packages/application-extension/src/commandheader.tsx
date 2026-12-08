@@ -888,7 +888,6 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
       }
       if (zenMode) {
         syncZenBarLabels();
-        triggerShellRelayout();
       }
     };
 

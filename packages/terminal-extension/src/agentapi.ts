@@ -28,6 +28,7 @@ export interface IServerTerminalTelemetry {
   cwd: string | null;
   foregroundProcess: string | null;
   hasActiveChild: boolean;
+  agentKind?: 'agy' | 'claude' | 'codex' | 'gemini' | null;
   hook: ITerminalHookStatus | null;
   git: IGitInfo;
 }

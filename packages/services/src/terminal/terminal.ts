@@ -116,6 +116,11 @@ export interface IMessage {
    * The content of the message.
    */
   readonly content?: JSONPrimitive[];
+
+  /**
+   * Raw UTF-8 binary stdout payload when using the native Rust PTY fast-path.
+   */
+  readonly binaryContent?: Uint8Array;
 }
 
 /**

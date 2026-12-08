@@ -554,14 +554,16 @@ function activate(
     const localSummary = widget?.content.agentSummary ?? null;
     const hook = telem?.hook ?? null;
 
-    // Prefer explicit Agent hook state when fresh, otherwise combine local
-    // OSC/BEL/stdout heuristics with live foreground child process detection.
+    // Prefer explicit Agent hook state when fresh. For persistent interactive
+    // Agent CLIs (agy / claude / codex / gemini), rely on viewport/OSC/BEL state
+    // rather than treating their long-lived process as perpetually "running".
     let state: ITerminal.AgentState = localState;
     let summary: string | null = localSummary;
+    const agentKind = telem?.agentKind ?? null;
     if (hook && hook.state !== 'idle') {
       state = hook.state;
       summary = hook.summary || localSummary;
-    } else if (state === 'idle' && telem?.hasActiveChild) {
+    } else if (state === 'idle' && telem?.hasActiveChild && !agentKind) {
       state = 'running';
     }
 
@@ -569,6 +571,7 @@ function activate(
       state,
       summary,
       foregroundProcess: telem?.foregroundProcess ?? null,
+      agentKind,
       cwd: telem?.cwd ?? null,
       branch: telem?.git?.isRepo ? telem.git.branch : undefined,
       added: telem?.git?.isRepo ? telem.git.added : undefined,
@@ -939,13 +942,9 @@ function activate(
     const isFullscreen = app.commands.isToggled('application:toggle-zen-mode');
     const zoomed = savedZoomLayout !== null;
 
-    // Identify visible terminal panes and locate the spatial top-left and
-    // top-right corners so global Full Screen / Sidebar buttons appear once
-    // instead of repeating on every split pane.
-    const visiblePanes: Array<{
-      widget: MainAreaWidget<ITerminal.ITerminal>;
-      rect: DOMRect;
-    }> = [];
+    // Identify visible terminal panes and locate the spatial top-left corner
+    // ONLY in Full Screen mode (avoiding forced layout reflows in normal mode).
+    const visiblePanes: Array<MainAreaWidget<ITerminal.ITerminal>> = [];
     tracker.forEach(widget => {
       if (widget.parent instanceof DockPanel && widget.parent !== observedDock) {
         observedDock?.layoutModified.disconnect(scheduleMinimalTabSync);
@@ -953,32 +952,31 @@ function activate(
         observedDock.layoutModified.connect(scheduleMinimalTabSync);
       }
       if (!widget.isDisposed && widget.isVisible) {
-        visiblePanes.push({
-          widget,
-          rect: widget.node.getBoundingClientRect()
-        });
+        visiblePanes.push(widget);
       }
     });
 
-    const positioned = visiblePanes.filter(
-      entry => entry.rect.width > 0 && entry.rect.height > 0
-    );
-    const CORNER_ROW_TOLERANCE = 12;
     let topLeftPane: MainAreaWidget<ITerminal.ITerminal> | null = null;
-    if (positioned.length > 0) {
-      let minTop = Infinity;
-      for (const entry of positioned) {
-        if (entry.rect.top < minTop) {
-          minTop = entry.rect.top;
+    if (isFullscreen && visiblePanes.length > 0) {
+      const positioned = visiblePanes
+        .map(widget => ({ widget, rect: widget.node.getBoundingClientRect() }))
+        .filter(entry => entry.rect.width > 0 && entry.rect.height > 0);
+      const CORNER_ROW_TOLERANCE = 12;
+      if (positioned.length > 0) {
+        let minTop = Infinity;
+        for (const entry of positioned) {
+          if (entry.rect.top < minTop) {
+            minTop = entry.rect.top;
+          }
         }
+        const topRow = positioned.filter(
+          entry => entry.rect.top - minTop <= CORNER_ROW_TOLERANCE
+        );
+        topRow.sort((a, b) => a.rect.left - b.rect.left);
+        topLeftPane = topRow[0].widget;
+      } else {
+        topLeftPane = visiblePanes[0];
       }
-      const topRow = positioned.filter(
-        entry => entry.rect.top - minTop <= CORNER_ROW_TOLERANCE
-      );
-      topRow.sort((a, b) => a.rect.left - b.rect.left);
-      topLeftPane = topRow[0].widget;
-    } else if (visiblePanes.length > 0) {
-      topLeftPane = visiblePanes[0].widget;
     }
 
     const visibleCount = visiblePanes.length;
@@ -1013,8 +1011,6 @@ function activate(
           });
         }
       }
-      widget.contentHeader.update();
-      widget.update();
     });
     broadcastAgentSummary();
   };
@@ -1022,11 +1018,16 @@ function activate(
   window.addEventListener('resize', scheduleMinimalTabSync);
 
   let workspaceLoaded = false;
+  let lastSavedWorkspaceDigest = '';
   workspaceModel.changed.connect(() => {
     applyWorkspaceTitlesToWidgets();
-    syncMinimalTabMode();
+    scheduleMinimalTabSync();
     if (workspaceLoaded) {
-      void saveWorkspaceThrottler.invoke();
+      const digest = JSON.stringify(workspaceModel.toJSON());
+      if (digest !== lastSavedWorkspaceDigest) {
+        lastSavedWorkspaceDigest = digest;
+        void saveWorkspaceThrottler.invoke();
+      }
     }
   });
 
@@ -1073,7 +1074,9 @@ function activate(
   void app.restored.then(() => {
     const dockPanel = document.getElementById('jp-main-dock-panel');
     if (dockPanel) {
-      dockObserver.observe(dockPanel, { childList: true, subtree: true });
+      // Only observe direct children (.lm-DockPanel-tabBar additions/removals),
+      // never subtree mutations inside xterm terminals.
+      dockObserver.observe(dockPanel, { childList: true });
     }
     syncMinimalTabMode();
   });
@@ -1867,9 +1870,17 @@ function activate(
   }
   app.shell.add(sidebar, 'left', { rank: 150, type: 'Terminals' });
 
+  let sidebarNotifyQueued = false;
   const notifySidebar = () => {
-    sidebar.notifyExternalChange();
-    syncMinimalTabMode();
+    if (sidebarNotifyQueued) {
+      return;
+    }
+    sidebarNotifyQueued = true;
+    window.requestAnimationFrame(() => {
+      sidebarNotifyQueued = false;
+      sidebar.notifyExternalChange();
+      syncMinimalTabMode();
+    });
   };
   notifySettingsChanged = notifySidebar;
   tracker.currentChanged.connect(notifySidebar);
@@ -1996,6 +2007,7 @@ function activate(
 
   // Poll live backend terminal telemetry (Agent hook states, cwd, foreground process, git diff).
   let telemetryBusy = false;
+  let lastTelemetryDigest = '';
   const pollTelemetry = async (): Promise<void> => {
     if (telemetryBusy || document.hidden || tracker.size === 0) {
       return;
@@ -2011,6 +2023,11 @@ function activate(
       const latest = await fetchTerminalTelemetry(
         serviceManager.serverSettings
       );
+      const nextDigest = JSON.stringify(latest);
+      if (nextDigest === lastTelemetryDigest) {
+        return;
+      }
+      lastTelemetryDigest = nextDigest;
       serverTelemetry.clear();
       for (const [k, v] of Object.entries(latest)) {
         serverTelemetry.set(k, v);
@@ -2038,7 +2055,7 @@ function activate(
   };
   window.setInterval(() => {
     void pollTelemetry();
-  }, 2500);
+  }, 5000);
 
   // Bridge CLI `jlab open` / `jlab diff` / `jlab notify` actions straight into the DockPanel.
   let lastUiActionId = 0;
@@ -2099,7 +2116,7 @@ function activate(
   };
   window.setInterval(() => {
     void pollUiActions();
-  }, 1200);
+  }, 2000);
 
   // iTerm2 + tmux conflict-free split pane keyboard shortcuts when a terminal is focused.
   const isMac =
@@ -2316,7 +2333,9 @@ function activate(
           sidebar.requestRename(name);
         },
         onShutdown: () => {
-          void serviceManager.terminals.shutdown(name);
+          // Clicking × in the main workspace hides/minimizes the pane while
+          // keeping the terminal session alive in the left sidebar.
+          widget.close();
         }
       },
       translator
@@ -2324,19 +2343,36 @@ function activate(
     arcHeader.setHidden(false);
     widget.contentHeader.addWidget(arcHeader);
 
+    // Throttle shell-title sync so animated TUI title spinners (e.g. agy / Claude
+    // Code updating titles 10-30x/sec) never trigger rapid workspace reflows.
+    let titleSyncTimer: number | null = null;
+    let pendingShellLabel = '';
     widget.title.changed.connect(() => {
       const label = TabBarSvg.titleLabel(widget.title);
       if (
-        label &&
-        label !== '...' &&
-        workspaceModel.getCustomTitle(name) === undefined
+        !label ||
+        label === '...' ||
+        workspaceModel.getCustomTitle(name) !== undefined
       ) {
-        workspaceModel.setShellTitle(name, label);
+        return;
       }
-      arcHeader.refresh();
+      pendingShellLabel = label;
+      if (titleSyncTimer === null) {
+        titleSyncTimer = window.setTimeout(() => {
+          titleSyncTimer = null;
+          if (!widget.isDisposed && pendingShellLabel) {
+            workspaceModel.setShellTitle(name, pendingShellLabel);
+            arcHeader.refresh();
+          }
+        }, 600);
+      }
     });
 
     widget.disposed.connect(() => {
+      if (titleSyncTimer !== null) {
+        window.clearTimeout(titleSyncTimer);
+        titleSyncTimer = null;
+      }
       notifySidebar();
       scheduleMinimalTabSync();
     });
@@ -3921,12 +3957,13 @@ class ArcTerminalHeader extends Widget {
     );
     this.node.appendChild(this._zoomBtn);
 
-    // Close / Shut Down
+    // Hide / Minimize pane (keeps backend terminal running; shut down from left sidebar)
     this._closeBtn = makeIconBtn(
       'M4 4l8 8M12 4l-8 8',
-      this._trans.__('Shut Down Terminal'),
-      () => this._callbacks.onShutdown(),
-      'jp-mod-danger'
+      this._trans.__(
+        'Hide Pane (keeps terminal running in background; shut down from sidebar)'
+      ),
+      () => this._callbacks.onShutdown()
     );
     this.node.appendChild(this._closeBtn);
 
@@ -3988,20 +4025,31 @@ class ArcTerminalHeader extends Widget {
     if (agent && agent.state !== 'idle') {
       this._agentBtn.style.display = 'inline-flex';
       this._agentBtn.className = `jp-Terminal-arcHeaderAgentPill jp-mod-${agent.state}`;
+      const prefix = agent.agentKind ? `${agent.agentKind} · ` : '';
       if (agent.state === 'needs_attention') {
         this._agentBtn.textContent =
-          agent.summary || this._trans.__('Waiting');
+          agent.summary || `${prefix}${this._trans.__('Waiting')}`;
       } else if (agent.state === 'error') {
-        this._agentBtn.textContent = agent.summary || this._trans.__('Error');
-      } else if (agent.state === 'done') {
-        this._agentBtn.textContent = this._trans.__('Done');
-      } else {
         this._agentBtn.textContent =
-          agent.foregroundProcess || this._trans.__('Running');
+          agent.summary || `${prefix}${this._trans.__('Error')}`;
+      } else if (agent.state === 'done') {
+        this._agentBtn.textContent = `${prefix}${this._trans.__('Done')}`;
+      } else {
+        this._agentBtn.textContent = agent.agentKind
+          ? `${agent.agentKind} · ${this._trans.__('Working')}`
+          : agent.foregroundProcess || this._trans.__('Running');
       }
       this._agentBtn.title =
         agent.summary ||
         this._trans.__('Agent status — click to acknowledge');
+    } else if (agent?.agentKind) {
+      this._agentBtn.style.display = 'inline-flex';
+      this._agentBtn.className = 'jp-Terminal-arcHeaderAgentPill jp-mod-idle';
+      this._agentBtn.textContent = `${agent.agentKind} · ${this._trans.__('Ready')}`;
+      this._agentBtn.title = this._trans.__(
+        '%1 is ready for your next prompt',
+        agent.agentKind
+      );
     } else {
       this._agentBtn.style.display = 'none';
     }

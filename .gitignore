@@ -31,6 +31,8 @@ jupyterlab/geckodriver
 jupyterlab/static
 jupyterlab/schemas
 jupyterlab/themes
+jupyterlab/bin
+rust-pty/target
 jupyterlab/style.js
 jupyterlab/tests/**/static
 jupyterlab/tests/**/labextension

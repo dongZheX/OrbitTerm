@@ -1,6 +1,6 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
-import { URLExt } from '@jupyterlab/coreutils';
+import { PageConfig, URLExt } from '@jupyterlab/coreutils';
 
 import type { JSONPrimitive } from '@lumino/coreutils';
 import { PromiseDelegate } from '@lumino/coreutils';
@@ -104,11 +104,42 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
    * @param queue - whether to queue the message if it cannot be sent
    */
   _sendMessage(message: Terminal.IMessage, queue = true): void {
-    if (this._isDisposed || !message.content) {
+    if (this._isDisposed || (!message.content && !message.binaryContent)) {
       return;
     }
     if (this.connectionStatus === 'connected' && this._ws) {
-      const msg = [message.type, ...message.content];
+      if (this._useRustPty) {
+        if (message.type === 'stdin' && message.content) {
+          const text = String(message.content[0] ?? '');
+          const encoded = this._textEncoder.encode(text);
+          const frame = new Uint8Array(1 + encoded.byteLength);
+          frame[0] = Private.OP_DATA;
+          frame.set(encoded, 1);
+          this._ws.send(frame);
+        } else if (
+          message.type === 'set_size' &&
+          message.content &&
+          message.content.length >= 2
+        ) {
+          const rows = Math.max(
+            1,
+            Math.min(65535, Math.round(Number(message.content[0]) || 24))
+          );
+          const cols = Math.max(
+            1,
+            Math.min(65535, Math.round(Number(message.content[1]) || 80))
+          );
+          const frame = new Uint8Array(5);
+          frame[0] = Private.OP_RESIZE;
+          frame[1] = (rows >> 8) & 0xff;
+          frame[2] = rows & 0xff;
+          frame[3] = (cols >> 8) & 0xff;
+          frame[4] = cols & 0xff;
+          this._ws.send(frame);
+        }
+        return;
+      }
+      const msg = [message.type, ...(message.content ?? [])];
       this._ws.send(JSON.stringify(msg));
     } else if (queue) {
       this._pendingMessages.push(message);
@@ -199,6 +230,38 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
       );
       this._reconnectTimeout = setTimeout(this._createSocket, timeout);
       this._reconnectAttempt += 1;
+
+      // After the first failed retry, check whether the terminal session still
+      // exists on the server. If the server responds 404 (e.g. after a server
+      // restart), stop retrying instead of spamming 404 reconnect loops.
+      if (this._reconnectAttempt >= 2) {
+        const probeUrl = URLExt.join(
+          this.serverSettings.baseUrl,
+          'api',
+          'terminals',
+          encodeURIComponent(this._name)
+        );
+        void ServerConnection.makeRequest(
+          probeUrl,
+          { method: 'GET' },
+          this.serverSettings
+        )
+          .then(resp => {
+            if (
+              resp.status === 404 &&
+              !this._isDisposed &&
+              this._connectionStatus === 'connecting'
+            ) {
+              clearTimeout(this._reconnectTimeout);
+              this._clearSocket();
+              this._reconnectAttempt = this._reconnectLimit;
+              this._updateConnectionStatus('disconnected');
+            }
+          })
+          .catch(() => {
+            // Network still down; keep normal exponential backoff retries.
+          });
+      }
     } else {
       this._updateConnectionStatus('disconnected');
     }
@@ -264,13 +327,22 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
 
     const name = this._name;
     const settings = this.serverSettings;
+    this._useRustPty = PageConfig.getOption('rustPtyAvailable') === 'true';
 
-    let url = URLExt.join(
-      settings.wsUrl,
-      'terminals',
-      'websocket',
-      encodeURIComponent(name)
-    );
+    let url = this._useRustPty
+      ? URLExt.join(
+          settings.wsUrl,
+          'lab',
+          'api',
+          'pty-ws',
+          encodeURIComponent(name)
+        )
+      : URLExt.join(
+          settings.wsUrl,
+          'terminals',
+          'websocket',
+          encodeURIComponent(name)
+        );
 
     // If token authentication is in use.
     const token = settings.token;
@@ -279,15 +351,53 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
     }
 
     this._ws = new settings.WebSocket(url);
+    if (this._useRustPty) {
+      this._ws.binaryType = 'arraybuffer';
+      this._ws.onopen = this._onWSOpen;
+    }
 
     this._ws.onmessage = this._onWSMessage;
     this._ws.onclose = this._onWSClose;
     this._ws.onerror = this._onWSClose;
   };
 
+  private _onWSOpen = () => {
+    if (this._isDisposed || !this._useRustPty) {
+      return;
+    }
+    if (this._connectionStatus === 'connecting') {
+      this._updateConnectionStatus('connected');
+    }
+  };
+
   // Websocket messages events are defined as variables to bind `this`
   private _onWSMessage = (event: MessageEvent) => {
     if (this._isDisposed) {
+      return;
+    }
+    if (this._useRustPty && event.data instanceof ArrayBuffer) {
+      const buf = new Uint8Array(event.data);
+      if (buf.byteLength === 0) {
+        return;
+      }
+      if (this._connectionStatus === 'connecting') {
+        this._updateConnectionStatus('connected');
+      }
+      const op = buf[0];
+      if (op === Private.OP_DATA || op === Private.OP_REPLAY) {
+        const payload = buf.subarray(1);
+        if (payload.byteLength > 0) {
+          this._messageReceived.emit({
+            type: 'stdout',
+            binaryContent: payload
+          });
+        }
+      } else if (op === Private.OP_EXIT) {
+        this._messageReceived.emit({
+          type: 'disconnect'
+        });
+        this.dispose();
+      }
       return;
     }
     const data = JSON.parse(event.data) as JSONPrimitive[];
@@ -400,9 +510,15 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
   private _reconnectAttempt = 0;
   private _pendingMessages: Terminal.IMessage[] = [];
   private _terminalAPIClient: Terminal.ITerminalAPIClient;
+  private _useRustPty = false;
+  private _textEncoder = new TextEncoder();
 }
 
 namespace Private {
+  export const OP_DATA = 0x00;
+  export const OP_RESIZE = 0x01;
+  export const OP_REPLAY = 0x02;
+  export const OP_EXIT = 0x03;
   /**
    * Get a random integer between min and max, inclusive of both.
    *
