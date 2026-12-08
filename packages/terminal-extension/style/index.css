@@ -15,3 +15,4 @@
 @import url('~@jupyterlab/mainmenu/style/index.css');
 @import url('~@jupyterlab/running/style/index.css');
 @import url('~@jupyterlab/terminal/style/index.css');
+@import url('./base.css');

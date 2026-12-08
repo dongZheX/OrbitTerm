@@ -46,9 +46,14 @@ export namespace ITerminal {
     setOption<K extends keyof IOptions>(option: K, value: IOptions[K]): void;
 
     /**
-     * Refresh the terminal session.
+     * Refresh the terminal session (reconnects and clears viewport).
      */
     refresh(): Promise<void>;
+
+    /**
+     * Reconnect the terminal session while preserving scrollback output.
+     */
+    reconnect?(): Promise<void>;
 
     /**
      * Check if terminal has any text selected.
@@ -75,6 +80,22 @@ export namespace ITerminal {
      * A signal emitted when users should be reminded how to leave terminal focus.
      */
     escapeHintRequested: ISignal<this, void>;
+
+    /**
+     * User-defined custom title locked against shell OSC title updates.
+     */
+    readonly customTitle?: string | null;
+
+    /**
+     * Set or clear a user-defined custom title for the terminal.
+     */
+    setCustomTitle?(title: string | null): void;
+
+    /**
+     * A signal emitted whenever user input is sent from this terminal to stdin,
+     * enabling tmux-style synchronized pane broadcasting.
+     */
+    readonly inputSent?: ISignal<this, string>;
   }
   /**
    * Options for the terminal widget.
@@ -147,6 +168,43 @@ export namespace ITerminal {
      * Treat option as meta key on macOS.
      */
     macOptionIsMeta?: boolean;
+
+    /**
+     * Allow holding Option/Alt while dragging to force text selection
+     * even when applications such as tmux enable mouse reporting.
+     */
+    macOptionClickForcesSelection?: boolean;
+
+    /**
+     * Keep shell shortcuts (Ctrl+B for tmux, Ctrl+Shift+C/V for copy/paste)
+     * inside the focused terminal instead of letting JupyterLab intercept them.
+     */
+    interceptShellShortcuts?: boolean;
+
+    /**
+     * Automatically copy selected terminal text to the clipboard.
+     */
+    copyOnSelect?: boolean;
+
+    /**
+     * Rendering backend for xterm.js ('auto', 'webgl', or 'dom').
+     */
+    renderer?: Renderer;
+
+    /**
+     * Minimum WCAG contrast ratio enforced between terminal text and background.
+     */
+    minimumContrastRatio?: number;
+
+    /**
+     * Keepalive interval in seconds to prevent proxy idle disconnects (0 disables).
+     */
+    keepAliveInterval?: number;
+
+    /**
+     * Controls when this terminal sends PTY resize (`set_size`) messages to the server.
+     */
+    resizeMode?: ResizeMode;
   }
 
   /**
@@ -165,8 +223,25 @@ export namespace ITerminal {
     screenReaderMode: false, // False by default, can cause scrollbar mouse interaction issues.
     pasteWithCtrlV: true,
     autoFit: true,
-    macOptionIsMeta: false
+    macOptionIsMeta: false,
+    macOptionClickForcesSelection: true,
+    interceptShellShortcuts: true,
+    copyOnSelect: false,
+    renderer: 'auto',
+    minimumContrastRatio: 4.5,
+    keepAliveInterval: 30,
+    resizeMode: 'follow-active'
   };
+
+  /**
+   * Controls when a terminal widget sends `set_size` (SIGWINCH) to the server PTY.
+   */
+  export type ResizeMode = 'follow-active' | 'passive' | 'always';
+
+  /**
+   * A type for the terminal renderer backend.
+   */
+  export type Renderer = 'auto' | 'webgl' | 'dom';
 
   /**
    * A type for the terminal theme.

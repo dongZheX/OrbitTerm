@@ -4,8 +4,19 @@
 |----------------------------------------------------------------------------*/
 
 .jp-Terminal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 240px;
   min-height: 120px;
+}
+
+.jp-Terminal-termHost {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
 }
 
 .jp-Terminal-body {
@@ -52,4 +63,240 @@
 
 [data-term-theme='dark'] .xterm .xterm-viewport {
   background-color: black;
+}
+
+/* Connection status & recovery banner */
+.jp-Terminal-connectionBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color2)
+  );
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Terminal-connectionBanner.jp-mod-disconnected {
+  background-color: var(--md-sys-color-error-container, var(--jp-error-color3));
+  color: var(--md-sys-color-on-error-container, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-connectionMessage {
+  flex: 1;
+  min-width: 0;
+}
+
+.jp-Terminal-connectionBtn {
+  height: 24px;
+  padding: 0 12px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline, var(--jp-border-color1));
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Image drag-and-drop overlay for Claude Code / CLI agents */
+.jp-Terminal-dropOverlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  border: 2px dashed var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(--md-sys-color-scrim, var(--jp-layout-color2));
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.jp-Terminal-dropCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 26px;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color1)
+  );
+  border: 1px solid var(--md-sys-color-primary, var(--jp-brand-color1));
+  box-shadow: var(--jp-elevation-z8);
+  text-align: center;
+}
+
+.jp-Terminal-dropTitle {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size2);
+  font-weight: 600;
+}
+
+.jp-Terminal-dropHint {
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+}
+
+/* Floating pasted image confirmation toast */
+.jp-Terminal-imageToast {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color2)
+  );
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  box-shadow: var(--jp-elevation-z6);
+  pointer-events: none;
+}
+
+.jp-Terminal-imageToastThumb {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+}
+
+/* Mobile virtual key accessory bar (hidden on desktop, docked above keyboard on touch/narrow viewports) */
+.jp-Terminal-mobileBar {
+  display: none;
+}
+
+.jp-Terminal-mobileFileInput {
+  display: none;
+}
+
+@media (width <= 768px), (pointer: coarse) {
+  .jp-Terminal {
+    min-width: 0;
+    padding-bottom: var(--jp-mobile-kb-offset, 0);
+    box-sizing: border-box;
+  }
+
+  .jp-Terminal-body {
+    padding: 4px 6px;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing xterm's hidden input */
+  .jp-Terminal .xterm-helper-textarea {
+    font-size: var(--jp-content-font-size2, 16px) !important;
+  }
+
+  .jp-Terminal-mobileBar {
+    position: relative;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 6px 8px calc(6px + var(--jp-safe-area-bottom, 0px));
+    background-color: var(
+      --md-sys-color-surface-container,
+      var(--jp-layout-color1)
+    );
+    border-top: 1px solid
+      var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  }
+
+  .jp-Terminal-mobileBar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .jp-Terminal-mobileKey {
+    flex: 0 0 auto;
+    min-width: 36px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--md-sys-shape-corner-small, 8px);
+    border: 1px solid
+      var(--md-sys-color-outline-variant, var(--jp-border-color1));
+    background-color: var(
+      --md-sys-color-surface-container-high,
+      var(--jp-layout-color2)
+    );
+    color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+    font-family: var(--jp-code-font-family);
+    font-size: var(--jp-ui-font-size1);
+    font-weight: 500;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+  }
+
+  .jp-Terminal-mobileKey:active {
+    background-color: var(
+      --md-sys-color-secondary-container,
+      var(--jp-brand-color3)
+    );
+  }
+
+  .jp-Terminal-mobileKey.jp-mod-active {
+    background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+    border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+    color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  }
+
+  .jp-Terminal-mobileKey.jp-mod-accent {
+    background-color: var(
+      --md-sys-color-primary-container,
+      var(--jp-brand-color3)
+    );
+    border-color: transparent;
+    color: var(--md-sys-color-on-primary-container, var(--jp-brand-color0));
+  }
+
+  .jp-Terminal-mobileKey.jp-mod-danger {
+    color: var(--md-sys-color-error, var(--jp-error-color1));
+  }
+}
+
+.jp-Terminal-imageToastMeta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.jp-Terminal-imageToastTitle {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.jp-Terminal-imageToastSub {
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

@@ -2,6 +2,7 @@
 // Distributed under the terms of the Modified BSD License.
 
 import { Dialog, Notification, showDialog } from '@jupyterlab/apputils';
+import { ServerConnection } from '@jupyterlab/services';
 import type { Terminal as TerminalNS } from '@jupyterlab/services';
 import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
@@ -23,6 +24,7 @@ import type { Unicode11Addon } from '@xterm/addon-unicode11';
 import type { WebLinksAddon } from '@xterm/addon-web-links';
 import type { WebglAddon } from '@xterm/addon-webgl';
 import { ITerminal } from '.';
+import { compactTerminalTitle } from './manager';
 
 /**
  * The class name added to a terminal widget.
@@ -43,6 +45,18 @@ const SR_ONLY_CLASS = 'jp-sr-only';
  * The delay in milliseconds to reset the escape key press.
  */
 const ESCAPE_FOCUS_DELAY_MS = 350;
+
+/**
+ * Maximum stdout characters flushed per animation frame so high-volume
+ * terminal output cannot starve the browser UI thread.
+ */
+const MAX_STDOUT_CHARS_PER_FRAME = 65536;
+
+/**
+ * Interval in milliseconds for gentle background reconnect checks when a
+ * terminal WebSocket is disconnected while the page is visible and online.
+ */
+const DISCONNECTED_RETRY_MS = 15000;
 
 /**
  * A widget which manages a terminal session.
@@ -68,8 +82,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this.session = session;
 
     // Initialize settings.
-    const { initialTitle, ...terminalOptions } = options;
+    const { initialTitle, customTitle, ...terminalOptions } = options;
     this._initialTitle = initialTitle;
+    this._customTitle =
+      customTitle && customTitle.trim().length > 0 ? customTitle.trim() : null;
     this._options = { ...ITerminal.defaultOptions, ...terminalOptions };
 
     // Track the link under the pointer so that it can be exposed when the
@@ -79,10 +95,20 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     };
 
     const { theme, ...other } = this._options;
-    const xtermOptions = {
+    const xtermOptions: ITerminalOptions & ITerminalInitOnlyOptions = {
       theme: Private.getXTermTheme(theme),
       // To support xtermjs SearchAddon coloring and the Unicode 11 addon.
       allowProposedApi: true,
+      fontFamily: other.fontFamily,
+      fontSize: other.fontSize,
+      lineHeight: other.lineHeight,
+      scrollback: other.scrollback,
+      cursorBlink: other.cursorBlink,
+      screenReaderMode: other.screenReaderMode,
+      macOptionIsMeta: other.macOptionIsMeta,
+      macOptionClickForcesSelection:
+        other.macOptionClickForcesSelection ?? true,
+      minimumContrastRatio: other.minimumContrastRatio ?? 4.5,
       // Handle OSC 8 escape-sequence hyperlinks.
       linkHandler: {
         activate: (event: MouseEvent, uri: string) => {
@@ -94,8 +120,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         leave: () => {
           setHoveredLink(null);
         }
-      },
-      ...other
+      }
     };
 
     this.addClass(TERMINAL_CLASS);
@@ -131,10 +156,15 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     };
     session.messageReceived.connect(bufferMessage);
     session.disposed.connect(() => {
+      this._stopKeepAlive();
       if (this.getOption('closeOnExit')) {
         this.dispose();
       }
     }, this);
+    session.connectionStatusChanged.connect(
+      this._onConnectionStatusChanged,
+      this
+    );
 
     // Create the xterm.
     Private.createTerminal(xtermOptions, setHoveredLink)
@@ -144,7 +174,8 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         this._searchAddon = searchAddon;
         this._initializeTerm();
 
-        this.title.label = this._initialTitle ?? this._trans.__('Terminal');
+        this.title.label =
+          this._customTitle ?? this._initialTitle ?? this._trans.__('Terminal');
         this._isReady = true;
         this._ready.resolve();
 
@@ -161,6 +192,21 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
             this._initialConnection,
             this
           );
+        }
+        this._syncConnectionBanner(session.connectionStatus);
+        this._startKeepAlive();
+        if (typeof document !== 'undefined' && document.fonts?.ready) {
+          void document.fonts.ready.then(() => {
+            if (!this.isDisposed && this._isReady) {
+              if (this.getOption('theme') === 'inherit') {
+                this._term.options.theme = {
+                  ...Private.getXTermTheme('inherit')
+                };
+              }
+              this._needsResize = true;
+              this.update();
+            }
+          });
         }
         this.update();
       })
@@ -181,6 +227,26 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    * The terminal session associated with the widget.
    */
   readonly session: TerminalNS.ITerminalConnection;
+
+  /**
+   * User-defined custom title locked against shell OSC title updates.
+   */
+  get customTitle(): string | null {
+    return this._customTitle;
+  }
+
+  /**
+   * Set or clear a user-defined custom title for the terminal.
+   */
+  setCustomTitle(title: string | null): void {
+    const trimmed = title?.trim() ?? '';
+    this._customTitle = trimmed.length > 0 ? trimmed : null;
+    this.title.label =
+      this._customTitle ??
+      (this._shellTitle ? compactTerminalTitle(this._shellTitle) : null) ??
+      this._initialTitle ??
+      this._trans.__('Terminal %1', this.session.name);
+  }
 
   /**
    * Get a config option for the terminal.
@@ -233,6 +299,26 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       case 'macOptionIsMeta':
         this._term.options.macOptionIsMeta = value as boolean | undefined;
         break;
+      case 'macOptionClickForcesSelection':
+        this._term.options.macOptionClickForcesSelection = value as
+          | boolean
+          | undefined;
+        break;
+      case 'minimumContrastRatio':
+        this._term.options.minimumContrastRatio = value as number | undefined;
+        break;
+      case 'renderer':
+        if (this._termOpened) {
+          this._applyRenderer(value as ITerminal.Renderer);
+        }
+        break;
+      case 'keepAliveInterval':
+        this._startKeepAlive();
+        break;
+      case 'resizeMode':
+        this._lastSentSize = null;
+        this._syncMobileLockButton();
+        break;
       default:
         // Do not transmit options not listed above to XTerm
         break;
@@ -246,6 +332,12 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    * Dispose of the resources held by the terminal widget.
    */
   dispose(): void {
+    this._stopKeepAlive();
+    this._flushPendingOutput();
+    this._detachRecoveryListeners();
+    this._clearImageToast();
+    this._hideDropOverlay();
+    this._disposeWebglRenderer();
     if (!this.session.isDisposed) {
       if (this.getOption('shutdownOnClose')) {
         this.session.shutdown().catch(reason => {
@@ -257,6 +349,17 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       this._term.dispose();
     });
     super.dispose();
+  }
+
+  /**
+   * Reconnect the terminal session while preserving scrollback output.
+   */
+  async reconnect(): Promise<void> {
+    if (!this.isDisposed && this._isReady) {
+      await this.session.reconnect();
+      this._setSessionSize();
+      this._term.focus();
+    }
   }
 
   /**
@@ -363,11 +466,25 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
+   * A signal emitted when user input is sent from this terminal to stdin.
+   */
+  get inputSent(): ISignal<this, string> {
+    return this._inputSent;
+  }
+
+  /**
    * Set the size of the terminal when attached if dirty.
    */
   protected onAfterAttach(msg: Message): void {
     this.node.addEventListener('keydown', this, true);
+    this.node.addEventListener('paste', this, true);
+    this.node.addEventListener('dragenter', this, true);
+    this.node.addEventListener('dragover', this, true);
+    this.node.addEventListener('dragleave', this, true);
+    this.node.addEventListener('drop', this, true);
     this.node.addEventListener('contextmenu', this);
+    this._attachRecoveryListeners();
+    this._attachMobileViewportListener();
     this.update();
   }
 
@@ -376,7 +493,15 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    */
   protected onBeforeDetach(msg: Message): void {
     this.node.removeEventListener('keydown', this, true);
+    this.node.removeEventListener('paste', this, true);
+    this.node.removeEventListener('dragenter', this, true);
+    this.node.removeEventListener('dragover', this, true);
+    this.node.removeEventListener('dragleave', this, true);
+    this.node.removeEventListener('drop', this, true);
     this.node.removeEventListener('contextmenu', this);
+    this._detachRecoveryListeners();
+    this._detachMobileViewportListener();
+    this._hideDropOverlay();
     // The pointer leave callback may not fire when the widget is detached
     // while a link is hovered, so reset the hovered link explicitly.
     this._hoveredLink = null;
@@ -411,10 +536,13 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
     // Open the terminal if necessary.
     if (!this._termOpened) {
-      this._term.open(this.node);
+      const termHost = document.createElement('div');
+      termHost.className = 'jp-Terminal-termHost';
+      this.node.appendChild(termHost);
+      this._term.open(termHost);
       // Load the renderer addon after open so a failed activation leaves
       // the DOM renderer in place.
-      Private.addRenderer(this._term);
+      this._applyRenderer(this._options.renderer ?? 'auto');
       this._term.element?.classList.add(TERMINAL_BODY_CLASS);
       this._term.textarea?.setAttribute(
         'aria-describedby',
@@ -423,6 +551,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       this._term.element
         ?.querySelector('.xterm-viewport')
         ?.setAttribute('aria-describedby', this._escapeInstructionsId);
+      this._mountMobileAccessoryBar();
       this._termOpened = true;
     }
 
@@ -444,6 +573,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    */
   protected onActivateRequest(msg: Message): void {
     this._term?.focus();
+    this._syncSizeIfActive();
   }
 
   private _initialConnection() {
@@ -455,8 +585,12 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
 
-    this.title.label =
-      this._initialTitle ?? this._trans.__('Terminal %1', this.session.name);
+    if (this._customTitle === null) {
+      this.title.label =
+        this._initialTitle ?? this._trans.__('Terminal %1', this.session.name);
+    } else {
+      this.title.label = this._customTitle;
+    }
     this._setSessionSize();
     if (this._options.initialCommand) {
       this.session.send({
@@ -481,14 +615,42 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       if (this.isDisposed) {
         return;
       }
+      let payload = data;
+      if (this._mobileCtrlArmed && data.length === 1) {
+        const lower = data.toLowerCase();
+        const code = lower.charCodeAt(0);
+        if (code >= 97 && code <= 122) {
+          payload = String.fromCharCode(code - 96);
+        } else if (data === '[') {
+          payload = '\x1b';
+        } else if (data === ' ') {
+          payload = '\x00';
+        }
+        this._setMobileCtrlArmed(false);
+      }
+      this._syncSizeIfActive();
       this.session.send({
         type: 'stdin',
-        content: [data]
+        content: [payload]
       });
+      this._inputSent.emit(payload);
     });
 
     term.onTitleChange((title: string) => {
-      this.title.label = title;
+      this._shellTitle = title;
+      this.title.caption = title;
+      if (this._customTitle === null) {
+        this.title.label = compactTerminalTitle(title);
+      }
+    });
+
+    term.onSelectionChange(() => {
+      if (this._options.copyOnSelect && term.hasSelection()) {
+        const selected = term.getSelection();
+        if (selected) {
+          void Private.copyToClipboard(selected);
+        }
+      }
     });
 
     term.attachCustomKeyEventHandler(event => {
@@ -515,19 +677,72 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         return false;
       }
 
+      // Universal Unix terminal clipboard shortcuts: Ctrl+Shift+C / Ctrl+Shift+V
+      // and Ctrl+Insert / Shift+Insert, avoiding conflicts with SIGINT and vim Ctrl+V.
+      if (
+        event.type === 'keydown' &&
+        this._options.interceptShellShortcuts !== false
+      ) {
+        const keyLower = event.key.toLowerCase();
+        if (
+          (event.ctrlKey &&
+            event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            keyLower === 'c') ||
+          (event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            event.key === 'Insert')
+        ) {
+          event.preventDefault();
+          if (term.hasSelection()) {
+            void Private.copyToClipboard(term.getSelection());
+          }
+          return false;
+        }
+        if (
+          (event.ctrlKey &&
+            event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            keyLower === 'v') ||
+          (!event.ctrlKey &&
+            event.shiftKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            event.key === 'Insert')
+        ) {
+          event.preventDefault();
+          void this._pasteFromClipboard();
+          return false;
+        }
+      }
+
       // Do not add any Ctrl+C/Ctrl+V handling on macOS,
       // where Cmd+C/Cmd+V works as intended.
       if (Platform.IS_MAC) {
         return true;
       }
 
-      if (event.ctrlKey && event.key === 'c' && term.hasSelection()) {
+      if (
+        event.ctrlKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'c' &&
+        term.hasSelection()
+      ) {
         // Return so that the usual OS copy happens
         // instead of interrupt signal.
         return false;
       }
 
-      if (event.ctrlKey && event.key === 'v' && this._options.pasteWithCtrlV) {
+      if (
+        event.ctrlKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'v' &&
+        this._options.pasteWithCtrlV
+      ) {
         // Return so that the usual paste happens.
         return false;
       }
@@ -538,6 +753,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
   /**
    * Handle a message from the terminal session.
+   * Rapid stdout bursts are coalesced per animation frame to prevent UI jank.
    */
   private _onMessage(
     sender: TerminalNS.ITerminalConnection,
@@ -547,10 +763,11 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     switch (msg.type) {
       case 'stdout':
         if (msg.content) {
-          this._term.write(msg.content[0] as string);
+          this._enqueueOutput(msg.content[0] as string);
         }
         break;
       case 'disconnect':
+        this._flushPendingOutput();
         this._term.write('\r\n\r\n[Finished… Term Session]\r\n');
         break;
       default:
@@ -558,10 +775,580 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
   }
 
+  private _enqueueOutput(chunk: string): void {
+    if (!chunk) {
+      return;
+    }
+    if (
+      typeof window === 'undefined' ||
+      typeof window.requestAnimationFrame !== 'function'
+    ) {
+      this._term.write(chunk);
+      return;
+    }
+    this._pendingOutput += chunk;
+    if (this._outputFlushFrame === null) {
+      this._outputFlushFrame = window.requestAnimationFrame(() => {
+        this._outputFlushFrame = null;
+        this._flushPendingOutput();
+      });
+    }
+  }
+
+  private _flushPendingOutput(): void {
+    if (this._outputFlushFrame !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this._outputFlushFrame);
+      this._outputFlushFrame = null;
+    }
+    if (this._pendingOutput && !this.isDisposed && this._isReady) {
+      if (this._pendingOutput.length > MAX_STDOUT_CHARS_PER_FRAME) {
+        const slice = this._pendingOutput.slice(0, MAX_STDOUT_CHARS_PER_FRAME);
+        this._pendingOutput = this._pendingOutput.slice(
+          MAX_STDOUT_CHARS_PER_FRAME
+        );
+        this._term.write(slice);
+        if (
+          typeof window !== 'undefined' &&
+          typeof window.requestAnimationFrame === 'function'
+        ) {
+          this._outputFlushFrame = window.requestAnimationFrame(() => {
+            this._outputFlushFrame = null;
+            this._flushPendingOutput();
+          });
+        }
+      } else {
+        const data = this._pendingOutput;
+        this._pendingOutput = '';
+        this._term.write(data);
+      }
+    } else {
+      this._pendingOutput = '';
+    }
+  }
+
+  private async _pasteFromClipboard(): Promise<void> {
+    if (navigator.clipboard?.read) {
+      try {
+        const items = await navigator.clipboard.read();
+        const imageBlobs: Blob[] = [];
+        for (const item of items) {
+          const imageType = item.types.find(type =>
+            Private.isSupportedImageMime(type)
+          );
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            imageBlobs.push(blob);
+          }
+        }
+        if (imageBlobs.length > 0) {
+          await this._attachImages(imageBlobs);
+          return;
+        }
+      } catch {
+        // Fall back to text clipboard reading if rich clipboard access is denied.
+      }
+    }
+
+    try {
+      if (navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text && !this.isDisposed) {
+          this.paste(text);
+        }
+      }
+    } catch {
+      Notification.warning(
+        this._trans.__(
+          'Clipboard paste was blocked by the browser. Use browser Paste (Cmd/Ctrl+V) or grant clipboard permission.'
+        ),
+        { autoClose: 4000 }
+      );
+    }
+  }
+
+  private _evtPaste(event: ClipboardEvent): void {
+    const clipboardData = event.clipboardData;
+    if (!clipboardData) {
+      return;
+    }
+    const imageBlobs = Private.extractImagesFromClipboard(clipboardData);
+    if (imageBlobs.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    void this._attachImages(imageBlobs);
+  }
+
+  private _evtDragEnter(event: DragEvent): void {
+    if (!Private.hasFileDragData(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    this._dragDepth += 1;
+    this._showDropOverlay();
+  }
+
+  private _evtDragOver(event: DragEvent): void {
+    if (!Private.hasFileDragData(event.dataTransfer)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+    this._showDropOverlay();
+  }
+
+  private _evtDragLeave(event: DragEvent): void {
+    if (!Private.hasFileDragData(event.dataTransfer)) {
+      return;
+    }
+    this._dragDepth = Math.max(0, this._dragDepth - 1);
+    if (this._dragDepth === 0) {
+      this._hideDropOverlay();
+    }
+  }
+
+  private _evtDrop(event: DragEvent): void {
+    const dataTransfer = event.dataTransfer;
+    this._dragDepth = 0;
+    this._hideDropOverlay();
+    if (!dataTransfer) {
+      return;
+    }
+    const imageFiles = Private.extractImagesFromFileList(dataTransfer.files);
+    if (imageFiles.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    void this._attachImages(imageFiles);
+  }
+
+  private async _attachImages(blobs: Blob[]): Promise<void> {
+    if (this.isDisposed || !this._isReady || blobs.length === 0) {
+      return;
+    }
+    const uploadedPaths: string[] = [];
+    let lastFilename = '';
+    let lastSize = 0;
+    let previewBlob: Blob | null = null;
+
+    for (const blob of blobs) {
+      try {
+        const result = await this._uploadImageBlob(blob);
+        uploadedPaths.push(Private.quoteShellPath(result.path));
+        lastFilename = result.filename;
+        lastSize = result.size;
+        if (!previewBlob) {
+          previewBlob = blob;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        Notification.error(
+          this._trans.__('Failed to paste image into terminal: %1', message),
+          { autoClose: 5000 }
+        );
+      }
+    }
+
+    if (uploadedPaths.length === 0 || this.isDisposed) {
+      return;
+    }
+
+    // Use xterm's paste() so bracketed-paste TUIs (Claude Code, Codex, Gemini
+    // CLI) immediately recognize the pasted image path as an attachment chip.
+    this.paste(`${uploadedPaths.join(' ')} `);
+    this._term.focus();
+
+    if (previewBlob) {
+      this._showImageToast(
+        previewBlob,
+        uploadedPaths.length > 1
+          ? this._trans.__('%1 images attached', uploadedPaths.length)
+          : lastFilename,
+        lastSize
+      );
+    }
+  }
+
+  private async _uploadImageBlob(
+    blob: Blob
+  ): Promise<{ path: string; filename: string; size: number }> {
+    const serverSettings = this.session.serverSettings;
+    const baseUrl = serverSettings.baseUrl.replace(/\/+$/, '');
+    const url = `${baseUrl}/lab/api/terminal-paste-image`;
+    const mimeType = Private.resolveImageMimeType(blob);
+
+    const response = await ServerConnection.makeRequest(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': mimeType
+        },
+        body: blob
+      },
+      serverSettings
+    );
+
+    if (!response.ok) {
+      let detail = `${response.status} ${response.statusText}`;
+      try {
+        const errBody: unknown = await response.json();
+        if (
+          typeof errBody === 'object' &&
+          errBody !== null &&
+          'message' in errBody &&
+          typeof (errBody as { message: unknown }).message === 'string'
+        ) {
+          detail = (errBody as { message: string }).message;
+        }
+      } catch {
+        // Keep HTTP status fallback.
+      }
+      throw new Error(detail);
+    }
+
+    const payload: unknown = await response.json();
+    if (
+      typeof payload !== 'object' ||
+      payload === null ||
+      typeof (payload as { path?: unknown }).path !== 'string'
+    ) {
+      throw new Error('Unexpected response from terminal image paste API.');
+    }
+    const data = payload as {
+      path: string;
+      filename?: string;
+      size?: number;
+    };
+    return {
+      path: data.path,
+      filename: data.filename ?? data.path.split('/').pop() ?? 'image',
+      size: data.size ?? blob.size
+    };
+  }
+
+  private _showDropOverlay(): void {
+    if (this.isDisposed || this._dropOverlay) {
+      return;
+    }
+    const overlay = document.createElement('div');
+    overlay.className = 'jp-Terminal-dropOverlay';
+    const card = document.createElement('div');
+    card.className = 'jp-Terminal-dropCard';
+    const title = document.createElement('div');
+    title.className = 'jp-Terminal-dropTitle';
+    title.textContent = this._trans.__('Drop image to attach to terminal');
+    const hint = document.createElement('div');
+    hint.className = 'jp-Terminal-dropHint';
+    hint.textContent = this._trans.__(
+      'Saves a local temp image and inserts its path for Claude Code / CLI agents'
+    );
+    card.appendChild(title);
+    card.appendChild(hint);
+    overlay.appendChild(card);
+    this.node.appendChild(overlay);
+    this._dropOverlay = overlay;
+  }
+
+  private _hideDropOverlay(): void {
+    this._dragDepth = 0;
+    if (this._dropOverlay) {
+      this._dropOverlay.remove();
+      this._dropOverlay = null;
+    }
+  }
+
+  private _showImageToast(blob: Blob, label: string, sizeBytes: number): void {
+    this._clearImageToast();
+    if (this.isDisposed) {
+      return;
+    }
+    const toast = document.createElement('div');
+    toast.className = 'jp-Terminal-imageToast';
+    toast.setAttribute('role', 'status');
+
+    if (
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      const objectUrl = URL.createObjectURL(blob);
+      this._imageToastObjectUrl = objectUrl;
+      const thumb = document.createElement('img');
+      thumb.className = 'jp-Terminal-imageToastThumb';
+      thumb.src = objectUrl;
+      thumb.alt = '';
+      toast.appendChild(thumb);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'jp-Terminal-imageToastMeta';
+    const title = document.createElement('div');
+    title.className = 'jp-Terminal-imageToastTitle';
+    title.textContent = this._trans.__('Image pasted to terminal');
+    const sub = document.createElement('div');
+    sub.className = 'jp-Terminal-imageToastSub';
+    sub.textContent = `${label} · ${Private.formatByteSize(sizeBytes)}`;
+    meta.appendChild(title);
+    meta.appendChild(sub);
+    toast.appendChild(meta);
+
+    this.node.appendChild(toast);
+    this._imageToast = toast;
+    this._imageToastTimer = window.setTimeout(() => {
+      this._clearImageToast();
+    }, 2800);
+  }
+
+  private _clearImageToast(): void {
+    if (this._imageToastTimer !== null) {
+      window.clearTimeout(this._imageToastTimer);
+      this._imageToastTimer = null;
+    }
+    if (this._imageToast) {
+      this._imageToast.remove();
+      this._imageToast = null;
+    }
+    if (
+      this._imageToastObjectUrl !== null &&
+      typeof URL !== 'undefined' &&
+      typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(this._imageToastObjectUrl);
+      this._imageToastObjectUrl = null;
+    }
+  }
+
+  private _applyRenderer(rendererMode: ITerminal.Renderer): void {
+    if (!this._term || this.isDisposed) {
+      return;
+    }
+    this._disposeWebglRenderer();
+    if (
+      rendererMode === 'dom' ||
+      (rendererMode === 'auto' && Private.preferDomRenderer())
+    ) {
+      return;
+    }
+    this._webglRetries = 0;
+    this._attachWebglRenderer();
+  }
+
+  private _attachWebglRenderer(): void {
+    const addon = Private.createWebglRenderer();
+    if (!addon || !this._term || this.isDisposed) {
+      return;
+    }
+    try {
+      this._term.loadAddon(addon);
+      this._webglAddon = addon;
+      addon.onContextLoss(() => {
+        this._disposeWebglRenderer();
+        if (this._webglRetries < 2 && !this.isDisposed) {
+          this._webglRetries += 1;
+          this._attachWebglRenderer();
+        } else {
+          console.warn(
+            'WebGL context lost repeatedly; falling back to the DOM terminal renderer.'
+          );
+        }
+      });
+    } catch (error) {
+      console.warn(
+        'Failed to activate the WebGL renderer, falling back to the DOM renderer.',
+        error
+      );
+      this._disposeWebglRenderer();
+    }
+  }
+
+  private _disposeWebglRenderer(): void {
+    if (this._webglAddon) {
+      try {
+        this._webglAddon.dispose();
+      } catch {
+        // Ignore disposal errors when WebGL context is already gone.
+      }
+      this._webglAddon = null;
+    }
+  }
+
+  private _startKeepAlive(): void {
+    this._stopKeepAlive();
+    const intervalSec = this._options.keepAliveInterval ?? 30;
+    if (intervalSec <= 0 || this.isDisposed) {
+      return;
+    }
+    this._keepAliveTimer = window.setInterval(() => {
+      if (
+        !this.isDisposed &&
+        this._isReady &&
+        this.session.connectionStatus === 'connected' &&
+        this._canResizePty(false)
+      ) {
+        // Send heartbeat only from the actively focused viewer so secondary
+        // tabs or users with different screen sizes never trigger SIGWINCH wars.
+        this._sendRawSessionSize();
+      }
+    }, intervalSec * 1000);
+  }
+
+  private _stopKeepAlive(): void {
+    if (this._keepAliveTimer !== null) {
+      window.clearInterval(this._keepAliveTimer);
+      this._keepAliveTimer = null;
+    }
+    if (this._disconnectedRetryTimer !== null) {
+      window.clearInterval(this._disconnectedRetryTimer);
+      this._disconnectedRetryTimer = null;
+    }
+  }
+
+  private _onConnectionStatusChanged(
+    _sender: TerminalNS.ITerminalConnection,
+    status: TerminalNS.ConnectionStatus
+  ): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this._syncConnectionBanner(status);
+    if (status === 'connected') {
+      if (this._disconnectedRetryTimer !== null) {
+        window.clearInterval(this._disconnectedRetryTimer);
+        this._disconnectedRetryTimer = null;
+      }
+      if (this._isReady) {
+        this._setSessionSize();
+      }
+    } else if (status === 'disconnected') {
+      if (
+        this._disconnectedRetryTimer === null &&
+        typeof window !== 'undefined'
+      ) {
+        this._disconnectedRetryTimer = window.setInterval(() => {
+          if (
+            !this.isDisposed &&
+            document.visibilityState !== 'hidden' &&
+            navigator.onLine !== false &&
+            this.session.connectionStatus === 'disconnected'
+          ) {
+            void this.reconnect().catch(() => {
+              // Keep banner visible for manual retry.
+            });
+          }
+        }, DISCONNECTED_RETRY_MS);
+      }
+    }
+  }
+
+  private _syncConnectionBanner(status: TerminalNS.ConnectionStatus): void {
+    if (status === 'connected') {
+      if (this._connectionBanner) {
+        this._connectionBanner.remove();
+        this._connectionBanner = null;
+      }
+      return;
+    }
+
+    if (!this._connectionBanner) {
+      const banner = document.createElement('div');
+      banner.className = 'jp-Terminal-connectionBanner';
+      banner.setAttribute('role', 'status');
+      this.node.insertBefore(banner, this.node.firstChild);
+      this._connectionBanner = banner;
+    }
+
+    this._connectionBanner.className = `jp-Terminal-connectionBanner jp-mod-${status}`;
+    this._connectionBanner.textContent = '';
+
+    const message = document.createElement('span');
+    message.className = 'jp-Terminal-connectionMessage';
+    message.textContent =
+      status === 'connecting'
+        ? this._trans.__('Reconnecting to terminal session…')
+        : this._trans.__(
+            'Connection interrupted. Your background session may still be running.'
+          );
+    this._connectionBanner.appendChild(message);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jp-Terminal-connectionBtn';
+    button.textContent =
+      status === 'connecting'
+        ? this._trans.__('Retry Now')
+        : this._trans.__('Reconnect');
+    button.addEventListener('click', () => {
+      void this.reconnect().catch(reason => {
+        console.warn('Manual terminal reconnect failed.', reason);
+      });
+    });
+    this._connectionBanner.appendChild(button);
+  }
+
+  private _attachRecoveryListeners(): void {
+    if (this._recoveryListenersAttached || typeof window === 'undefined') {
+      return;
+    }
+    window.addEventListener('online', this._onNetworkOrVisibilityRecover);
+    document.addEventListener(
+      'visibilitychange',
+      this._onNetworkOrVisibilityRecover
+    );
+    this._recoveryListenersAttached = true;
+  }
+
+  private _detachRecoveryListeners(): void {
+    if (!this._recoveryListenersAttached || typeof window === 'undefined') {
+      return;
+    }
+    window.removeEventListener('online', this._onNetworkOrVisibilityRecover);
+    document.removeEventListener(
+      'visibilitychange',
+      this._onNetworkOrVisibilityRecover
+    );
+    this._recoveryListenersAttached = false;
+  }
+
+  private _onNetworkOrVisibilityRecover = (): void => {
+    if (this.isDisposed || document.visibilityState === 'hidden') {
+      return;
+    }
+    // Refresh xterm glyph atlas after GPU sleep / tab switch to avoid blank or
+    // corrupted characters in WebGL browsers.
+    if (this._isReady && this._termOpened) {
+      try {
+        this._term.clearTextureAtlas();
+      } catch {
+        // Ignore if renderer does not use a texture atlas.
+      }
+    }
+    if (this.session.connectionStatus !== 'disconnected') {
+      return;
+    }
+    void this.reconnect().catch(() => {
+      // Banner stays visible with manual Reconnect button.
+    });
+  };
+
   /**
    * Resize the terminal based on computed geometry.
    */
   private _resizeTerminal() {
+    if (
+      typeof window !== 'undefined' &&
+      window.devicePixelRatio !== this._lastDevicePixelRatio
+    ) {
+      this._lastDevicePixelRatio = window.devicePixelRatio;
+      try {
+        this._term.clearTextureAtlas();
+      } catch {
+        // Ignore when DOM renderer is active.
+      }
+    }
     if (this._options.autoFit) {
       this._fitAddon.fit();
     }
@@ -576,18 +1363,105 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
-   * Set the size of the terminal in the session.
+   * Whether this widget currently owns terminal keyboard focus.
+   */
+  private _isTerminalFocused(): boolean {
+    if (typeof document === 'undefined') {
+      return true;
+    }
+    const active = document.activeElement;
+    return active instanceof Node && this.node.contains(active);
+  }
+
+  /**
+   * Decide whether this terminal instance should send `set_size` (SIGWINCH)
+   * to the shared server PTY without fighting other connected viewers.
+   */
+  private _canResizePty(allowInitialUnfocused: boolean): boolean {
+    const mode = this._options.resizeMode ?? 'follow-active';
+    if (mode === 'passive') {
+      return false;
+    }
+    if (mode === 'always') {
+      return true;
+    }
+    if (!this.isVisible) {
+      return false;
+    }
+    if (typeof document !== 'undefined') {
+      if (document.visibilityState === 'hidden') {
+        return false;
+      }
+      if (!allowInitialUnfocused && !document.hasFocus()) {
+        return false;
+      }
+      if (
+        !allowInitialUnfocused &&
+        !this._isTerminalFocused() &&
+        this._lastSentSize !== null
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Sync PTY size when the user explicitly interacts with this terminal pane.
+   */
+  private _syncSizeIfActive(): void {
+    if (this.isDisposed || !this._isReady || !this._termOpened) {
+      return;
+    }
+    const mode = this._options.resizeMode ?? 'follow-active';
+    if (mode === 'passive') {
+      return;
+    }
+    if (
+      !this._lastSentSize ||
+      this._lastSentSize.rows !== this._term.rows ||
+      this._lastSentSize.cols !== this._term.cols
+    ) {
+      this._sendRawSessionSize();
+    }
+  }
+
+  /**
+   * Transmit the current terminal dimensions to the backend PTY.
+   */
+  private _sendRawSessionSize(): void {
+    if (this.isDisposed || !this._term) {
+      return;
+    }
+    const rows = this._term.rows;
+    const cols = this._term.cols;
+    this._lastSentSize = { rows, cols };
+    this.session.send({
+      type: 'set_size',
+      content: [rows, cols, this._offsetHeight, this._offsetWidth]
+    });
+  }
+
+  /**
+   * Set the size of the terminal in the session, respecting `resizeMode` so
+   * background tabs or passive viewers on different screen sizes do not fight.
    */
   private _setSessionSize(): void {
-    const content = [
-      this._term.rows,
-      this._term.cols,
-      this._offsetHeight,
-      this._offsetWidth
-    ];
-    if (!this.isDisposed) {
-      this.session.send({ type: 'set_size', content });
+    if (this.isDisposed || !this._term) {
+      return;
     }
+    const allowInitial = this._lastSentSize === null;
+    if (!this._canResizePty(allowInitial)) {
+      return;
+    }
+    if (
+      this._lastSentSize &&
+      this._lastSentSize.rows === this._term.rows &&
+      this._lastSentSize.cols === this._term.cols
+    ) {
+      return;
+    }
+    this._sendRawSessionSize();
   }
 
   private _setThemeAttribute(theme: string | null | undefined) {
@@ -616,6 +1490,43 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       (activeElement === xtermViewport ||
         xtermViewport.contains(activeElement));
     const textareaFocused = !!xtermTextarea && activeElement === xtermTextarea;
+
+    // Prevent JupyterLab global shortcuts (Ctrl+B sidebar toggle, Ctrl+Shift+C
+    // command palette, Alt+W close tab) from hijacking shell / tmux / copy-paste
+    // keys while the terminal has focus.
+    if (
+      (textareaFocused || viewportFocused) &&
+      this._options.interceptShellShortcuts !== false
+    ) {
+      const keyLower = event.key.toLowerCase();
+      const isCtrlB =
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        keyLower === 'b';
+      const isCtrlW =
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        keyLower === 'w';
+      const isAltW =
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        keyLower === 'w';
+      const isCtrlShiftCopyPaste =
+        event.ctrlKey &&
+        event.shiftKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        (keyLower === 'c' || keyLower === 'v');
+      if (isCtrlB || isCtrlW || isAltW || isCtrlShiftCopyPaste) {
+        event.stopPropagation();
+      }
+    }
 
     if (event.key === 'Escape') {
       if (!textareaFocused) {
@@ -717,6 +1628,8 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _offsetHeight = -1;
   private _options: ITerminal.IOptions;
   private _initialTitle: string | undefined;
+  private _customTitle: string | null = null;
+  private _shellTitle: string | null = null;
   private _isReady = false;
   private _ready = new PromiseDelegate<void>();
   private _term: Xterm;
@@ -724,8 +1637,285 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _trans: TranslationBundle;
   private _themeChanged = new Signal<this, void>(this);
   private _escapeHintRequested = new Signal<this, void>(this);
+  private _inputSent = new Signal<this, string>(this);
   private _escapePressedOnce = false;
   private _escapeResetTimer: number | null = null;
+  private _keepAliveTimer: number | null = null;
+  private _disconnectedRetryTimer: number | null = null;
+  private _lastDevicePixelRatio =
+    typeof window !== 'undefined' ? window.devicePixelRatio : 1;
+  private _pendingOutput = '';
+  private _outputFlushFrame: number | null = null;
+  private _webglAddon: WebglAddon | null = null;
+  private _sendMobileSequence(sequence: string): void {
+    if (this.isDisposed) {
+      return;
+    }
+    this._syncSizeIfActive();
+    this.session.send({
+      type: 'stdin',
+      content: [sequence]
+    });
+    this._inputSent.emit(sequence);
+    this._term?.focus();
+  }
+
+  private _setMobileCtrlArmed(armed: boolean): void {
+    this._mobileCtrlArmed = armed;
+    if (this._mobileCtrlBtn) {
+      this._mobileCtrlBtn.classList.toggle('jp-mod-active', armed);
+      this._mobileCtrlBtn.setAttribute('aria-pressed', String(armed));
+    }
+  }
+
+  private _syncMobileLockButton(): void {
+    if (!this._mobileLockBtn) {
+      return;
+    }
+    const isPassive = this._options.resizeMode === 'passive';
+    this._mobileLockBtn.classList.toggle('jp-mod-active', isPassive);
+    this._mobileLockBtn.textContent = isPassive
+      ? this._trans.__('Lock')
+      : this._trans.__('Fit');
+    this._mobileLockBtn.title = isPassive
+      ? this._trans.__(
+          'Passive size lock on (won’t squash desktop PTY) — tap to Fit screen'
+        )
+      : this._trans.__(
+          'Auto-fit PTY to phone width — tap to Lock size for desktop viewers'
+        );
+  }
+
+  private _mountMobileAccessoryBar(): void {
+    if (this._mobileBar || typeof document === 'undefined') {
+      return;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'jp-Terminal-mobileBar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', this._trans.__('Mobile Terminal Keys'));
+
+    const makeKeyBtn = (
+      label: string,
+      title: string,
+      onPress: () => void,
+      extraClass?: string
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = extraClass
+        ? `jp-Terminal-mobileKey ${extraClass}`
+        : 'jp-Terminal-mobileKey';
+      btn.textContent = label;
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+      // Prevent focus theft so iOS/Android soft keyboards stay open.
+      btn.addEventListener('mousedown', event => {
+        event.preventDefault();
+      });
+      btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        onPress();
+      });
+      return btn;
+    };
+
+    bar.appendChild(
+      makeKeyBtn('Esc', this._trans.__('Send Escape'), () =>
+        this._sendMobileSequence('\x1b')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('Tab', this._trans.__('Send Tab'), () =>
+        this._sendMobileSequence('\t')
+      )
+    );
+
+    const ctrlBtn = makeKeyBtn(
+      'Ctrl',
+      this._trans.__('Toggle Ctrl modifier for next key'),
+      () => {
+        this._setMobileCtrlArmed(!this._mobileCtrlArmed);
+        this._term?.focus();
+      }
+    );
+    ctrlBtn.setAttribute('aria-pressed', 'false');
+    this._mobileCtrlBtn = ctrlBtn;
+    bar.appendChild(ctrlBtn);
+
+    bar.appendChild(
+      makeKeyBtn(
+        '^C',
+        this._trans.__('Interrupt (Ctrl+C)'),
+        () => this._sendMobileSequence('\x03'),
+        'jp-mod-danger'
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('↑', this._trans.__('Up Arrow'), () =>
+        this._sendMobileSequence('\x1b[A')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('↓', this._trans.__('Down Arrow'), () =>
+        this._sendMobileSequence('\x1b[B')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('←', this._trans.__('Left Arrow'), () =>
+        this._sendMobileSequence('\x1b[D')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('→', this._trans.__('Right Arrow'), () =>
+        this._sendMobileSequence('\x1b[C')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('/', this._trans.__('Slash (/)'), () =>
+        this._sendMobileSequence('/')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('-', this._trans.__('Dash (-)'), () =>
+        this._sendMobileSequence('-')
+      )
+    );
+    bar.appendChild(
+      makeKeyBtn('|', this._trans.__('Pipe (|)'), () =>
+        this._sendMobileSequence('|')
+      )
+    );
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.multiple = true;
+    fileInput.className = 'jp-Terminal-mobileFileInput';
+    fileInput.addEventListener('change', () => {
+      const files = fileInput.files ? Array.from(fileInput.files) : [];
+      fileInput.value = '';
+      if (files.length > 0) {
+        void this._attachImages(files);
+      }
+    });
+    bar.appendChild(fileInput);
+
+    bar.appendChild(
+      makeKeyBtn(
+        this._trans.__('Img'),
+        this._trans.__('Upload photo/screenshot to terminal'),
+        () => {
+          fileInput.click();
+        },
+        'jp-mod-accent'
+      )
+    );
+
+    bar.appendChild(
+      makeKeyBtn('A-', this._trans.__('Decrease font size'), () => {
+        const next = Math.max(10, (this._options.fontSize ?? 13) - 1);
+        this.setOption('fontSize', next);
+      })
+    );
+    bar.appendChild(
+      makeKeyBtn('A+', this._trans.__('Increase font size'), () => {
+        const next = Math.min(20, (this._options.fontSize ?? 13) + 1);
+        this.setOption('fontSize', next);
+      })
+    );
+
+    const lockBtn = makeKeyBtn(
+      this._trans.__('Fit'),
+      this._trans.__('Toggle PTY resize lock'),
+      () => {
+        const nextMode =
+          this._options.resizeMode === 'passive' ? 'follow-active' : 'passive';
+        this.setOption('resizeMode', nextMode);
+        this._syncMobileLockButton();
+        if (nextMode !== 'passive') {
+          this._needsResize = true;
+          this._resizeTerminal();
+        }
+      }
+    );
+    this._mobileLockBtn = lockBtn;
+    this._syncMobileLockButton();
+    bar.appendChild(lockBtn);
+
+    this.node.appendChild(bar);
+    this._mobileBar = bar;
+  }
+
+  private _attachMobileViewportListener(): void {
+    if (
+      typeof window === 'undefined' ||
+      !window.visualViewport ||
+      this._mobileViewportListener
+    ) {
+      return;
+    }
+    const vv = window.visualViewport;
+    const onViewportChange = (): void => {
+      if (this.isDisposed) {
+        return;
+      }
+      const inset = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop)
+      );
+      const effectiveInset = inset > 80 ? inset : 0;
+      this.node.style.setProperty(
+        '--jp-mobile-kb-offset',
+        `${effectiveInset}px`
+      );
+      if (this._isReady && this.isVisible) {
+        this._needsResize = true;
+        this.update();
+        if (effectiveInset > 0) {
+          this._term?.scrollToBottom();
+        }
+      }
+    };
+    this._mobileViewportListener = onViewportChange;
+    vv.addEventListener('resize', onViewportChange);
+    vv.addEventListener('scroll', onViewportChange);
+  }
+
+  private _detachMobileViewportListener(): void {
+    if (
+      typeof window !== 'undefined' &&
+      window.visualViewport &&
+      this._mobileViewportListener
+    ) {
+      window.visualViewport.removeEventListener(
+        'resize',
+        this._mobileViewportListener
+      );
+      window.visualViewport.removeEventListener(
+        'scroll',
+        this._mobileViewportListener
+      );
+      this._mobileViewportListener = null;
+    }
+    this.node.style.removeProperty('--jp-mobile-kb-offset');
+  }
+
+  private _webglRetries = 0;
+  private _connectionBanner: HTMLElement | null = null;
+  private _dropOverlay: HTMLElement | null = null;
+  private _dragDepth = 0;
+  private _imageToast: HTMLElement | null = null;
+  private _imageToastTimer: number | null = null;
+  private _imageToastObjectUrl: string | null = null;
+  private _mobileBar: HTMLElement | null = null;
+  private _mobileCtrlBtn: HTMLButtonElement | null = null;
+  private _mobileLockBtn: HTMLButtonElement | null = null;
+  private _mobileCtrlArmed = false;
+  private _mobileViewportListener: (() => void) | null = null;
+  private _recoveryListenersAttached = false;
+  private _lastSentSize: { rows: number; cols: number } | null = null;
   private _terminalId: number;
   private _escapeInstructionsId: string;
 
@@ -743,6 +1933,21 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     switch (event.type) {
       case 'keydown':
         this._evtKeyDown(event as KeyboardEvent);
+        break;
+      case 'paste':
+        this._evtPaste(event as ClipboardEvent);
+        break;
+      case 'dragenter':
+        this._evtDragEnter(event as DragEvent);
+        break;
+      case 'dragover':
+        this._evtDragOver(event as DragEvent);
+        break;
+      case 'dragleave':
+        this._evtDragLeave(event as DragEvent);
+        break;
+      case 'drop':
+        this._evtDrop(event as DragEvent);
         break;
       case 'contextmenu':
         // Capture the hovered link when the context menu is being opened,
@@ -764,6 +1969,11 @@ export namespace Terminal {
      * The restored title to use until the terminal sends a new title.
      */
     initialTitle?: string;
+
+    /**
+     * Optional user-defined custom title that is not overwritten by shell title updates.
+     */
+    customTitle?: string;
   }
 }
 
@@ -807,26 +2017,75 @@ namespace Private {
    */
   export const inheritTheme = (): ITerminal.IThemeObject => {
     const bodyStyle = getComputedStyle(document.body);
-    const background = bodyStyle.getPropertyValue('--jp-layout-color0').trim();
+    const rawBg = bodyStyle.getPropertyValue('--jp-layout-color0').trim();
+    const rawFg = bodyStyle.getPropertyValue('--jp-ui-font-color0').trim();
+    const background = rawBg || '#090b0f';
+    const darkBg = isDark(background);
+    const fallbackFg = darkBg ? '#e4e6f0' : '#1a1b23';
+    const foreground =
+      rawFg && rawFg.toLowerCase() !== background.toLowerCase()
+        ? rawFg
+        : fallbackFg;
+    const rawCursor = bodyStyle.getPropertyValue('--jp-ui-font-color1').trim();
+    const cursor = rawCursor || foreground;
 
     let activeMatchBackground = '#ffee58'; // md-yellow-400 for light mode background
-    if (isDark(background)) {
+    if (darkBg) {
       activeMatchBackground = '#F57F17'; // md-yellow-900 for dark mode background
     }
 
+    const ansiDark = {
+      black: '#1a1d29',
+      red: '#ff8a80',
+      green: '#7dd8a4',
+      yellow: '#ffd08a',
+      blue: '#8ab4f8',
+      magenta: '#d8bbf8',
+      cyan: '#79d8cc',
+      white: '#d4d8e8',
+      brightBlack: '#6b7391',
+      brightRed: '#ffb4ab',
+      brightGreen: '#a5e9c0',
+      brightYellow: '#ffe0b2',
+      brightBlue: '#b1c5ff',
+      brightMagenta: '#efdbff',
+      brightCyan: '#a2ebe1',
+      brightWhite: '#f3f5fc'
+    };
+
+    const ansiLight = {
+      black: '#1a1b23',
+      red: '#ba1a1a',
+      green: '#1b7f4b',
+      yellow: '#9e5c00',
+      blue: '#2948a8',
+      magenta: '#7b4ca8',
+      cyan: '#006684',
+      white: '#525566',
+      brightBlack: '#757787',
+      brightRed: '#d32f2f',
+      brightGreen: '#2b8a57',
+      brightYellow: '#b86e00',
+      brightBlue: '#4355b9',
+      brightMagenta: '#9462c2',
+      brightCyan: '#00796b',
+      brightWhite: '#11131a'
+    };
+
     return {
-      foreground: bodyStyle.getPropertyValue('--jp-ui-font-color0').trim(),
+      ...(darkBg ? ansiDark : ansiLight),
+      foreground,
       background,
-      cursor: bodyStyle.getPropertyValue('--jp-ui-font-color1').trim(),
-      cursorAccent: bodyStyle
-        .getPropertyValue('--jp-ui-inverse-font-color0')
-        .trim(),
-      selectionBackground: bodyStyle
-        .getPropertyValue('--jp-layout-color3')
-        .trim(),
-      selectionInactiveBackground: bodyStyle
-        .getPropertyValue('--jp-layout-color2')
-        .trim(),
+      cursor,
+      cursorAccent:
+        bodyStyle.getPropertyValue('--jp-ui-inverse-font-color0').trim() ||
+        background,
+      selectionBackground:
+        bodyStyle.getPropertyValue('--jp-layout-color3').trim() ||
+        (darkBg ? 'rgba(177, 197, 255, 0.28)' : 'rgba(67, 85, 185, 0.24)'),
+      selectionInactiveBackground:
+        bodyStyle.getPropertyValue('--jp-layout-color2').trim() ||
+        (darkBg ? 'rgba(177, 197, 255, 0.16)' : 'rgba(67, 85, 185, 0.14)'),
       activeMatchBackground
     };
   };
@@ -1030,29 +2289,61 @@ namespace Private {
   }
 
   /**
-   * Attach the WebGL renderer to an opened terminal.
-   *
-   * The built-in DOM renderer is used when the WebGL addon is unavailable
-   * or fails to activate.
+   * Prefer the crisp DOM renderer in Firefox where WebGL2 glyph atlases are
+   * prone to fractional-DPI blurriness.
    */
-  export function addRenderer(term: Xterm): void {
+  export function preferDomRenderer(): boolean {
+    if (typeof navigator === 'undefined') {
+      return false;
+    }
+    return /firefox/i.test(navigator.userAgent);
+  }
+
+  /**
+   * Create a new WebGL renderer addon instance if available.
+   */
+  export function createWebglRenderer(): WebglAddon | null {
     if (!WebglAddon_) {
+      return null;
+    }
+    try {
+      return new WebglAddon_();
+    } catch (error) {
+      console.warn(
+        'Failed to create the WebGL renderer, falling back to the DOM renderer.',
+        error
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Copy text to clipboard using the Async Clipboard API with a safe DOM fallback.
+   */
+  export async function copyToClipboard(text: string): Promise<void> {
+    if (!text) {
       return;
     }
     try {
-      const renderer = new WebglAddon_();
-      term.loadAddon(renderer);
-      renderer.onContextLoss(() => {
-        console.debug('WebGL context lost - reinitialize Xtermjs renderer.');
-        renderer.dispose();
-        // If the Webgl context is lost, reinitialize the addon
-        addRenderer(term);
-      });
-    } catch (error) {
-      console.warn(
-        'Failed to activate the WebGL renderer, falling back to the DOM renderer.',
-        error
-      );
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+    } catch {
+      // Fall through to temporary textarea copy.
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+    } catch {
+      // Ignore clipboard failure in restricted contexts.
     }
   }
 
@@ -1096,6 +2387,120 @@ namespace Private {
     term.loadAddon(new Unicode11Addon_());
     term.unicode.activeVersion = '11';
     return [term, fitAddon, searchAddon];
+  }
+
+  const ALLOWED_IMAGE_MIME_TYPES = new Set([
+    'image/png',
+    'image/jpeg',
+    'image/jpg',
+    'image/webp',
+    'image/gif',
+    'image/bmp',
+    'image/tiff',
+    'image/svg+xml'
+  ]);
+
+  const IMAGE_EXT_MIME_MAP: Record<string, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    tif: 'image/tiff',
+    tiff: 'image/tiff',
+    svg: 'image/svg+xml'
+  };
+
+  export function isSupportedImageMime(mimeType: string): boolean {
+    const normalized = mimeType.split(';', 1)[0].trim().toLowerCase();
+    return ALLOWED_IMAGE_MIME_TYPES.has(normalized);
+  }
+
+  export function resolveImageMimeType(blob: Blob): string {
+    const normalized = (blob.type || '').split(';', 1)[0].trim().toLowerCase();
+    if (ALLOWED_IMAGE_MIME_TYPES.has(normalized)) {
+      return normalized;
+    }
+    if ('name' in blob && typeof (blob as File).name === 'string') {
+      const ext = (blob as File).name.split('.').pop()?.toLowerCase() ?? '';
+      if (ext in IMAGE_EXT_MIME_MAP) {
+        return IMAGE_EXT_MIME_MAP[ext];
+      }
+    }
+    return 'image/png';
+  }
+
+  export function extractImagesFromClipboard(
+    clipboardData: DataTransfer
+  ): Blob[] {
+    const blobs: Blob[] = [];
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (let i = 0; i < clipboardData.items.length; i++) {
+        const item = clipboardData.items[i];
+        if (item.kind === 'file' && isSupportedImageMime(item.type)) {
+          const file = item.getAsFile();
+          if (file) {
+            blobs.push(file);
+          }
+        }
+      }
+    }
+    if (
+      blobs.length === 0 &&
+      clipboardData.files &&
+      clipboardData.files.length > 0
+    ) {
+      return extractImagesFromFileList(clipboardData.files);
+    }
+    return blobs;
+  }
+
+  export function extractImagesFromFileList(files: FileList): File[] {
+    const images: File[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (!file) {
+        continue;
+      }
+      if (isSupportedImageMime(file.type)) {
+        images.push(file);
+        continue;
+      }
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (ext in IMAGE_EXT_MIME_MAP) {
+        images.push(file);
+      }
+    }
+    return images;
+  }
+
+  export function hasFileDragData(dataTransfer: DataTransfer | null): boolean {
+    if (!dataTransfer) {
+      return false;
+    }
+    return Array.from(dataTransfer.types ?? []).includes('Files');
+  }
+
+  /**
+   * Quote a filesystem path only when it contains whitespace or shell
+   * metacharacters so agent CLIs like Claude Code can parse clean paths directly.
+   */
+  export function quoteShellPath(filePath: string): string {
+    if (/^[\w./:@%+=,-]+$/.test(filePath)) {
+      return filePath;
+    }
+    return `'${filePath.replace(/'/g, "'\\''")}'`;
+  }
+
+  export function formatByteSize(bytes: number): string {
+    if (bytes < 1024) {
+      return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+      return `${Math.round(bytes / 1024)} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   /**

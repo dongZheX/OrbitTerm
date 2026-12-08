@@ -1,0 +1,398 @@
+/*-----------------------------------------------------------------------------
+| Copyright (c) Jupyter Development Team.
+| Distributed under the terms of the Modified BSD License.
+|----------------------------------------------------------------------------*/
+
+/*
+ * Arc Spatial Canvas + Material Design 3 (MD3) Expressive component styling.
+ * Driven entirely by --md-sys-* and --jp-* tokens so both dark and light
+ * schemes stay synchronized.
+ */
+
+:root {
+  --jp-private-sidebar-tab-width: 46px;
+  --jp-private-horizontal-tab-height: 32px;
+  --jp-private-horizontal-tab-active-top-border: 0px;
+  --jp-private-dock-panel-padding: 10px;
+}
+
+/* Spatial Ambient Canvas */
+.jp-ThemedContainer {
+  background-color: var(--md-sys-color-surface);
+  background-image: var(--md-sys-canvas-backdrop);
+  color: var(--md-sys-color-on-surface);
+  -webkit-font-smoothing: antialiased;
+}
+
+.jp-LabShell {
+  background-color: transparent;
+}
+
+.jp-LabShell.jp-mod-devMode {
+  border-top: none;
+}
+
+/* Unified Modern Command Header */
+#jp-top-panel {
+  min-height: 40px;
+  background-color: transparent;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  padding: 4px 10px;
+  align-items: center;
+  gap: 4px;
+}
+
+#jp-menu-panel {
+  background-color: transparent;
+}
+
+.lm-MenuBar {
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.lm-MenuBar-item {
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 3px 10px;
+  margin: 0 1px;
+  border: 1px solid transparent;
+  transition:
+    background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard),
+    color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+}
+
+.lm-MenuBar-item.lm-mod-active {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+/* Glassmorphic Elevated Menus */
+.lm-Menu {
+  background-color: var(--md-sys-glass-surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--md-sys-glass-border);
+  border-radius: var(--md-sys-shape-corner-medium);
+  padding: 6px;
+  box-shadow: var(--jp-elevation-z8);
+  color: var(--md-sys-color-on-surface);
+}
+
+.lm-Menu-item {
+  border-radius: var(--md-sys-shape-corner-small);
+  padding: 4px 8px;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.lm-Menu-item.lm-mod-active {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* Arc-style Integrated Navigation Rail */
+.jp-SideBar.lm-TabBar {
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  padding-top: 6px;
+}
+
+.jp-SideBar.jp-mod-left {
+  border-right: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.jp-SideBar.jp-mod-right {
+  border-left: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.jp-SideBar[data-orientation='vertical'] .lm-TabBar-tab {
+  padding: 6px 0;
+  margin: 4px 5px;
+  border-radius: var(--md-sys-shape-corner-medium);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-emphasized),
+    color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-emphasized),
+    transform var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-emphasized);
+}
+
+.jp-SideBar[data-orientation='vertical'] .lm-TabBar-tab:hover {
+  background-color: var(--md-sys-state-hover);
+  color: var(--md-sys-color-on-surface);
+}
+
+.jp-SideBar[data-orientation='vertical'] .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border: none;
+  box-shadow: var(--jp-elevation-z1);
+}
+
+.jp-SideBar.jp-mod-left .lm-TabBar-tab.lm-mod-current::before,
+.jp-SideBar.jp-mod-right .lm-TabBar-tab.lm-mod-current::before {
+  display: none;
+}
+
+/* Left & Right Stacked Side Panels (Seamless Arc Frame) */
+#jp-left-stack,
+#jp-right-stack {
+  background-color: transparent;
+}
+
+.jp-SidePanel {
+  background-color: transparent;
+}
+
+.jp-SidePanel-header {
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+/* Main Dock Panel: Arc Spatial Floating Workspace Island */
+#jp-main-dock-panel {
+  background-color: transparent;
+}
+
+.lm-DockPanel-tabBar[data-orientation='horizontal'] {
+  background-color: transparent;
+  padding: 0 2px 6px;
+  gap: 6px;
+  border-bottom: none;
+}
+
+.lm-DockPanel-tabBar > .lm-TabBar-content {
+  gap: 6px;
+  align-items: center;
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tab {
+  background-color: var(--md-sys-color-surface-container-low);
+  color: var(--md-sys-color-on-surface-variant);
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-full);
+  margin-left: 0;
+  padding: 0 12px;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  line-height: 28px;
+  transition:
+    background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard),
+    border-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard),
+    color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tab:hover:not(.lm-mod-current) {
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: var(--md-sys-glass-border);
+  box-shadow: var(--jp-elevation-z1);
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tab.jp-mod-current::before {
+  display: none;
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tab:not(.lm-mod-current)::after,
+.lm-DockPanel-tabBar .lm-TabBar-addButton::after {
+  border-bottom-color: transparent;
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-addButton {
+  border-radius: var(--md-sys-shape-corner-full);
+  margin: 0 2px;
+  border: none;
+  background-color: transparent;
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-addButton:hover {
+  background-color: var(--md-sys-state-hover);
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 4px;
+}
+
+.lm-DockPanel-tabBar .lm-TabBar-tabCloseIcon {
+  border-radius: var(--md-sys-shape-corner-full);
+}
+
+/* Floating 16px Workspace Island */
+.lm-DockPanel-widget {
+  border: 1px solid var(--md-sys-glass-border);
+  border-radius: var(--md-sys-shape-corner-large);
+  overflow: hidden;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--md-sys-island-shadow);
+}
+
+/* Toolbars */
+.jp-Toolbar {
+  background-color: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow: none;
+  padding: 2px 8px;
+}
+
+.jp-ToolbarButtonComponent {
+  border-radius: var(--md-sys-shape-corner-full);
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.jp-ToolbarButtonComponent:hover {
+  background-color: var(--md-sys-state-hover);
+}
+
+/* Notebook Cells: MD3 Surface Cards */
+.jp-Notebook {
+  background-color: var(--md-sys-color-surface-container-lowest);
+}
+
+.jp-Cell {
+  border-radius: var(--md-sys-shape-corner-medium);
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.jp-InputArea-editor {
+  border-radius: var(--md-sys-shape-corner-medium);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-low);
+  overflow: hidden;
+  transition:
+    border-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard),
+    box-shadow var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard);
+}
+
+.jp-Cell.jp-mod-active .jp-InputArea-editor {
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 2px var(--md-sys-primary-glow);
+}
+
+.jp-Collapser {
+  border-radius: var(--md-sys-shape-corner-full);
+}
+
+/* File Browser & Running Lists: Pill Selection Rows */
+.jp-DirListing-item {
+  border-radius: var(--md-sys-shape-corner-small);
+  margin: 1px 6px;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.jp-DirListing-item.jp-mod-selected {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.jp-RunningSessions-item {
+  border-radius: var(--md-sys-shape-corner-small);
+  margin: 1px 6px;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.jp-RunningSessions-item:hover {
+  background-color: var(--md-sys-state-hover);
+}
+
+/* Glassmorphic Dialogs & Modal Command Palette */
+.jp-Dialog-content {
+  border-radius: var(--md-sys-shape-corner-extra-large);
+  background-color: var(--md-sys-glass-surface);
+  backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--md-sys-glass-border);
+  box-shadow: var(--jp-elevation-z16);
+  padding: 24px;
+}
+
+.jp-Dialog-button {
+  border-radius: var(--md-sys-shape-corner-full);
+  padding: 0 18px;
+  font-weight: 500;
+  transition:
+    background-color var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-standard),
+    transform var(--md-sys-motion-duration-short)
+      var(--md-sys-motion-easing-emphasized);
+}
+
+.jp-ModalCommandPalette {
+  border-radius: var(--md-sys-shape-corner-large);
+  overflow: hidden;
+  border: 1px solid var(--md-sys-glass-border);
+  box-shadow: var(--jp-elevation-z16);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+.lm-CommandPalette {
+  background-color: var(--md-sys-glass-surface);
+}
+
+.lm-CommandPalette-input {
+  border-radius: var(--md-sys-shape-corner-full);
+  background-color: var(--md-sys-color-surface-container-high);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  padding: 6px 14px;
+}
+
+.lm-CommandPalette-item {
+  border-radius: var(--md-sys-shape-corner-small);
+  margin: 1px 6px;
+}
+
+.lm-CommandPalette-item.lm-mod-active {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+/* Glassmorphic Terminal Sidebar Popovers */
+.jp-TerminalSidebar-menu,
+.jp-TerminalSidebar-popover {
+  background-color: var(--md-sys-glass-surface);
+  backdrop-filter: blur(18px) saturate(140%);
+  border-color: var(--md-sys-glass-border);
+}
+
+/* Status Bar */
+#jp-main-statusbar {
+  background-color: transparent;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* Split Handles */
+.lm-SplitPanel-handle {
+  background-color: transparent;
+  transition: background-color var(--md-sys-motion-duration-short)
+    var(--md-sys-motion-easing-standard);
+}
+
+.lm-SplitPanel-handle:hover {
+  background-color: var(--md-sys-color-primary-container);
+}
+
+/* Terminal Surface Refinement */
+.jp-Terminal-body {
+  padding: 12px 14px;
+}

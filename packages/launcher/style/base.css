@@ -6,13 +6,13 @@
 /* Private CSS variables */
 
 :root {
-  --jp-private-launcher-top-padding: 1.231em;
-  --jp-private-launcher-side-padding: 2.462em;
-  --jp-private-launcher-card-size: 7.692em;
-  --jp-private-launcher-card-label-height: 2.462em;
-  --jp-private-launcher-card-icon-height: 5.231em;
-  --jp-private-launcher-large-icon-size: 4em;
-  --jp-private-launcher-small-icon-size: 2.462em;
+  --jp-private-launcher-top-padding: 24px;
+  --jp-private-launcher-side-padding: 32px;
+  --jp-private-launcher-card-size: 108px;
+  --jp-private-launcher-card-label-height: 36px;
+  --jp-private-launcher-card-icon-height: 54px;
+  --jp-private-launcher-large-icon-size: 40px;
+  --jp-private-launcher-small-icon-size: 28px;
 }
 
 /* Launcher */
@@ -21,13 +21,14 @@
   margin: 0;
   padding: 0;
   outline: none;
-  background: var(--jp-layout-color0);
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  background-image: var(--md-sys-launcher-backdrop, none);
   box-sizing: border-box;
   min-width: 120px;
   min-height: 120px;
-
-  /* This is needed so that all font sizing of children done in ems is
-   * relative to this base size */
   font-size: var(--jp-ui-font-size1);
 }
 
@@ -40,20 +41,254 @@
   justify-content: center;
 }
 
-.jp-Launcher-cwd h3 {
-  font-size: var(--jp-ui-font-size2);
-  font-weight: normal;
-  color: var(--jp-ui-font-color1);
-  margin: 1em 0;
+.jp-Launcher-content {
+  width: 100%;
+  max-width: 1080px;
+  height: fit-content;
+  padding: var(--jp-private-launcher-top-padding)
+    var(--jp-private-launcher-side-padding) 48px;
+  box-sizing: border-box;
 }
 
-.jp-Launcher-content {
-  width: 85%;
-  height: 100%;
-  padding-top: var(--jp-private-launcher-top-padding);
-  padding-left: var(--jp-private-launcher-side-padding);
-  padding-right: var(--jp-private-launcher-side-padding);
-  box-sizing: border-box;
+/* Agentic Mission Control Hero */
+
+.jp-Launcher-hero {
+  position: relative;
+  margin-bottom: 28px;
+  padding: 26px 28px;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  background-image: var(--md-sys-hero-gradient, none);
+  box-shadow: var(--jp-elevation-z2);
+}
+
+.jp-Launcher-heroTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.jp-Launcher-heroBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color3)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--jp-brand-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.jp-Launcher-cwd h3 {
+  margin: 0;
+  padding: 3px 10px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
+}
+
+.jp-Launcher-heroTitle {
+  margin: 0 0 6px;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-content-font-size4);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+.jp-Launcher-heroSubtitle {
+  margin: 0 0 18px;
+  max-width: 640px;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  line-height: 1.5;
+}
+
+.jp-Launcher-heroSearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 520px;
+  height: 40px;
+  margin-bottom: 20px;
+  padding: 0 12px 0 14px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  cursor: pointer;
+  transition:
+    border-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    box-shadow var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-Launcher-heroSearch:hover {
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  box-shadow: 0 0 0 3px var(--md-sys-primary-glow, transparent);
+}
+
+.jp-Launcher-heroIcon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.jp-Launcher-heroSearchText {
+  flex: 1 1 auto;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-Launcher-heroKbd {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.jp-Launcher-heroGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.jp-Launcher-heroCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--md-sys-shape-corner-medium, 12px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-emphasized, ease),
+    border-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    box-shadow var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-Launcher-heroCard:hover {
+  transform: translateY(-2px);
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color1)
+  );
+  box-shadow: var(--jp-elevation-z4);
+}
+
+.jp-Launcher-heroCard.jp-mod-accent-primary {
+  border-color: var(--md-sys-color-primary-container, var(--jp-brand-color2));
+}
+
+.jp-Launcher-heroCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-bottom: 2px;
+}
+
+.jp-Launcher-heroCardBadge {
+  padding: 2px 8px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 600;
+}
+
+.jp-Launcher-heroCard.jp-mod-accent-primary .jp-Launcher-heroCardBadge {
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color0)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--jp-brand-color1));
+}
+
+.jp-Launcher-heroCardArrow {
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-size: var(--jp-ui-font-size1);
+  transition: transform var(--md-sys-motion-duration-short, 150ms)
+    var(--md-sys-motion-easing-emphasized, ease);
+}
+
+.jp-Launcher-heroCard:hover .jp-Launcher-heroCardArrow {
+  transform: translateX(3px);
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+}
+
+.jp-Launcher-heroCardTitle {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size2);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.jp-Launcher-heroCardDesc {
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  line-height: 1.4;
 }
 
 /* Launcher section */
@@ -61,58 +296,72 @@
 .jp-Launcher-section {
   width: 100%;
   box-sizing: border-box;
-  padding-bottom: 12px;
+  padding-bottom: 24px;
 }
 
 .jp-Launcher-sectionHeader {
   display: flex;
   flex-direction: row;
   align-items: center;
+  gap: 8px;
   box-sizing: border-box;
-
-  /* This is custom tuned to get the section header to align with the cards */
-  margin-left: 5px;
-  border-bottom: 1px solid var(--jp-border-color2);
-  padding-bottom: 0;
-  margin-bottom: 8px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  padding-bottom: 8px;
 }
 
 .jp-Launcher-sectionTitle {
+  margin: 0;
   font-size: var(--jp-ui-font-size2);
-  font-weight: normal;
-  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
   box-sizing: border-box;
 }
 
-/* Launcher cards */
+/* Launcher Bento Grid Cards */
 
 .jp-Launcher-cardContainer {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
 }
 
 .jp-LauncherCard {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  width: var(--jp-private-launcher-card-size);
   min-height: var(--jp-private-launcher-card-size);
-  margin: 8px;
-  padding: 0;
-  border: 1px solid var(--jp-border-color2);
-  background: var(--jp-layout-color0);
-  box-shadow: var(--jp-elevation-z2);
-  transition: 0.2s box-shadow;
-  border-radius: var(--jp-border-radius);
+  margin: 0;
+  padding: 12px 10px 10px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color0)
+  );
+  box-shadow: var(--jp-elevation-z0);
+  transition:
+    transform var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-emphasized, ease),
+    border-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    box-shadow var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  box-sizing: border-box;
 }
 
 .jp-LauncherCard:focus:not(:active) {
   border: 1px solid var(--jp-focus-outline-color);
-  box-shadow: var(--jp-elevation-z6);
+  box-shadow: var(--jp-elevation-z4);
 }
 
 .jp-LauncherCard:focus-visible {
@@ -123,12 +372,18 @@
 }
 
 .jp-LauncherCard:hover {
-  box-shadow: var(--jp-elevation-z6);
-  background: var(--jp-layout-color1);
+  transform: translateY(-2px);
+  box-shadow: var(--jp-elevation-z4);
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color1)
+  );
 }
 
 .jp-LauncherCard:active {
-  box-shadow: var(--jp-elevation-z4);
+  transform: translateY(0);
+  box-shadow: var(--jp-elevation-z2);
 }
 
 .jp-LauncherCard-icon {
@@ -143,17 +398,15 @@
 }
 
 .jp-LauncherCard-noKernelIcon {
-  font-weight: normal;
+  font-weight: 600;
   font-size: var(--jp-private-launcher-large-icon-size);
 }
 
 .jp-LauncherCard[data-category='Notebook'] .jp-LauncherCard-noKernelIcon {
-  /* This color is copied from the notebook icon. */
   color: var(--jp-jupyter-icon-color);
 }
 
 .jp-LauncherCard[data-category='Console'] .jp-LauncherCard-noKernelIcon {
-  /* This color is copied from the console icon. */
   /* stylelint-disable-next-line declaration-property-value-allowed-list */
   color: #0288d1;
 }
@@ -161,20 +414,23 @@
 .jp-LauncherCard-label {
   width: 100%;
   min-height: var(--jp-private-launcher-card-label-height);
-  padding: 0 4px 4px;
+  padding: 4px 4px 0;
   box-sizing: border-box;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .jp-LauncherCard-label p {
-  min-height: 2.154em;
   word-break: break-word;
   text-align: center;
-  color: var(--jp-ui-font-color1);
-  line-height: 1.077em;
-  font-size: calc(var(--jp-ui-font-size1) * 0.923);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  line-height: 1.25;
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
   overflow: hidden;
-  margin: auto;
+  margin: 0;
 }
 
 /* kernel icons */
@@ -184,7 +440,34 @@
   height: var(--jp-private-launcher-large-icon-size);
   margin: 0;
   padding: 0;
-
-  /* Preserve image aspect ratio */
   object-fit: contain;
+}
+
+@media (width <= 768px) {
+  .jp-Launcher-content {
+    padding: 14px 12px 32px;
+  }
+
+  .jp-Launcher-hero {
+    padding: 16px;
+    margin-bottom: 18px;
+  }
+
+  .jp-Launcher-heroTitle {
+    font-size: var(--jp-content-font-size3);
+  }
+
+  .jp-Launcher-heroGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .jp-Launcher-heroCard {
+    padding: 12px;
+  }
+
+  .jp-Launcher-cardContainer {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
 }

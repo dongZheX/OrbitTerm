@@ -189,10 +189,11 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
       // attempts should pick a random number in a growing range so that we
       // don't overload the server with synchronized reconnection attempts
       // across multiple kernels.
-      const timeout = Private.getRandomIntInclusive(
-        0,
+      const maxDelay = Math.min(
+        15e3,
         1e3 * (Math.pow(2, this._reconnectAttempt) - 1)
       );
+      const timeout = Private.getRandomIntInclusive(0, maxDelay);
       console.error(
         `Connection lost, reconnecting in ${Math.floor(timeout / 1000)} seconds.`
       );
@@ -320,7 +321,11 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
       return;
     }
 
-    if (evt.code === 1000 || evt.code === 1001) {
+    // Close code 1000 is an orderly close; still mark disconnected so the UI
+    // can offer recovery. Close code 1001 ("Going Away") is commonly sent by
+    // reverse proxies / JupyterHub on idle timeouts or restarts, so reconnect.
+    if (evt.code === 1000) {
+      this._updateConnectionStatus('disconnected');
       return;
     }
 
@@ -391,7 +396,7 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
   private _noOp = () => {
     /* no-op */
   };
-  private _reconnectLimit = 7;
+  private _reconnectLimit = 10;
   private _reconnectAttempt = 0;
   private _pendingMessages: Terminal.IMessage[] = [];
   private _terminalAPIClient: Terminal.ITerminalAPIClient;

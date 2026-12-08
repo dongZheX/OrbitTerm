@@ -1,0 +1,1275 @@
+/*-----------------------------------------------------------------------------
+| Copyright (c) Jupyter Development Team.
+| Distributed under the terms of the Modified BSD License.
+|----------------------------------------------------------------------------*/
+
+/*
+ * Arc-browser-inspired Terminal Manager Sidebar & Minimal Workspace Tabs
+ * styled with Material Design 3 tokens (with safe fallbacks for any theme).
+ */
+
+.jp-TerminalSidebar-widget {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size1);
+  user-select: none;
+}
+
+.jp-TerminalSidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.jp-TerminalSidebar,
+.jp-TerminalSidebar-menu {
+  --jp-ts-radius-sm: var(--md-sys-shape-corner-small, 8px);
+  --jp-ts-radius-md: var(--md-sys-shape-corner-medium, 12px);
+  --jp-ts-radius-full: var(--md-sys-shape-corner-full, 9999px);
+  --jp-ts-surface: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  --jp-ts-surface-high: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color3)
+  );
+  --jp-ts-surface-highest: var(
+    --md-sys-color-surface-container-highest,
+    var(--jp-layout-color3)
+  );
+  --jp-ts-outline: var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  --jp-ts-primary: var(--md-sys-color-primary, var(--jp-brand-color1));
+  --jp-ts-on-primary: var(
+    --md-sys-color-on-primary,
+    var(--jp-ui-inverse-font-color0)
+  );
+  --jp-ts-primary-container: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color3)
+  );
+  --jp-ts-on-primary-container: var(
+    --md-sys-color-on-primary-container,
+    var(--jp-ui-font-color0)
+  );
+  --jp-ts-secondary-container: var(
+    --md-sys-color-secondary-container,
+    var(--jp-layout-color3)
+  );
+  --jp-ts-on-secondary-container: var(
+    --md-sys-color-on-secondary-container,
+    var(--jp-ui-font-color0)
+  );
+  --jp-ts-muted: var(
+    --md-sys-color-on-surface-variant,
+    var(--jp-ui-font-color2)
+  );
+  --jp-ts-hover: var(--md-sys-state-hover, rgba(128, 128, 128, 0.12));
+  --jp-ts-error: var(--md-sys-color-error, var(--jp-error-color1));
+  --jp-ts-success: var(--md-sys-color-success, var(--jp-success-color1));
+  --jp-ts-warn: var(--md-sys-color-warn, var(--jp-warn-color1));
+  --jp-ts-font-xs: var(--md-sys-typescale-label-small-size, 11px);
+  --jp-ts-font-sm: var(--md-sys-typescale-label-medium-size, 12px);
+  --jp-ts-font-md: var(--md-sys-typescale-body-medium-size, 13px);
+  --jp-ts-font-title: var(--md-sys-typescale-title-small-size, 14px);
+}
+
+/* Header */
+.jp-TerminalSidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 6px 10px;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-headerTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jp-TerminalSidebar-titleText {
+  font-size: var(--jp-ts-font-md);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.jp-TerminalSidebar-countBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-secondary-container);
+  color: var(--jp-ts-on-secondary-container);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+}
+
+.jp-TerminalSidebar-headerActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.jp-TerminalSidebar-iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--jp-ts-radius-sm);
+  background-color: transparent;
+  color: var(--jp-ts-muted);
+  cursor: pointer;
+  transition:
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    color 150ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-iconBtn:hover {
+  background-color: var(--jp-ts-hover);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-TerminalSidebar-iconBtn.jp-mod-primary {
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+}
+
+.jp-TerminalSidebar-iconBtn.jp-mod-primary:hover {
+  background-color: var(--jp-ts-primary);
+  color: var(--jp-ts-on-primary);
+}
+
+.jp-TerminalSidebar-iconBtn.jp-mod-toggled {
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+  border-color: var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-newBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 9px 0 6px;
+  margin-left: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+    color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-newBtn:hover {
+  background-color: var(--jp-ts-primary);
+  color: var(--jp-ts-on-primary);
+}
+
+/* Search Pill */
+.jp-TerminalSidebar-prefsCard {
+  margin: 0 10px 10px;
+  padding: 10px;
+  border-radius: var(--jp-ts-radius-md);
+  background-color: var(--jp-ts-surface);
+  border: 1px solid var(--jp-ts-outline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-TerminalSidebar-prefsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.jp-TerminalSidebar-prefRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.jp-TerminalSidebar-prefText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.jp-TerminalSidebar-prefTitle {
+  font-size: var(--jp-ts-font-sm);
+  font-weight: 500;
+}
+
+.jp-TerminalSidebar-prefHint {
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+}
+
+.jp-TerminalSidebar-prefRenderer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  border: 1px solid var(--jp-ts-outline);
+  gap: 2px;
+}
+
+.jp-TerminalSidebar-segBtn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: transparent;
+  color: var(--jp-ts-muted);
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-segBtn.jp-mod-selected {
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+}
+
+.jp-TerminalSidebar-searchRow {
+  padding: 0 8px 6px;
+}
+
+.jp-TerminalSidebar-searchBox {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  height: 26px;
+  border-radius: var(--jp-ts-radius-sm);
+  background-color: var(--jp-ts-surface);
+  border: 1px solid var(--jp-ts-outline);
+  transition:
+    border-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-searchBox:focus-within {
+  border-color: var(--jp-ts-primary);
+  background-color: var(--jp-ts-surface-high);
+}
+
+.jp-TerminalSidebar-searchIcon {
+  display: inline-flex;
+  color: var(--jp-ts-muted);
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-searchInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-sm);
+}
+
+.jp-TerminalSidebar-searchInput::placeholder {
+  color: var(--jp-ts-muted);
+}
+
+/* Create Group Card */
+.jp-TerminalSidebar-createGroupCard {
+  margin: 0 10px 10px;
+  padding: 10px;
+  border-radius: var(--jp-ts-radius-md);
+  background-color: var(--jp-ts-surface);
+  border: 1px solid var(--jp-ts-outline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-TerminalSidebar-createGroupInput {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--jp-ts-radius-sm);
+  border: 1px solid var(--jp-ts-outline);
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-sm);
+  outline: none;
+}
+
+.jp-TerminalSidebar-createGroupInput:focus {
+  border-color: var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-colorRow,
+.jp-TerminalSidebar-colorPopover {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jp-TerminalSidebar-colorPopover {
+  padding: 6px 10px 8px 28px;
+}
+
+.jp-TerminalSidebar-colorSwatch {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: var(--jp-ts-radius-full);
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-colorSwatch:hover {
+  transform: scale(1.16);
+}
+
+.jp-TerminalSidebar-colorSwatch.jp-mod-selected {
+  border-color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  transform: scale(1.14);
+}
+
+.jp-TerminalSidebar-createGroupFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-pillBtn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--jp-ts-radius-full);
+  border: 1px solid var(--jp-ts-outline);
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-pillBtn:hover {
+  background-color: var(--jp-ts-hover);
+}
+
+.jp-TerminalSidebar-pillBtn.jp-mod-filled {
+  background-color: var(--jp-ts-primary);
+  color: var(--jp-ts-on-primary);
+  border-color: transparent;
+}
+
+/* Scrollable body */
+.jp-TerminalSidebar-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-TerminalSidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--jp-ts-radius-sm);
+  transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-section.jp-mod-drop-active {
+  background-color: var(--jp-ts-hover);
+  outline: 1px dashed var(--jp-ts-primary);
+  outline-offset: 1px;
+}
+
+.jp-TerminalSidebar-sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px;
+}
+
+.jp-TerminalSidebar-sectionTitle {
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--jp-ts-muted);
+}
+
+.jp-TerminalSidebar-sectionCount {
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+}
+
+.jp-TerminalSidebar-sectionSpacer {
+  flex: 1;
+}
+
+.jp-TerminalSidebar-textAction {
+  border: none;
+  background-color: transparent;
+  color: var(--jp-ts-muted);
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  padding: 2px 6px;
+  border-radius: var(--jp-ts-radius-full);
+  cursor: pointer;
+}
+
+.jp-TerminalSidebar-textAction:hover {
+  background-color: var(--jp-ts-hover);
+  color: var(--jp-ts-error);
+}
+
+/* Pinned Grid (Compact Arc Favorites) */
+.jp-TerminalSidebar-pinnedGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.jp-TerminalSidebar-pinnedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: var(--jp-ts-radius-sm);
+  background-color: var(--jp-ts-surface);
+  border: 1px solid var(--jp-ts-outline);
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color 150ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-pinnedCard:hover {
+  background-color: var(--jp-ts-surface-high);
+}
+
+.jp-TerminalSidebar-pinnedCard.jp-mod-focused {
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+  border-color: var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-pinnedCard.jp-mod-dragging {
+  opacity: 0.45;
+}
+
+.jp-TerminalSidebar-pinnedCard.jp-mod-drop-target {
+  outline: 2px solid var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-pinnedTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.jp-TerminalSidebar-pinnedIcon {
+  display: inline-flex;
+  opacity: 0.85;
+}
+
+.jp-TerminalSidebar-pinnedActions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-pinnedCard:hover .jp-TerminalSidebar-pinnedActions,
+.jp-TerminalSidebar-pinnedCard:focus-within .jp-TerminalSidebar-pinnedActions {
+  opacity: 1;
+}
+
+.jp-TerminalSidebar-pinnedLabel {
+  font-size: var(--jp-ts-font-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Groups / Spaces (Compact Flat Tree) */
+.jp-TerminalSidebar-groupList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-TerminalSidebar-group {
+  border-radius: var(--jp-ts-radius-sm);
+  background-color: transparent;
+  border: none;
+  overflow: visible;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-group.jp-mod-drop-active {
+  background-color: var(--jp-ts-hover);
+  outline: 1px dashed var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-group.jp-mod-drop-before {
+  box-shadow: 0 -2px 0 0 var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: var(--jp-ts-radius-sm);
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-groupHeader:hover {
+  background-color: var(--jp-ts-hover);
+}
+
+.jp-TerminalSidebar-chevron {
+  display: inline-flex;
+  color: var(--jp-ts-muted);
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-colorDot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: var(--jp-ts-radius-full);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.jp-TerminalSidebar-groupName {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--jp-ts-font-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-TerminalSidebar-groupCount {
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+  padding: 0 3px;
+}
+
+.jp-TerminalSidebar-groupActions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.jp-TerminalSidebar-groupHeader:hover .jp-TerminalSidebar-groupActions,
+.jp-TerminalSidebar-groupHeader:focus-within .jp-TerminalSidebar-groupActions {
+  display: inline-flex;
+}
+
+.jp-TerminalSidebar-groupHeader:hover .jp-TerminalSidebar-groupCount,
+.jp-TerminalSidebar-groupHeader:focus-within .jp-TerminalSidebar-groupCount {
+  display: none;
+}
+
+.jp-TerminalSidebar-groupItems {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 11px;
+  padding: 1px 0 2px 7px;
+  border-left: 1px solid var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-groupEmpty {
+  padding: 4px 6px;
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+}
+
+/* Space Color Tokens */
+.jp-mod-color-indigo.jp-TerminalSidebar-colorDot,
+.jp-mod-color-indigo.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-indigo, #7c9aff);
+}
+
+.jp-mod-color-violet.jp-TerminalSidebar-colorDot,
+.jp-mod-color-violet.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-violet, #c49bf8);
+}
+
+.jp-mod-color-teal.jp-TerminalSidebar-colorDot,
+.jp-mod-color-teal.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-teal, #4dd0c4);
+}
+
+.jp-mod-color-emerald.jp-TerminalSidebar-colorDot,
+.jp-mod-color-emerald.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-emerald, #5fd68a);
+}
+
+.jp-mod-color-amber.jp-TerminalSidebar-colorDot,
+.jp-mod-color-amber.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-amber, #f5be5b);
+}
+
+.jp-mod-color-rose.jp-TerminalSidebar-colorDot,
+.jp-mod-color-rose.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-rose, #f785a4);
+}
+
+.jp-mod-color-sky.jp-TerminalSidebar-colorDot,
+.jp-mod-color-sky.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-sky, #64c2f5);
+}
+
+.jp-mod-color-slate.jp-TerminalSidebar-colorDot,
+.jp-mod-color-slate.jp-TerminalSidebar-colorSwatch {
+  background-color: var(--md-sys-group-slate, #949eb8);
+}
+
+/* Terminal Rows (Compact Single-Line) */
+.jp-TerminalSidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.jp-TerminalSidebar-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  min-height: 27px;
+  padding: 0 6px;
+  border-radius: var(--jp-ts-radius-sm);
+  cursor: pointer;
+  transition:
+    background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+    color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-item:hover {
+  background-color: var(--jp-ts-hover);
+}
+
+.jp-TerminalSidebar-item.jp-mod-focused {
+  background-color: var(--jp-ts-secondary-container);
+  color: var(--jp-ts-on-secondary-container);
+}
+
+.jp-TerminalSidebar-item.jp-mod-dragging {
+  opacity: 0.45;
+}
+
+.jp-TerminalSidebar-item.jp-mod-drop-before::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-primary);
+}
+
+.jp-TerminalSidebar-item.jp-mod-drop-after::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-primary);
+}
+
+/* Status Dots */
+.jp-TerminalSidebar-statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--jp-ts-radius-full);
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-focused {
+  background-color: var(--jp-ts-primary);
+  box-shadow: 0 0 0 3px var(--md-sys-primary-glow, rgba(120, 150, 255, 0.25));
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-open {
+  background-color: var(--jp-ts-success);
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-background {
+  background-color: var(--jp-ts-warn);
+  opacity: 0.85;
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-reconnecting {
+  background-color: var(--jp-ts-warn);
+  box-shadow: 0 0 0 3px var(--md-sys-state-hover, rgba(255, 208, 138, 0.28));
+}
+
+.jp-TerminalSidebar-statusDot.jp-mod-disconnected {
+  background-color: var(--jp-ts-error);
+}
+
+.jp-TerminalSidebar-itemIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+
+.jp-TerminalSidebar-itemText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-itemTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--jp-ts-font-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-TerminalSidebar-itemMeta {
+  flex-shrink: 0;
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+  opacity: 0.7;
+}
+
+.jp-TerminalSidebar-item:hover .jp-TerminalSidebar-itemMeta,
+.jp-TerminalSidebar-item:focus-within .jp-TerminalSidebar-itemMeta {
+  display: none;
+}
+
+.jp-TerminalSidebar-itemActions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-item:hover .jp-TerminalSidebar-itemActions,
+.jp-TerminalSidebar-item:focus-within .jp-TerminalSidebar-itemActions {
+  display: inline-flex;
+}
+
+.jp-TerminalSidebar-microBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: transparent;
+  color: var(--jp-ts-muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-microBtn:hover {
+  background-color: var(--jp-ts-hover);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-TerminalSidebar-microBtn.jp-mod-danger:hover {
+  color: var(--jp-ts-error);
+}
+
+/* Inline Rename Input */
+.jp-TerminalSidebar-inlineInput {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--jp-ts-radius-sm);
+  border: 1px solid var(--jp-ts-primary);
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-sm);
+  outline: none;
+}
+
+/* Drop Hints & Empty State */
+.jp-TerminalSidebar-dropHint {
+  padding: 10px;
+  border-radius: var(--jp-ts-radius-sm);
+  border: 1px dashed var(--jp-ts-outline);
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+  text-align: center;
+}
+
+.jp-TerminalSidebar-emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 28px 16px;
+  gap: 8px;
+  border-radius: var(--jp-ts-radius-md);
+  background-color: var(--jp-ts-surface);
+  border: 1px solid var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-emptyIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+  margin-bottom: 2px;
+}
+
+.jp-TerminalSidebar-emptyTitle {
+  font-size: var(--jp-ts-font-title);
+  font-weight: 600;
+}
+
+.jp-TerminalSidebar-emptyDesc {
+  font-size: var(--jp-ts-font-sm);
+  color: var(--jp-ts-muted);
+  line-height: 1.45;
+  margin-bottom: 4px;
+}
+
+/* Footer */
+.jp-TerminalSidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-top: 1px solid var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-footerHint {
+  font-size: var(--jp-ts-font-xs);
+  color: var(--jp-ts-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* MD3 Floating Context Menu */
+.jp-TerminalSidebar-menu {
+  position: fixed;
+  z-index: 10000;
+  min-width: 196px;
+  max-width: 240px;
+  padding: 6px;
+  border-radius: var(--jp-ts-radius-md);
+  background-color: var(--jp-ts-surface-high);
+  border: 1px solid var(--jp-ts-outline);
+  box-shadow: var(--jp-elevation-z8);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-TerminalSidebar-menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--jp-ts-radius-sm);
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-menuItem:hover {
+  background-color: var(--jp-ts-hover);
+}
+
+.jp-TerminalSidebar-menuItem.jp-mod-selected {
+  background-color: var(--jp-ts-secondary-container);
+  color: var(--jp-ts-on-secondary-container);
+}
+
+.jp-TerminalSidebar-menuItem.jp-mod-danger {
+  color: var(--jp-ts-error);
+}
+
+.jp-TerminalSidebar-menuDivider {
+  height: 1px;
+  margin: 4px;
+  background-color: var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-menuSectionLabel {
+  padding: 4px 10px 2px;
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  color: var(--jp-ts-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* =========================================================================
+ * Arc Minimal Terminal Mode (reduces top dock tab noise for terminal panes)
+ * ========================================================================= */
+
+.jp-mod-terminal-minimal-tabs .lm-DockPanel-tabBar.jp-mod-arc-terminal-only {
+  display: none;
+}
+
+.jp-mod-terminal-minimal-tabs
+  .lm-DockPanel-tabBar:not(.jp-mod-arc-terminal-only)
+  .lm-TabBar-tab.jp-Terminal-tab {
+  display: none;
+}
+
+/* Sleek Always-Available Terminal Pane Bar (Split / Zoom / Focus) */
+.jp-Terminal-arcHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--md-sys-typescale-label-medium-size, 12px);
+  flex-shrink: 0;
+}
+
+.jp-Terminal-paneFocused .jp-Terminal-arcHeader {
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-paneUnfocused .jp-Terminal-arcHeader {
+  opacity: 0.62;
+  transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-Terminal-paneUnfocused .jp-Terminal-arcHeader:hover {
+  opacity: 0.95;
+}
+
+.jp-Terminal-arcHeaderFocusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(--md-sys-color-outline, var(--jp-border-color1));
+  flex-shrink: 0;
+  transition: background-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-Terminal-paneFocused .jp-Terminal-arcHeaderFocusDot {
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+}
+
+.jp-Terminal-arcHeaderSpace {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-layout-color3)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color1));
+  font-size: var(--md-sys-typescale-label-small-size, 11px);
+  font-weight: 500;
+}
+
+.jp-Terminal-arcHeaderTitle {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+
+.jp-Terminal-arcHeaderSpacer {
+  flex: 1;
+}
+
+.jp-Terminal-arcHeaderIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  cursor: pointer;
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-Terminal-arcHeaderIconBtn:hover {
+  background-color: var(--md-sys-state-hover, var(--jp-layout-color3));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-arcHeaderIconBtn.jp-mod-active {
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color3)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--jp-brand-color0));
+}
+
+.jp-Terminal-arcHeaderIconBtn.jp-mod-danger:hover {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+}
+
+.jp-Terminal-arcHeaderBtn {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--md-sys-typescale-label-small-size, 11px);
+  cursor: pointer;
+}
+
+.jp-Terminal-arcHeaderBtn:hover {
+  background-color: var(--md-sys-state-hover, var(--jp-layout-color3));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-Terminal-arcHeaderBtn.jp-mod-active {
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color3)
+  );
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary-container, var(--jp-brand-color0));
+}
+
+/* Split Layout Presets Card inside Sidebar */
+.jp-TerminalSidebar-splitQuickRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.jp-TerminalSidebar-splitPresetGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.jp-TerminalSidebar-splitActionBtn,
+.jp-TerminalSidebar-splitPresetBtn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--jp-ts-radius-sm);
+  border: 1px solid var(--jp-ts-outline);
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background-color 120ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-splitActionBtn:hover,
+.jp-TerminalSidebar-splitPresetBtn:hover {
+  background-color: var(--jp-ts-secondary-container);
+  border-color: var(--jp-ts-primary);
+  color: var(--jp-ts-on-secondary-container);
+}
+
+.jp-TerminalSidebar-splitSectionLabel {
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--jp-ts-muted);
+  padding-top: 4px;
+}
+
+/* tmux Sync Panes (Broadcast Input) visual safety cue */
+.jp-Terminal-paneSynced .jp-Terminal-arcHeader {
+  box-shadow: inset 0 2px 0 0 var(--md-sys-color-warn, var(--jp-warn-color1));
+}
+
+.jp-Terminal-arcHeaderBtn.jp-mod-sync-on,
+.jp-TerminalSidebar-splitActionBtn.jp-mod-sync-on {
+  background-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  border-color: var(--md-sys-color-warn, var(--jp-warn-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+  font-weight: 700;
+}
+
+/* tmux display-panes floating index overlay (1-9 jump) */
+.jp-Terminal-paneIndexBadge {
+  position: fixed;
+  z-index: 10080;
+  transform: translate(-50%, -50%);
+  width: 68px;
+  height: 68px;
+  border-radius: var(--md-sys-shape-corner-large, 16px);
+  border: 2px solid var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(--md-sys-glass-surface, var(--jp-layout-color1));
+  backdrop-filter: blur(16px);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-content-font-size5);
+  font-weight: 700;
+  box-shadow: var(--jp-elevation-z12);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-Terminal-paneIndexBadge:hover {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.jp-Terminal-paneIndexBadge.jp-mod-current {
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+}
+
+/* Mobile-friendly terminal pane bar & touch targets (<= 768px) */
+@media (width <= 768px) {
+  .jp-Terminal-arcHeader {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 8px;
+  }
+
+  .jp-Terminal-arcHeaderSplitBtn {
+    display: none !important;
+  }
+
+  .jp-Terminal-arcHeaderIconBtn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .jp-TerminalSidebar-row {
+    min-height: 38px;
+    padding: 4px 8px;
+  }
+
+  .jp-TerminalSidebar-groupHeader {
+    min-height: 36px;
+  }
+}

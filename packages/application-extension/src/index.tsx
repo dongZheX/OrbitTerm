@@ -54,6 +54,7 @@ import { DisposableDelegate, DisposableSet } from '@lumino/disposable';
 import type { DockLayout, DockPanel } from '@lumino/widgets';
 import { Widget } from '@lumino/widgets';
 import * as React from 'react';
+import { commandHeader } from './commandheader';
 import { topbar } from './topbar';
 /**
  * Default context menu item rank
@@ -2179,6 +2180,7 @@ const plugins: JupyterFrontEndPlugin<any>[] = [
   paths,
   propertyInspector,
   jupyterLogo,
+  commandHeader,
   topbar,
   moveWidgetPlugin
 ];

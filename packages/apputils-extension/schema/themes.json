@@ -125,7 +125,7 @@
       "type": "string",
       "title": "Selected Theme",
       "description": "Application-level visual styling theme. Ignored when Adaptive Theme is enabled.",
-      "default": "JupyterLab Light",
+      "default": "JupyterLab Dark",
       "tags": ["accessibility"]
     },
     "adaptive-theme": {
@@ -150,7 +150,7 @@
       "type": "boolean",
       "title": "Scrollbar Theming",
       "description": "Enable/disable styling of the application scrollbars",
-      "default": false
+      "default": true
     },
     "overrides": {
       "title": "Theme CSS Overrides",

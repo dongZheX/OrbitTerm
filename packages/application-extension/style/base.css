@@ -4,16 +4,570 @@
 | Distributed under the terms of the Modified BSD License.
 |----------------------------------------------------------------------------*/
 
+:root {
+  --jp-safe-area-top: env(safe-area-inset-top, 0px);
+  --jp-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 #jp-MainLogo {
   width: calc(var(--jp-private-sidebar-tab-width) + var(--jp-border-width));
+  flex: 0 0 auto;
 }
 
 #jp-top-bar {
   --jp-private-toolbar-height: var(--jp-private-menu-panel-height);
 
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   padding: 0 2px;
   box-shadow: none;
   border: none;
   align-items: center;
+}
+
+/* Unified Modern Command Header */
+.jp-LabShell.jp-mod-menuCollapsed #jp-menu-panel {
+  display: none;
+}
+
+/* Arc / Zen Browser True Edge-to-Edge Fullscreen (Sidebar-Only Canvas) */
+.jp-LabShell.jp-mod-zenMode.jp-mod-devMode {
+  border-top: none !important;
+}
+
+.jp-LabShell.jp-mod-zenMode #jp-top-panel,
+.jp-LabShell.jp-mod-zenMode #jp-bottom-panel,
+.jp-LabShell.jp-mod-zenMode .lm-DockPanel-tabBar {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  overflow: hidden !important;
+}
+
+/* Comfortable minimum width for left sidebar so filenames & terminal titles don't truncate early */
+#jp-left-stack,
+.jp-SideArea[data-side='left'] {
+  min-width: 296px;
+}
+
+.jp-mod-zenMode .jp-SideArea[data-side='left'] {
+  border-right: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+}
+
+/* Sleek top segmented panel switcher inside left sidebar (Full Screen & Mobile Drawer) */
+.jp-mod-zenMode .jp-SideBar[data-orientation='horizontal'],
+.jp-mod-mobileViewport .jp-SideBar[data-orientation='horizontal'] {
+  height: 36px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-right: none;
+  border-left: none;
+  border-top: none;
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-mod-zenMode .jp-SideBar[data-orientation='horizontal'] .lm-TabBar-content,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-content {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.jp-mod-zenMode .jp-SideBar[data-orientation='horizontal'] .lm-TabBar-tab,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+}
+
+.jp-mod-zenMode
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tab.lm-mod-current,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-brand-color3)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color0));
+}
+
+.jp-mod-zenMode
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tab.lm-mod-current::before,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tab.lm-mod-current::before {
+  display: none;
+}
+
+.jp-mod-zenMode .jp-SideBar[data-orientation='horizontal'] .lm-TabBar-tabIcon,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tabIcon {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jp-mod-zenMode .jp-SideBar[data-orientation='horizontal'] .lm-TabBar-tabLabel,
+.jp-mod-mobileViewport
+  .jp-SideBar[data-orientation='horizontal']
+  .lm-TabBar-tabLabel {
+  display: none;
+}
+
+.jp-LabShell.jp-mod-zenMode #jp-main-dock-panel {
+  padding: 0 !important;
+}
+
+.jp-LabShell.jp-mod-zenMode .lm-DockPanel-widget {
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* macOS-style top-center auto-reveal Full Screen control dock */
+.jp-ZenMode-dock {
+  position: fixed;
+  top: var(--jp-safe-area-top, 0);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10095;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.jp-ZenMode-handle {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  border-radius: 0 0 var(--md-sys-shape-corner-small, 8px)
+    var(--md-sys-shape-corner-small, 8px);
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.jp-ZenMode-handleGrip {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  background-color: var(--md-sys-color-outline, var(--jp-border-color1));
+  opacity: 0.55;
+  transition:
+    opacity var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    width var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-ZenMode-handle:hover .jp-ZenMode-handleGrip,
+.jp-ZenMode-dock.jp-mod-revealed .jp-ZenMode-handleGrip {
+  opacity: 0.9;
+  width: 44px;
+}
+
+.jp-ZenMode-floatingBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -2px;
+  padding: 4px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-glass-border, var(--jp-border-color1));
+  background-color: var(--md-sys-glass-surface, var(--jp-layout-color1));
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: var(--jp-elevation-z8);
+  opacity: 0;
+  transform: translateY(-140%);
+  pointer-events: none;
+  transition:
+    opacity var(--md-sys-motion-duration-short, 180ms)
+      var(--md-sys-motion-easing-emphasized, ease),
+    transform var(--md-sys-motion-duration-short, 180ms)
+      var(--md-sys-motion-easing-emphasized, ease);
+}
+
+.jp-ZenMode-dock.jp-mod-revealed .jp-ZenMode-floatingBar,
+.jp-ZenMode-dock:focus-within .jp-ZenMode-floatingBar {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.jp-ZenMode-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: none;
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-ZenMode-btn:hover {
+  background-color: var(--md-sys-state-hover, var(--jp-layout-color2));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-ZenMode-btn.jp-mod-active {
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-brand-color3)
+  );
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color0));
+}
+
+.jp-ZenMode-btn.jp-mod-exit {
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color0)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--jp-ui-font-color0));
+}
+
+.jp-ZenMode-btn.jp-mod-exit:hover {
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+}
+
+.jp-CommandHeader-slot {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.jp-CommandHeader-centerSlot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  min-width: 140px;
+  padding: 0 12px;
+}
+
+.jp-CommandHeader-centerWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 420px;
+}
+
+.jp-CommandHeader-omniPill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+  transition:
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    border-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    box-shadow var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-CommandHeader-omniPill:hover {
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    var(--jp-layout-color2)
+  );
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  box-shadow: 0 0 0 2px var(--md-sys-primary-glow, transparent);
+}
+
+.jp-CommandHeader-omniText {
+  flex: 1 1 auto;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-CommandHeader-kbd {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color1)
+  );
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-family: var(--jp-code-font-family);
+  font-size: var(--jp-ui-font-size0);
+  line-height: 1.3;
+}
+
+.jp-CommandHeader-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 4px;
+}
+
+.jp-CommandHeader-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color1));
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    border-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-CommandHeader-pill:hover {
+  background-color: var(--md-sys-state-hover, var(--jp-layout-color2));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-CommandHeader-pill.jp-mod-active {
+  background-color: var(
+    --md-sys-color-secondary-container,
+    var(--jp-brand-color3)
+  );
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-secondary-container, var(--jp-ui-font-color0));
+}
+
+.jp-CommandHeader-primaryPill {
+  background-color: var(
+    --md-sys-color-primary-container,
+    var(--jp-brand-color0)
+  );
+  border-color: transparent;
+  color: var(--md-sys-color-on-primary-container, var(--jp-ui-font-color0));
+}
+
+.jp-CommandHeader-primaryPill:hover {
+  background-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary, var(--jp-ui-inverse-font-color0));
+}
+
+.jp-CommandHeader-iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  cursor: pointer;
+  transition:
+    background-color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease),
+    color var(--md-sys-motion-duration-short, 150ms)
+      var(--md-sys-motion-easing-standard, ease);
+}
+
+.jp-CommandHeader-iconBtn:hover {
+  background-color: var(--md-sys-state-hover, var(--jp-layout-color2));
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-CommandHeader-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.jp-CommandHeader-menuToggle {
+  margin-right: 4px;
+}
+
+@media (width <= 960px) {
+  .jp-CommandHeader-menuLabel {
+    display: none;
+  }
+}
+
+/* Mobile-Friendly Responsive Shell & Slide-Over Sidebar Drawer (<= 768px) */
+.jp-MobileDrawer-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: min(86vw, 310px);
+  z-index: 10070;
+  background-color: var(--jp-dialog-background);
+  backdrop-filter: blur(2px);
+}
+
+.jp-LabShell.jp-mod-mobileViewport {
+  padding-top: var(--jp-safe-area-top, 0);
+}
+
+/* Keep toast notifications cleanly above the mobile terminal key accessory bar */
+body.jp-mod-mobileViewport .Toastify__toast-container--bottom-right {
+  bottom: calc(58px + var(--jp-safe-area-bottom, 0px)) !important;
+  left: 8px !important;
+  right: 8px !important;
+  width: auto !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport #jp-MainLogo,
+.jp-LabShell.jp-mod-mobileViewport #jp-bottom-panel,
+.jp-LabShell.jp-mod-mobileViewport .jp-SideBar.jp-mod-right,
+.jp-LabShell.jp-mod-mobileViewport .jp-SideArea[data-side='right'] {
+  display: none !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport #jp-main-dock-panel {
+  left: 0 !important;
+  width: 100% !important;
+  padding: 0 !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .lm-DockPanel-widget {
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-SideArea[data-side='left'] {
+  position: absolute !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: min(86vw, 310px) !important;
+  min-width: 0 !important;
+  max-width: 310px !important;
+  height: 100% !important;
+  z-index: 10075;
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  border-right: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  box-shadow: var(--jp-elevation-z12);
+  padding-bottom: var(--jp-safe-area-bottom, 0);
+}
+
+.jp-LabShell.jp-mod-mobileViewport:not(.jp-mod-mobileDrawerOpen)
+  .jp-SideArea[data-side='left'] {
+  display: none !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport #jp-left-stack {
+  min-width: 0 !important;
+  width: 100% !important;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-centerSlot {
+  min-width: 0;
+  padding: 0 4px;
+  flex: 1 1 auto;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-omniPill {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-kbd,
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-pill > span {
+  display: none;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-pill,
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-iconBtn {
+  height: 32px;
+  min-width: 32px;
+  padding: 0 8px;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-CommandHeader-actions {
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-ZenMode-handle {
+  width: 72px;
+  height: 18px;
+}
+
+.jp-LabShell.jp-mod-mobileViewport .jp-ZenMode-btn {
+  height: 30px;
+  padding: 0 12px;
 }

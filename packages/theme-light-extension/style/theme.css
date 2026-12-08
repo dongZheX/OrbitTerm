@@ -4,6 +4,7 @@
 |----------------------------------------------------------------------------*/
 
 @import './variables.css';
+@import './md3.css';
 
 /* Set the default typography for monospace elements */
 .jp-ThemedContainer tt,

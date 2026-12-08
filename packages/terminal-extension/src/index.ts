@@ -13,6 +13,7 @@ import { ILayoutRestorer } from '@jupyterlab/application';
 import {
   Clipboard,
   ICommandPalette,
+  InputDialog,
   IThemeManager,
   MainAreaWidget,
   showErrorMessage,
@@ -31,6 +32,7 @@ import { IStateDB } from '@jupyterlab/statedb';
 import {
   ITerminal,
   ITerminalTracker,
+  TerminalWorkspaceModel,
   Terminal as XTerm
 } from '@jupyterlab/terminal';
 import { ITranslator } from '@jupyterlab/translation';
@@ -47,12 +49,20 @@ import { VDomModel } from '@jupyterlab/ui-components';
 import { Throttler } from '@lumino/polling';
 import type { ISignal } from '@lumino/signaling';
 import { Signal } from '@lumino/signaling';
-import type { Title, Widget } from '@lumino/widgets';
-import { Menu } from '@lumino/widgets';
+import type { DockLayout, Title } from '@lumino/widgets';
+import { DockPanel, Menu, Widget } from '@lumino/widgets';
 // The plugin activates at startup and registers the search provider at once,
 // so the module is needed before the application starts.
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { TerminalSearchProvider } from './searchprovider';
+import type {
+  ITerminalPreferences,
+  TerminalSplitMode,
+  TerminalStatus,
+  TerminalTilePreset
+} from './terminalsidebar';
+// eslint-disable-next-line jupyter/prefer-lazy-imports
+import { TerminalSidebarWidget } from './terminalsidebar';
 
 /**
  * The command IDs used by the terminal plugin.
@@ -79,6 +89,58 @@ namespace CommandIDs {
   export const shutdown = 'terminal:shut-down';
 
   export const openFolderInTerminal = 'terminal:open-folder-in-terminal';
+
+  export const showSidebar = 'terminal:show-sidebar';
+
+  export const rename = 'terminal:rename';
+
+  export const newGroup = 'terminal:new-group';
+
+  export const toggleMinimalTabs = 'terminal:toggle-minimal-tabs';
+
+  export const reconnect = 'terminal:reconnect';
+
+  export const setRenderer = 'terminal:set-renderer';
+
+  export const splitRight = 'terminal:split-right';
+
+  export const splitDown = 'terminal:split-down';
+
+  export const splitLeft = 'terminal:split-left';
+
+  export const splitUp = 'terminal:split-up';
+
+  export const toggleZoomPane = 'terminal:toggle-zoom-pane';
+
+  export const focusNextPane = 'terminal:focus-next-pane';
+
+  export const focusPrevPane = 'terminal:focus-prev-pane';
+
+  export const tileGroup = 'terminal:tile-group';
+
+  export const tileLayout = 'terminal:tile-layout';
+
+  export const toggleSyncPanes = 'terminal:toggle-sync-panes';
+
+  export const swapPaneNext = 'terminal:swap-pane-next';
+
+  export const swapPanePrev = 'terminal:swap-pane-prev';
+
+  export const equalizePanes = 'terminal:equalize-panes';
+
+  export const cycleLayout = 'terminal:cycle-layout';
+
+  export const breakPane = 'terminal:break-pane';
+
+  export const displayPanes = 'terminal:display-panes';
+
+  export const focusPaneLeft = 'terminal:focus-pane-left';
+
+  export const focusPaneRight = 'terminal:focus-pane-right';
+
+  export const focusPaneUp = 'terminal:focus-pane-up';
+
+  export const focusPaneDown = 'terminal:focus-pane-down';
 }
 
 /**
@@ -87,6 +149,9 @@ namespace CommandIDs {
 const ESCAPE_HINT_DISPLAY_MS = 1500;
 
 const TERMINAL_TITLES_STATE_DB_ID = '@jupyterlab/terminal-extension:titles';
+
+const TERMINAL_WORKSPACE_STATE_DB_ID =
+  '@jupyterlab/terminal-extension:workspace';
 
 type TerminalTitleState = Record<string, string>;
 
@@ -192,7 +257,7 @@ function activate(
   app: JupyterFrontEnd,
   settingRegistry: ISettingRegistry,
   translator: ITranslator,
-  stateDB: IStateDB<TerminalTitleState> | null,
+  stateDB: IStateDB | null,
   palette: ICommandPalette | null,
   launcher: ILauncher | null,
   restorer: ILayoutRestorer | null,
@@ -226,11 +291,57 @@ function activate(
     });
   }
 
-  // Bail if there are no terminals available.
+  // If server terminals are unavailable, still show the sidebar with a clear
+  // diagnostic message instead of silently disappearing.
   if (!serviceManager.terminals.isAvailable()) {
     console.warn(
       'Disabling terminals plugin because they are not available on the server'
     );
+    const unavailableModel = new TerminalWorkspaceModel();
+    const unavailableSidebar = new TerminalSidebarWidget(
+      unavailableModel,
+      {
+        isAvailable: () => false,
+        getStatus: () => 'background',
+        getPreferences: () => ({
+          interceptShellShortcuts: true,
+          confirmBeforeClose: false,
+          macOptionClickForcesSelection: true,
+          copyOnSelect: false,
+          pasteWithCtrlV: true,
+          renderer: 'auto',
+          keepAliveInterval: 30,
+          resizeMode: 'follow-active'
+        }),
+        setPreference: async () => undefined,
+        openTerminal: () => undefined,
+        createTerminal: async () => undefined,
+        tileGroup: async () => undefined,
+        applyTilePreset: async () => undefined,
+        toggleZoomPane: () => undefined,
+        isPaneZoomed: () => false,
+        toggleSyncPanes: () => undefined,
+        isSyncPanesEnabled: () => false,
+        swapActivePane: () => undefined,
+        swapTerminalWithActive: () => undefined,
+        equalizePanes: () => undefined,
+        cycleLayout: async () => undefined,
+        breakPaneOut: () => undefined,
+        displayPaneNumbers: () => undefined,
+        toggleSidebar: () => undefined,
+        reconnectTerminal: async () => undefined,
+        refreshTerminal: async () => undefined,
+        initCondaInTerminal: async () => undefined,
+        shutdownTerminal: async () => undefined,
+        shutdownTerminals: async () => undefined,
+        renameTerminal: () => undefined
+      },
+      translator
+    );
+    if (restorer) {
+      restorer.add(unavailableSidebar, 'terminal-sidebar');
+    }
+    app.shell.add(unavailableSidebar, 'left', { rank: 150, type: 'Terminals' });
     return tracker;
   }
 
@@ -245,6 +356,17 @@ function activate(
 
   // The cached terminal options from the setting editor.
   const options: Partial<ITerminal.IOptions> = {};
+  let confirmBeforeClose = false;
+
+  const handleBeforeUnload = (event: BeforeUnloadEvent): string | undefined => {
+    if (!confirmBeforeClose || tracker.size === 0) {
+      return undefined;
+    }
+    event.preventDefault();
+    event.returnValue = '';
+    return '';
+  };
+  window.addEventListener('beforeunload', handleBeforeUnload);
 
   /**
    * Update the cached option values.
@@ -256,6 +378,9 @@ function activate(
     Object.keys(options).forEach(key => {
       Reflect.deleteProperty(options, key);
     });
+    const confirmSetting = settings.composite['confirmBeforeClose'];
+    confirmBeforeClose =
+      typeof confirmSetting === 'boolean' ? confirmSetting : false;
     Object.entries(settings.composite).forEach(([key, value]) => {
       if (Private.isTerminalOption(key)) {
         Object.assign(options, { [key]: value });
@@ -284,14 +409,17 @@ function activate(
   }
 
   // Fetch the initial state of the settings.
+  let notifySettingsChanged: (() => void) | null = null;
   settingRegistry
     .load(plugin.id)
     .then(settings => {
       updateOptions(settings);
       updateTracker();
+      notifySettingsChanged?.();
       settings.changed.connect(() => {
         updateOptions(settings);
         updateTracker();
+        notifySettingsChanged?.();
       });
     })
     .catch(Private.showErrorMessage);
@@ -308,12 +436,1259 @@ function activate(
     });
   });
 
+  const workspaceModel = new TerminalWorkspaceModel();
+
+  const saveWorkspaceThrottler = new Throttler(
+    () => {
+      if (!stateDB) {
+        return;
+      }
+      void stateDB
+        .save(
+          TERMINAL_WORKSPACE_STATE_DB_ID,
+          workspaceModel.toJSON() as unknown as Record<string, never>
+        )
+        .catch(reason => {
+          console.warn('Failed to save terminal workspace state.', reason);
+        });
+    },
+    { limit: 300, edge: 'trailing' }
+  );
+
+  // Sync terminal widget custom titles and workspace persistence.
+  const applyWorkspaceTitlesToWidgets = () => {
+    tracker.forEach(widget => {
+      const name = widget.content.session.name;
+      const desired = workspaceModel.getCustomTitle(name) ?? null;
+      if (
+        widget.content.setCustomTitle &&
+        widget.content.customTitle !== desired
+      ) {
+        widget.content.setCustomTitle(desired);
+      }
+    });
+  };
+
+  // Sync dock tab bar visibility when Arc Minimal Mode is enabled.
+  let syncingDockTabBars = false;
+  const syncMinimalDockTabBars = () => {
+    if (syncingDockTabBars) {
+      return;
+    }
+    syncingDockTabBars = true;
+    try {
+      const enabled = workspaceModel.minimalTabMode;
+      document.body.classList.toggle('jp-mod-terminal-minimal-tabs', enabled);
+      const dockPanel = document.getElementById('jp-main-dock-panel');
+      if (dockPanel) {
+        const tabBars = dockPanel.querySelectorAll('.lm-DockPanel-tabBar');
+        tabBars.forEach(tabBar => {
+          const tabs = Array.from(tabBar.querySelectorAll('.lm-TabBar-tab'));
+          const allTerminal =
+            tabs.length > 0 &&
+            tabs.every(tab => tab.classList.contains('jp-Terminal-tab'));
+          const shouldHide = enabled && allTerminal;
+          if (
+            tabBar.classList.contains('jp-mod-arc-terminal-only') !== shouldHide
+          ) {
+            tabBar.classList.toggle('jp-mod-arc-terminal-only', shouldHide);
+          }
+        });
+      }
+    } finally {
+      syncingDockTabBars = false;
+    }
+  };
+
+  let syncPanesEnabled = false;
+  let zoomedDock: DockPanel | null = null;
+  let savedZoomLayout: DockPanel.ILayoutConfig | null = null;
+  let observedDock: DockPanel | null = null;
+  let headerSyncQueued = false;
+
+  const scheduleMinimalTabSync = () => {
+    if (headerSyncQueued) {
+      return;
+    }
+    headerSyncQueued = true;
+    window.requestAnimationFrame(() => {
+      headerSyncQueued = false;
+      syncMinimalTabMode();
+    });
+  };
+
+  const syncMinimalTabMode = () => {
+    syncMinimalDockTabBars();
+    const current = app.shell.currentWidget;
+    const isFullscreen = app.commands.isToggled('application:toggle-zen-mode');
+    const zoomed = savedZoomLayout !== null;
+
+    // Identify visible terminal panes and locate the spatial top-left and
+    // top-right corners so global Full Screen / Sidebar buttons appear once
+    // instead of repeating on every split pane.
+    const visiblePanes: Array<{
+      widget: MainAreaWidget<ITerminal.ITerminal>;
+      rect: DOMRect;
+    }> = [];
+    tracker.forEach(widget => {
+      if (widget.parent instanceof DockPanel && widget.parent !== observedDock) {
+        observedDock?.layoutModified.disconnect(scheduleMinimalTabSync);
+        observedDock = widget.parent;
+        observedDock.layoutModified.connect(scheduleMinimalTabSync);
+      }
+      if (!widget.isDisposed && widget.isVisible) {
+        visiblePanes.push({
+          widget,
+          rect: widget.node.getBoundingClientRect()
+        });
+      }
+    });
+
+    const positioned = visiblePanes.filter(
+      entry => entry.rect.width > 0 && entry.rect.height > 0
+    );
+    const CORNER_ROW_TOLERANCE = 12;
+    let topLeftPane: MainAreaWidget<ITerminal.ITerminal> | null = null;
+    if (positioned.length > 0) {
+      let minTop = Infinity;
+      for (const entry of positioned) {
+        if (entry.rect.top < minTop) {
+          minTop = entry.rect.top;
+        }
+      }
+      const topRow = positioned.filter(
+        entry => entry.rect.top - minTop <= CORNER_ROW_TOLERANCE
+      );
+      topRow.sort((a, b) => a.rect.left - b.rect.left);
+      topLeftPane = topRow[0].widget;
+    } else if (visiblePanes.length > 0) {
+      topLeftPane = visiblePanes[0].widget;
+    }
+
+    const visibleCount = visiblePanes.length;
+
+    tracker.forEach(widget => {
+      const isFocused = current === widget;
+      widget.toggleClass('jp-Terminal-paneFocused', isFocused);
+      widget.toggleClass(
+        'jp-Terminal-paneUnfocused',
+        visibleCount > 1 && !isFocused
+      );
+      widget.toggleClass(
+        'jp-Terminal-paneSynced',
+        syncPanesEnabled && widget.isVisible
+      );
+      for (const child of widget.contentHeader.widgets) {
+        if (child instanceof ArcTerminalHeader) {
+          child.setHidden(false);
+          child.refresh({
+            showSidebarBtn: isFullscreen && widget === topLeftPane,
+            showZoomBtn: visibleCount > 1 || zoomed,
+            isZoomed: zoomed,
+            showFocusDot: visibleCount > 1
+          });
+        }
+      }
+      widget.contentHeader.update();
+      widget.update();
+    });
+  };
+
+  window.addEventListener('resize', scheduleMinimalTabSync);
+
+  let workspaceLoaded = false;
+  workspaceModel.changed.connect(() => {
+    applyWorkspaceTitlesToWidgets();
+    syncMinimalTabMode();
+    if (workspaceLoaded) {
+      void saveWorkspaceThrottler.invoke();
+    }
+  });
+
+  // Load persisted workspace state, then reconcile with live server terminals.
+  const workspaceReady = (async () => {
+    if (stateDB) {
+      try {
+        const saved = await stateDB.fetch(TERMINAL_WORKSPACE_STATE_DB_ID);
+        if (saved) {
+          workspaceModel.fromJSON(saved);
+        }
+      } catch (reason) {
+        console.warn('Failed to load terminal workspace state.', reason);
+      }
+    }
+    workspaceLoaded = true;
+    await serviceManager.terminals.ready;
+    workspaceModel.syncRunning(
+      Array.from(serviceManager.terminals.running(), model => model.name)
+    );
+    applyWorkspaceTitlesToWidgets();
+    syncMinimalTabMode();
+  })();
+
+  serviceManager.terminals.runningChanged.connect((_, models) => {
+    void workspaceReady.then(() => {
+      workspaceModel.syncRunning(models.map(model => model.name));
+    });
+  });
+
+  // Observe main dock panel mutations so minimal tab bar state stays accurate
+  // without touching terminal content headers.
+  let dockSyncQueued = false;
+  const dockObserver = new MutationObserver(() => {
+    if (!workspaceModel.minimalTabMode || dockSyncQueued) {
+      return;
+    }
+    dockSyncQueued = true;
+    window.requestAnimationFrame(() => {
+      dockSyncQueued = false;
+      syncMinimalDockTabBars();
+    });
+  });
+  void app.restored.then(() => {
+    const dockPanel = document.getElementById('jp-main-dock-panel');
+    if (dockPanel) {
+      dockObserver.observe(dockPanel, { childList: true, subtree: true });
+    }
+    syncMinimalTabMode();
+  });
+
+  const findTerminalWidget = (
+    name: string
+  ): MainAreaWidget<ITerminal.ITerminal> | undefined =>
+    tracker.find(value => value.content.session.name === name);
+
+  const getTerminalStatus = (name: string): TerminalStatus => {
+    const widget = findTerminalWidget(name);
+    if (!widget || widget.isDisposed) {
+      return 'background';
+    }
+    const connStatus = widget.content.session.connectionStatus;
+    if (connStatus === 'disconnected') {
+      return 'disconnected';
+    }
+    if (connStatus === 'connecting') {
+      return 'reconnecting';
+    }
+    if (app.shell.currentWidget === widget) {
+      return 'focused';
+    }
+    return 'open';
+  };
+
+  let layoutCycleIndex = 0;
+  let clearPaneOverlay: (() => void) | null = null;
+
+  const findMainDockPanel = (): DockPanel | null => {
+    const candidates: Array<Widget | null | undefined> = [
+      app.shell.currentWidget,
+      tracker.currentWidget
+    ];
+    for (const candidate of candidates) {
+      if (candidate?.parent instanceof DockPanel) {
+        return candidate.parent;
+      }
+    }
+    for (const w of app.shell.widgets('main')) {
+      if (w.parent instanceof DockPanel) {
+        return w.parent;
+      }
+    }
+    let found: DockPanel | null = null;
+    tracker.forEach(w => {
+      if (!found && w.parent instanceof DockPanel) {
+        found = w.parent;
+      }
+    });
+    return found;
+  };
+
+  const getVisibleTerminalPanes = (): MainAreaWidget<ITerminal.ITerminal>[] => {
+    const visible: MainAreaWidget<ITerminal.ITerminal>[] = [];
+    tracker.forEach(widget => {
+      if (widget.isDisposed || !widget.isVisible) {
+        return;
+      }
+      const rect = widget.node.getBoundingClientRect();
+      if (rect.width > 20 && rect.height > 20) {
+        visible.push(widget);
+      }
+    });
+    return visible.sort((a, b) => {
+      const ra = a.node.getBoundingClientRect();
+      const rb = b.node.getBoundingClientRect();
+      if (Math.abs(ra.top - rb.top) > 24) {
+        return ra.top - rb.top;
+      }
+      return ra.left - rb.left;
+    });
+  };
+
+  const isPaneZoomed = (): boolean =>
+    zoomedDock !== null && zoomedDock.mode === 'single-document';
+
+  const isSyncPanesEnabled = (): boolean => syncPanesEnabled;
+
+  const toggleSyncPanes = (): void => {
+    syncPanesEnabled = !syncPanesEnabled;
+    syncMinimalTabMode();
+    sidebar.notifyExternalChange();
+    commands.notifyCommandChanged(CommandIDs.toggleSyncPanes);
+  };
+
+  const toggleZoomPane = (targetWidget?: Widget | null): void => {
+    const dock =
+      targetWidget?.parent instanceof DockPanel
+        ? targetWidget.parent
+        : (zoomedDock ?? findMainDockPanel());
+    if (!dock) {
+      return;
+    }
+    if (dock.mode === 'single-document' && zoomedDock === dock) {
+      dock.mode = 'multiple-document';
+      if (savedZoomLayout) {
+        try {
+          dock.restoreLayout(savedZoomLayout);
+        } catch {
+          // Keep current multi-document layout if a widget was disposed.
+        }
+      }
+      savedZoomLayout = null;
+      zoomedDock = null;
+    } else {
+      const active =
+        targetWidget ?? tracker.currentWidget ?? app.shell.currentWidget;
+      if (!active) {
+        return;
+      }
+      savedZoomLayout = dock.saveLayout();
+      zoomedDock = dock;
+      dock.mode = 'single-document';
+      dock.activateWidget(active);
+    }
+    syncMinimalTabMode();
+    sidebar.notifyExternalChange();
+  };
+
+  const ensureUnzoomed = (): void => {
+    if (isPaneZoomed()) {
+      toggleZoomPane();
+    }
+  };
+
+  const resolveSplitReference = (
+    dock: DockPanel | null,
+    excludeWidget?: Widget | null,
+    explicitRefId?: string
+  ): Widget | null => {
+    if (!dock) {
+      return null;
+    }
+    const dockWidgets = Array.from(dock.widgets());
+    if (explicitRefId) {
+      const matched = dockWidgets.find(
+        w => w.id === explicitRefId && w !== excludeWidget
+      );
+      if (matched) {
+        return matched;
+      }
+    }
+    const shellCurrent = app.shell.currentWidget;
+    if (
+      shellCurrent &&
+      shellCurrent !== excludeWidget &&
+      dockWidgets.includes(shellCurrent)
+    ) {
+      return shellCurrent;
+    }
+    const termCurrent = tracker.currentWidget;
+    if (
+      termCurrent &&
+      termCurrent !== excludeWidget &&
+      dockWidgets.includes(termCurrent)
+    ) {
+      return termCurrent;
+    }
+    const visibleOther = dockWidgets.find(
+      w => w !== excludeWidget && w.isVisible
+    );
+    if (visibleOther) {
+      return visibleOther;
+    }
+    return dockWidgets.find(w => w !== excludeWidget) ?? null;
+  };
+
+  const openOrCreateTerminalWidget = async (
+    name: string,
+    mode?: TerminalSplitMode | 'tab-after',
+    ref?: string
+  ): Promise<MainAreaWidget<ITerminal.ITerminal> | undefined> => {
+    const existing = findTerminalWidget(name);
+    const dock = findMainDockPanel();
+
+    if (existing && !existing.isDisposed) {
+      if (mode && mode !== 'tab-after') {
+        ensureUnzoomed();
+        const targetDock =
+          existing.parent instanceof DockPanel ? existing.parent : dock;
+        const refWidget = resolveSplitReference(targetDock, existing, ref);
+        if (targetDock && refWidget) {
+          targetDock.addWidget(existing, { mode, ref: refWidget });
+          app.shell.activateById(existing.id);
+          existing.content.activate();
+          existing.update();
+          syncMinimalTabMode();
+          return existing;
+        }
+        // Sole widget in workspace: create a brand-new terminal split beside it
+        // so "Open Split Right/Down" never silently no-ops.
+        const sourceGroup = workspaceModel.findGroupOf(name);
+        if (sourceGroup) {
+          workspaceModel.setPendingGroup(sourceGroup.id);
+        }
+        const created = await commands.execute(CommandIDs.createNew, {
+          mode,
+          ref: existing.id
+        });
+        return created instanceof MainAreaWidget
+          ? (created as MainAreaWidget<ITerminal.ITerminal>)
+          : existing;
+      }
+      app.shell.activateById(existing.id);
+      existing.content.activate();
+      return existing;
+    }
+
+    const refWidget =
+      mode && mode !== 'tab-after'
+        ? resolveSplitReference(dock, null, ref)
+        : null;
+    if (mode && mode !== 'tab-after') {
+      ensureUnzoomed();
+    }
+    const created = await commands.execute(CommandIDs.createNew, {
+      name,
+      ...(mode ? { mode } : {}),
+      ...(refWidget ? { ref: refWidget.id } : ref ? { ref } : {})
+    });
+    return created instanceof MainAreaWidget
+      ? (created as MainAreaWidget<ITerminal.ITerminal>)
+      : findTerminalWidget(name);
+  };
+
+  const swapWidgetsInLayout = (
+    dock: DockPanel,
+    widgetA: Widget,
+    widgetB: Widget
+  ): boolean => {
+    if (widgetA === widgetB) {
+      return false;
+    }
+    ensureUnzoomed();
+    const layout = dock.saveLayout();
+    let swappedCount = 0;
+    const visit = (area: DockLayout.AreaConfig | null): void => {
+      if (!area) {
+        return;
+      }
+      if (area.type === 'tab-area') {
+        for (let i = 0; i < area.widgets.length; i++) {
+          if (area.widgets[i] === widgetA) {
+            area.widgets[i] = widgetB;
+            swappedCount++;
+          } else if (area.widgets[i] === widgetB) {
+            area.widgets[i] = widgetA;
+            swappedCount++;
+          }
+        }
+      } else {
+        for (const child of area.children) {
+          visit(child);
+        }
+      }
+    };
+    visit(layout.main);
+    if (swappedCount === 2) {
+      dock.restoreLayout(layout);
+      app.shell.activateById(widgetA.id);
+      syncMinimalTabMode();
+      return true;
+    }
+    return false;
+  };
+
+  const swapActivePane = (delta: 1 | -1 = 1): void => {
+    const visible = getVisibleTerminalPanes();
+    if (visible.length < 2) {
+      return;
+    }
+    const activeIdx = Math.max(
+      0,
+      visible.findIndex(w => w === app.shell.currentWidget)
+    );
+    const active = visible[activeIdx];
+    const target =
+      visible[(activeIdx + delta + visible.length) % visible.length];
+    const dock =
+      active.parent instanceof DockPanel ? active.parent : findMainDockPanel();
+    if (dock && active && target) {
+      swapWidgetsInLayout(dock, active, target);
+    }
+  };
+
+  const swapTerminalWithActive = (name: string): void => {
+    const dock = findMainDockPanel();
+    const target = findTerminalWidget(name);
+    const active =
+      tracker.currentWidget ??
+      (app.shell.currentWidget instanceof MainAreaWidget
+        ? app.shell.currentWidget
+        : null);
+    if (dock && target && active && target !== active) {
+      swapWidgetsInLayout(dock, active, target);
+    } else if (!target) {
+      void openOrCreateTerminalWidget(name, 'split-right');
+    }
+  };
+
+  const equalizePanes = (): void => {
+    const dock = findMainDockPanel();
+    if (!dock) {
+      return;
+    }
+    ensureUnzoomed();
+    const layout = dock.saveLayout();
+    const normalize = (area: DockLayout.AreaConfig | null): void => {
+      if (!area || area.type === 'tab-area') {
+        return;
+      }
+      const count = area.children.length;
+      if (count > 0) {
+        area.sizes = Array.from({ length: count }, () => 1 / count);
+      }
+      for (const child of area.children) {
+        normalize(child);
+      }
+    };
+    normalize(layout.main);
+    dock.restoreLayout(layout);
+    syncMinimalTabMode();
+  };
+
+  const breakPaneOut = (name?: string): void => {
+    const dock = findMainDockPanel();
+    if (!dock) {
+      return;
+    }
+    const target = name
+      ? findTerminalWidget(name)
+      : (tracker.currentWidget ?? undefined);
+    if (!target || target.isDisposed) {
+      return;
+    }
+    ensureUnzoomed();
+    const others = Array.from(dock.widgets()).filter(w => w !== target);
+    if (others.length === 0) {
+      return;
+    }
+    const layout: DockPanel.ILayoutConfig = {
+      main: {
+        type: 'tab-area',
+        widgets: [...others, target],
+        currentIndex: others.length
+      }
+    };
+    dock.restoreLayout(layout);
+    app.shell.activateById(target.id);
+    target.content.activate();
+    syncMinimalTabMode();
+  };
+
+  const focusPaneInDirection = (
+    direction: 'left' | 'right' | 'up' | 'down'
+  ): void => {
+    const visible = getVisibleTerminalPanes();
+    if (visible.length <= 1) {
+      return;
+    }
+    const current =
+      visible.find(w => w === app.shell.currentWidget) ?? visible[0];
+    const cr = current.node.getBoundingClientRect();
+    const cx = cr.left + cr.width / 2;
+    const cy = cr.top + cr.height / 2;
+
+    let best: MainAreaWidget<ITerminal.ITerminal> | null = null;
+    let bestScore = Infinity;
+
+    for (const candidate of visible) {
+      if (candidate === current) {
+        continue;
+      }
+      const r = candidate.node.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const dx = x - cx;
+      const dy = y - cy;
+
+      let primary: number;
+      let secondary: number;
+      if (direction === 'left') {
+        if (dx >= -10) continue;
+        primary = -dx;
+        secondary = Math.abs(dy);
+      } else if (direction === 'right') {
+        if (dx <= 10) continue;
+        primary = dx;
+        secondary = Math.abs(dy);
+      } else if (direction === 'up') {
+        if (dy >= -10) continue;
+        primary = -dy;
+        secondary = Math.abs(dx);
+      } else {
+        if (dy <= 10) continue;
+        primary = dy;
+        secondary = Math.abs(dx);
+      }
+
+      const score = primary + secondary * 2.2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
+    }
+
+    if (best) {
+      app.shell.activateById(best.id);
+      best.content.activate();
+    }
+  };
+
+  const displayPaneNumbers = (): void => {
+    if (clearPaneOverlay) {
+      clearPaneOverlay();
+    }
+    const visible = getVisibleTerminalPanes();
+    if (visible.length === 0) {
+      return;
+    }
+
+    const badges: HTMLElement[] = [];
+    const cleanup = (): void => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onPointerDown, true);
+      for (const el of badges) {
+        el.remove();
+      }
+      clearPaneOverlay = null;
+    };
+
+    const focusByIndex = (idx: number): void => {
+      const pane = visible[idx];
+      cleanup();
+      if (pane && !pane.isDisposed) {
+        app.shell.activateById(pane.id);
+        pane.content.activate();
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cleanup();
+        return;
+      }
+      if (/^[1-9]$/.test(event.key)) {
+        const idx = Number(event.key) - 1;
+        if (idx < visible.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          focusByIndex(idx);
+        }
+      }
+    };
+
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.jp-Terminal-paneIndexBadge')) {
+        cleanup();
+      }
+    };
+
+    visible.forEach((pane, idx) => {
+      const rect = pane.node.getBoundingClientRect();
+      const badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className =
+        pane === app.shell.currentWidget
+          ? 'jp-Terminal-paneIndexBadge jp-mod-current'
+          : 'jp-Terminal-paneIndexBadge';
+      badge.textContent = String(idx + 1);
+      badge.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+      badge.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+      badge.title = workspaceModel.getDisplayTitle(pane.content.session.name);
+      badge.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        focusByIndex(idx);
+      });
+      document.body.appendChild(badge);
+      badges.push(badge);
+    });
+
+    const timer = window.setTimeout(cleanup, 3500);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onPointerDown, true);
+    clearPaneOverlay = cleanup;
+  };
+
+  const tileTerminalNames = async (
+    names: string[],
+    preset?: TerminalTilePreset
+  ): Promise<void> => {
+    if (names.length === 0) {
+      return;
+    }
+    ensureUnzoomed();
+    const first = await openOrCreateTerminalWidget(names[0], 'tab-after');
+    if (!first) {
+      return;
+    }
+    if (names.length === 1) {
+      return;
+    }
+
+    if (preset === '2x1') {
+      await openOrCreateTerminalWidget(names[1], 'split-bottom', first.id);
+      return;
+    }
+
+    if (names.length === 2 || preset === '1x2') {
+      await openOrCreateTerminalWidget(names[1], 'split-right', first.id);
+      return;
+    }
+
+    if (names.length === 3 || preset === '1+2') {
+      const right = await openOrCreateTerminalWidget(
+        names[1],
+        'split-right',
+        first.id
+      );
+      if (right) {
+        await openOrCreateTerminalWidget(names[2], 'split-bottom', right.id);
+      }
+      return;
+    }
+
+    // 4+ terminals or 2x2 grid: top-left (0), top-right (1), bottom-left (2), bottom-right (3), rest split below
+    const topRight = await openOrCreateTerminalWidget(
+      names[1],
+      'split-right',
+      first.id
+    );
+    const bottomLeft = await openOrCreateTerminalWidget(
+      names[2],
+      'split-bottom',
+      first.id
+    );
+    let lastRight = topRight;
+    if (topRight) {
+      lastRight =
+        (await openOrCreateTerminalWidget(
+          names[3],
+          'split-bottom',
+          topRight.id
+        )) ?? topRight;
+    }
+    for (let i = 4; i < names.length; i++) {
+      const anchor = i % 2 === 0 ? (bottomLeft ?? first) : (lastRight ?? first);
+      await openOrCreateTerminalWidget(names[i], 'split-bottom', anchor.id);
+    }
+  };
+
+  const tileGroupTerminals = async (groupId: string): Promise<void> => {
+    const group = workspaceModel.groups.find(g => g.id === groupId);
+    if (!group || group.terminalNames.length === 0) {
+      return;
+    }
+    await tileTerminalNames([...group.terminalNames]);
+  };
+
+  const applyTilePreset = async (preset: TerminalTilePreset): Promise<void> => {
+    const needed = preset === '2x2' ? 4 : preset === '1+2' ? 3 : 2;
+    const names = workspaceModel.getAllTerminalNames().slice(0, needed);
+    while (names.length < needed) {
+      const created = await commands.execute(CommandIDs.createNew, {
+        mode: 'tab-after'
+      });
+      if (created instanceof MainAreaWidget) {
+        const termWidget = created as MainAreaWidget<ITerminal.ITerminal>;
+        names.push(termWidget.content.session.name);
+      } else {
+        break;
+      }
+    }
+    await tileTerminalNames(names, preset);
+  };
+
+  const cycleLayout = async (): Promise<void> => {
+    const presets: TerminalTilePreset[] = ['1x2', '2x1', '1+2', '2x2'];
+    const openVisible = getVisibleTerminalPanes().map(
+      w => w.content.session.name
+    );
+    const pool =
+      openVisible.length >= 2
+        ? openVisible
+        : workspaceModel.getAllTerminalNames();
+    const usablePresets: TerminalTilePreset[] =
+      pool.length >= 4
+        ? presets
+        : pool.length === 3
+          ? ['1x2', '2x1', '1+2']
+          : ['1x2', '2x1'];
+    const nextPreset = usablePresets[layoutCycleIndex % usablePresets.length];
+    layoutCycleIndex += 1;
+    if (pool.length >= 2) {
+      await tileTerminalNames(pool, nextPreset);
+    } else {
+      await applyTilePreset(nextPreset);
+    }
+  };
+
+  const cycleTerminalPane = (delta: 1 | -1): void => {
+    const visible = getVisibleTerminalPanes();
+    if (visible.length <= 1) {
+      return;
+    }
+    const currentIdx = visible.findIndex(w => w === app.shell.currentWidget);
+    const nextIdx =
+      currentIdx === -1
+        ? 0
+        : (currentIdx + delta + visible.length) % visible.length;
+    const next = visible[nextIdx];
+    if (next) {
+      app.shell.activateById(next.id);
+      next.content.activate();
+    }
+  };
+
+  let creatingTerminal = false;
+  let lastCreateAt = 0;
+
+  const sidebar = new TerminalSidebarWidget(
+    workspaceModel,
+    {
+      isAvailable: () => true,
+      getStatus: getTerminalStatus,
+      getPreferences: (): ITerminalPreferences => ({
+        interceptShellShortcuts: options.interceptShellShortcuts ?? true,
+        confirmBeforeClose,
+        macOptionClickForcesSelection:
+          options.macOptionClickForcesSelection ?? true,
+        copyOnSelect: options.copyOnSelect ?? false,
+        pasteWithCtrlV: options.pasteWithCtrlV ?? true,
+        renderer: options.renderer ?? 'auto',
+        keepAliveInterval: options.keepAliveInterval ?? 30,
+        resizeMode: options.resizeMode ?? 'follow-active'
+      }),
+      setPreference: async (key, value) => {
+        try {
+          await settingRegistry.set(plugin.id, key, value);
+        } catch (err) {
+          const error = err instanceof Error ? err : new Error(String(err));
+          Private.showErrorMessage(error);
+        }
+      },
+      openTerminal: (name: string, splitMode?: TerminalSplitMode) => {
+        void openOrCreateTerminalWidget(name, splitMode ?? 'tab-after');
+      },
+      createTerminal: async (
+        groupId?: string | null,
+        splitMode?: TerminalSplitMode
+      ) => {
+        const now = Date.now();
+        if (creatingTerminal || now - lastCreateAt < 300) {
+          return;
+        }
+        creatingTerminal = true;
+        lastCreateAt = now;
+        const refWidget =
+          tracker.currentWidget ?? app.shell.currentWidget ?? undefined;
+        const inheritedGroupId =
+          groupId !== undefined
+            ? groupId
+            : splitMode && tracker.currentWidget
+              ? (workspaceModel.findGroupOf(
+                  tracker.currentWidget.content.session.name
+                )?.id ?? null)
+              : null;
+        workspaceModel.setPendingGroup(inheritedGroupId);
+        try {
+          if (splitMode) {
+            ensureUnzoomed();
+          }
+          await commands.execute(CommandIDs.createNew, {
+            ...(splitMode ? { mode: splitMode } : {}),
+            ...(splitMode && refWidget ? { ref: refWidget.id } : {})
+          });
+        } catch (error) {
+          workspaceModel.setPendingGroup(null);
+          throw error;
+        } finally {
+          creatingTerminal = false;
+        }
+      },
+      tileGroup: tileGroupTerminals,
+      applyTilePreset,
+      toggleZoomPane: () => toggleZoomPane(),
+      isPaneZoomed,
+      toggleSyncPanes,
+      isSyncPanesEnabled,
+      swapActivePane,
+      swapTerminalWithActive,
+      equalizePanes,
+      cycleLayout,
+      breakPaneOut,
+      displayPaneNumbers,
+      toggleSidebar: () => {
+        if (commands.hasCommand('application:toggle-zen-sidebar')) {
+          void commands.execute('application:toggle-zen-sidebar');
+        } else if (commands.hasCommand('application:toggle-left-area')) {
+          void commands.execute('application:toggle-left-area');
+        }
+      },
+      reconnectTerminal: async (name: string) => {
+        const widget = findTerminalWidget(name);
+        if (widget) {
+          app.shell.activateById(widget.id);
+          if (widget.content.reconnect) {
+            await widget.content.reconnect();
+          } else {
+            await widget.content.session.reconnect();
+          }
+          widget.content.activate();
+        } else {
+          await commands.execute(CommandIDs.open, { name });
+        }
+      },
+      refreshTerminal: async (name: string) => {
+        const widget = findTerminalWidget(name);
+        if (widget) {
+          app.shell.activateById(widget.id);
+          await widget.content.refresh();
+          widget.content.activate();
+        } else {
+          await commands.execute(CommandIDs.open, { name });
+        }
+      },
+      initCondaInTerminal: async (name: string) => {
+        let widget = findTerminalWidget(name);
+        if (!widget) {
+          widget = (await commands.execute(CommandIDs.open, { name })) as
+            | MainAreaWidget<ITerminal.ITerminal>
+            | undefined;
+        }
+        if (widget && !widget.isDisposed) {
+          app.shell.activateById(widget.id);
+          widget.content.session.send({
+            type: 'stdin',
+            content: [
+              'eval "$(conda shell.$(basename "$SHELL") hook 2>/dev/null || conda shell.bash hook 2>/dev/null)"\r'
+            ]
+          });
+          widget.content.activate();
+        }
+      },
+      shutdownTerminal: async (name: string) => {
+        const widget = findTerminalWidget(name);
+        await serviceManager.terminals.shutdown(name);
+        if (widget && !widget.isDisposed) {
+          widget.dispose();
+        }
+      },
+      shutdownTerminals: async (names: string[]) => {
+        for (const name of names) {
+          const widget = findTerminalWidget(name);
+          try {
+            await serviceManager.terminals.shutdown(name);
+          } catch (err) {
+            console.warn(`Failed to shut down terminal ${name}.`, err);
+          }
+          if (widget && !widget.isDisposed) {
+            widget.dispose();
+          }
+        }
+      },
+      renameTerminal: (name: string, title: string | null) => {
+        workspaceModel.renameTerminal(name, title);
+      }
+    },
+    translator
+  );
+
+  if (restorer) {
+    restorer.add(sidebar, 'terminal-sidebar');
+  }
+  app.shell.add(sidebar, 'left', { rank: 150, type: 'Terminals' });
+
+  const notifySidebar = () => {
+    sidebar.notifyExternalChange();
+    syncMinimalTabMode();
+  };
+  notifySettingsChanged = notifySidebar;
+  tracker.currentChanged.connect(notifySidebar);
+  app.shell.currentChanged?.connect(notifySidebar);
+  app.commands.commandChanged.connect((_, args) => {
+    if (args.id === 'application:toggle-zen-mode') {
+      syncMinimalTabMode();
+      scheduleMinimalTabSync();
+    }
+  });
+
   const signaler = runningSessionManagers
-    ? new RunningTerminalSignaler(serviceManager.terminals, tracker, stateDB)
+    ? new RunningTerminalSignaler(
+        serviceManager.terminals,
+        tracker,
+        stateDB as IStateDB<TerminalTitleState> | null,
+        workspaceModel
+      )
     : null;
-  addCommands(app, tracker, settingRegistry, translator, options, signaler);
+  addCommands(
+    app,
+    tracker,
+    settingRegistry,
+    translator,
+    options,
+    signaler,
+    workspaceModel,
+    sidebar,
+    {
+      ensureUnzoomed,
+      openOrCreateTerminalWidget,
+      toggleZoomPane,
+      isPaneZoomed,
+      toggleSyncPanes,
+      isSyncPanesEnabled,
+      swapActivePane,
+      equalizePanes,
+      cycleLayout,
+      breakPaneOut,
+      displayPaneNumbers,
+      focusPaneInDirection,
+      cycleTerminalPane,
+      tileGroupTerminals,
+      applyTilePreset
+    }
+  );
+
+  // iTerm2 + tmux conflict-free split pane keyboard shortcuts when a terminal is focused.
+  const isMac =
+    typeof navigator !== 'undefined' &&
+    /Mac|iPhone|iPad|iPod/i.test(
+      `${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`
+    );
+  window.addEventListener(
+    'keydown',
+    (event: KeyboardEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.closest('.jp-Terminal')) {
+        return;
+      }
+      const keyLower = event.key.toLowerCase();
+      if (isMac) {
+        if (event.metaKey && !event.ctrlKey && !event.altKey) {
+          if (!event.shiftKey && keyLower === 'd') {
+            event.preventDefault();
+            event.stopPropagation();
+            void commands.execute(CommandIDs.splitRight);
+          } else if (event.shiftKey && keyLower === 'd') {
+            event.preventDefault();
+            event.stopPropagation();
+            void commands.execute(CommandIDs.splitDown);
+          } else if (event.shiftKey && event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            void commands.execute(CommandIDs.toggleZoomPane);
+          } else if (!event.shiftKey && event.key === ']') {
+            event.preventDefault();
+            event.stopPropagation();
+            void commands.execute(CommandIDs.focusNextPane);
+          } else if (!event.shiftKey && event.key === '[') {
+            event.preventDefault();
+            event.stopPropagation();
+            void commands.execute(CommandIDs.focusPrevPane);
+          }
+        } else if (
+          event.metaKey &&
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.shiftKey
+        ) {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            event.stopPropagation();
+            focusPaneInDirection('left');
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            event.stopPropagation();
+            focusPaneInDirection('right');
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            event.stopPropagation();
+            focusPaneInDirection('up');
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            focusPaneInDirection('down');
+          } else if (keyLower === 'i') {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleSyncPanes();
+          } else if (keyLower === 'n') {
+            event.preventDefault();
+            event.stopPropagation();
+            displayPaneNumbers();
+          } else if (keyLower === 's') {
+            event.preventDefault();
+            event.stopPropagation();
+            swapActivePane(1);
+          }
+        }
+      } else if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.shiftKey && keyLower === 'd') {
+          event.preventDefault();
+          event.stopPropagation();
+          void commands.execute(CommandIDs.splitRight);
+        } else if (event.shiftKey && keyLower === 'h') {
+          event.preventDefault();
+          event.stopPropagation();
+          void commands.execute(CommandIDs.splitDown);
+        } else if (event.shiftKey && keyLower === 'z') {
+          event.preventDefault();
+          event.stopPropagation();
+          void commands.execute(CommandIDs.toggleZoomPane);
+        } else if (event.shiftKey && keyLower === 'i') {
+          event.preventDefault();
+          event.stopPropagation();
+          toggleSyncPanes();
+        } else if (event.shiftKey && keyLower === 'n') {
+          event.preventDefault();
+          event.stopPropagation();
+          displayPaneNumbers();
+        } else if (event.shiftKey && keyLower === 's') {
+          event.preventDefault();
+          event.stopPropagation();
+          swapActivePane(1);
+        } else if (!event.shiftKey && event.key === ']') {
+          event.preventDefault();
+          event.stopPropagation();
+          void commands.execute(CommandIDs.focusNextPane);
+        } else if (!event.shiftKey && event.key === '[') {
+          event.preventDefault();
+          event.stopPropagation();
+          void commands.execute(CommandIDs.focusPrevPane);
+        } else if (!event.shiftKey && event.key === 'ArrowLeft') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusPaneInDirection('left');
+        } else if (!event.shiftKey && event.key === 'ArrowRight') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusPaneInDirection('right');
+        } else if (!event.shiftKey && event.key === 'ArrowUp') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusPaneInDirection('up');
+        } else if (!event.shiftKey && event.key === 'ArrowDown') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusPaneInDirection('down');
+        }
+      }
+    },
+    true
+  );
 
   tracker.widgetAdded.connect((_, widget) => {
+    const name = widget.content.session.name;
+    workspaceModel.registerTerminal(name);
+    widget.title.className = widget.title.className
+      ? `${widget.title.className} jp-Terminal-tab`
+      : 'jp-Terminal-tab';
+
+    // Broadcast stdin to all other visible terminal panes when Sync Panes is active.
+    widget.content.inputSent?.connect((_sender, data) => {
+      if (!syncPanesEnabled || !widget.isVisible) {
+        return;
+      }
+      for (const peer of getVisibleTerminalPanes()) {
+        if (peer !== widget && !peer.isDisposed) {
+          peer.content.session.send({ type: 'stdin', content: [data] });
+        }
+      }
+    });
+
+    const arcHeader = new ArcTerminalHeader(
+      name,
+      workspaceModel,
+      {
+        onToggleSidebar: () => {
+          if (commands.hasCommand('application:toggle-zen-sidebar')) {
+            void commands.execute('application:toggle-zen-sidebar');
+          } else if (commands.hasCommand('application:toggle-left-area')) {
+            void commands.execute('application:toggle-left-area');
+          }
+        },
+        onSplitRight: () => {
+          void commands.execute(CommandIDs.splitRight, { ref: widget.id });
+        },
+        onSplitDown: () => {
+          void commands.execute(CommandIDs.splitDown, { ref: widget.id });
+        },
+        onToggleZoom: () => {
+          toggleZoomPane(widget);
+        },
+        onToggleSync: () => {
+          toggleSyncPanes();
+        },
+        isSynced: isSyncPanesEnabled,
+        onRename: () => {
+          app.shell.activateById(sidebar.id);
+          sidebar.requestRename(name);
+        },
+        onShutdown: () => {
+          void serviceManager.terminals.shutdown(name);
+        }
+      },
+      translator
+    );
+    arcHeader.setHidden(false);
+    widget.contentHeader.addWidget(arcHeader);
+
+    widget.title.changed.connect(() => {
+      const label = TabBarSvg.titleLabel(widget.title);
+      if (
+        label &&
+        label !== '...' &&
+        workspaceModel.getCustomTitle(name) === undefined
+      ) {
+        workspaceModel.setShellTitle(name, label);
+      }
+      arcHeader.refresh();
+    });
+
+    widget.disposed.connect(() => {
+      notifySidebar();
+      scheduleMinimalTabSync();
+    });
+    widget.content.session.connectionStatusChanged.connect(() => {
+      notifySidebar();
+    });
+
+    notifySidebar();
+    scheduleMinimalTabSync();
+
     widget.content.escapeHintRequested.connect(() => {
       if (!escapeHintStatus) {
         return;
@@ -382,11 +1757,50 @@ function activate(
     // Add command palette items.
     [
       CommandIDs.createNew,
+      CommandIDs.splitRight,
+      CommandIDs.splitDown,
+      CommandIDs.splitLeft,
+      CommandIDs.splitUp,
+      CommandIDs.toggleZoomPane,
+      CommandIDs.toggleSyncPanes,
+      CommandIDs.displayPanes,
+      CommandIDs.swapPaneNext,
+      CommandIDs.equalizePanes,
+      CommandIDs.cycleLayout,
+      CommandIDs.breakPane,
+      CommandIDs.focusPaneLeft,
+      CommandIDs.focusPaneRight,
+      CommandIDs.focusPaneUp,
+      CommandIDs.focusPaneDown,
+      CommandIDs.focusNextPane,
+      CommandIDs.focusPrevPane,
+      CommandIDs.showSidebar,
+      CommandIDs.rename,
+      CommandIDs.newGroup,
+      CommandIDs.toggleMinimalTabs,
+      CommandIDs.reconnect,
       CommandIDs.refresh,
       CommandIDs.increaseFont,
       CommandIDs.decreaseFont
     ].forEach(command => {
       palette.addItem({ command, category, args: { isPalette: true } });
+    });
+    (['1x2', '2x1', '1+2', '2x2'] as const).forEach(preset => {
+      palette.addItem({
+        command: CommandIDs.tileLayout,
+        category,
+        args: { preset }
+      });
+    });
+    palette.addItem({
+      command: CommandIDs.setRenderer,
+      category,
+      args: { renderer: 'auto' }
+    });
+    palette.addItem({
+      command: CommandIDs.setRenderer,
+      category,
+      args: { renderer: 'dom' }
     });
     palette.addItem({
       command: CommandIDs.setTheme,
@@ -483,9 +1897,11 @@ class RunningTerminalSignaler {
   constructor(
     manager: Terminal.IManager,
     tracker: WidgetTracker<MainAreaWidget<ITerminal.ITerminal>>,
-    stateDB: IStateDB<TerminalTitleState> | null
+    stateDB: IStateDB<TerminalTitleState> | null,
+    workspaceModel: TerminalWorkspaceModel
   ) {
     this._stateDB = stateDB;
+    this._workspaceModel = workspaceModel;
     this._saveTitlesThrottler = new Throttler(() => this._saveTitlesNow(), {
       limit: 1000,
       edge: 'trailing'
@@ -494,6 +1910,7 @@ class RunningTerminalSignaler {
       console.warn('Failed to load terminal title state.', reason);
     });
     manager.runningChanged.connect(this._onRunningChanged, this);
+    workspaceModel.changed.connect(this._emitRunningChanged, this);
     tracker.widgetAdded.connect((_, widget) => {
       this._watchWidget(widget);
       this._emitRunningChanged();
@@ -506,12 +1923,16 @@ class RunningTerminalSignaler {
   }
 
   label(name: string): string {
-    return this._titles.get(name) ?? `terminals/${name}`;
+    return (
+      this._workspaceModel.getCustomTitle(name) ??
+      this._titles.get(name) ??
+      `terminals/${name}`
+    );
   }
 
   async title(name: string): Promise<string | undefined> {
     await this._ready;
-    return this._titles.get(name);
+    return this._workspaceModel.getCustomTitle(name) ?? this._titles.get(name);
   }
 
   private _watchWidget(widget: MainAreaWidget<ITerminal.ITerminal>): void {
@@ -636,11 +2057,34 @@ class RunningTerminalSignaler {
   }
 
   private _stateDB: IStateDB<TerminalTitleState> | null;
+  private _workspaceModel: TerminalWorkspaceModel;
   private _ready: Promise<void>;
   private _saveTitlesThrottler: Throttler;
   private _titles = new Map<string, string>();
   private _widgets = new Set<MainAreaWidget<ITerminal.ITerminal>>();
   private _runningChanged = new Signal<this, void>(this);
+}
+
+interface ISplitHelpers {
+  ensureUnzoomed: () => void;
+  openOrCreateTerminalWidget: (
+    name: string,
+    mode?: TerminalSplitMode | 'tab-after',
+    ref?: string
+  ) => Promise<MainAreaWidget<ITerminal.ITerminal> | undefined>;
+  toggleZoomPane: (target?: Widget | null) => void;
+  isPaneZoomed: () => boolean;
+  toggleSyncPanes: () => void;
+  isSyncPanesEnabled: () => boolean;
+  swapActivePane: (delta?: 1 | -1) => void;
+  equalizePanes: () => void;
+  cycleLayout: () => Promise<void>;
+  breakPaneOut: (name?: string) => void;
+  displayPaneNumbers: () => void;
+  focusPaneInDirection: (direction: 'left' | 'right' | 'up' | 'down') => void;
+  cycleTerminalPane: (delta: 1 | -1) => void;
+  tileGroupTerminals: (groupId: string) => Promise<void>;
+  applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
 }
 
 /**
@@ -652,7 +2096,10 @@ function addCommands(
   settingRegistry: ISettingRegistry,
   translator: ITranslator,
   options: Partial<ITerminal.IOptions>,
-  signaler: RunningTerminalSignaler | null
+  signaler: RunningTerminalSignaler | null,
+  workspaceModel: TerminalWorkspaceModel,
+  sidebar: TerminalSidebarWidget,
+  splitHelpers: ISplitHelpers
 ): void {
   const trans = translator.load('jupyterlab');
   const { commands, serviceManager } = app;
@@ -660,6 +2107,10 @@ function addCommands(
   const isEnabled = () =>
     tracker.currentWidget !== null &&
     tracker.currentWidget === app.shell.currentWidget;
+
+  let pendingAnonymousCreate: Promise<
+    MainAreaWidget<ITerminal.ITerminal>
+  > | null = null;
 
   // Add terminal commands.
   commands.addCommand(CommandIDs.createNew, {
@@ -670,49 +2121,81 @@ function addCommands(
     execute: async args => {
       const name = args['name'] as string;
       const cwd = args['cwd'] as string;
-      const localPath = cwd
-        ? serviceManager.contents.localPath(cwd)
-        : undefined;
-
-      let session;
-      let initialTitle: string | undefined;
-      if (name) {
-        await serviceManager.terminals.ready;
-        await serviceManager.terminals.refreshRunning();
-        const names = Array.from(
-          serviceManager.terminals.running(),
-          model => model.name
-        );
-        if (names.includes(name)) {
-          // we are restoring a terminal widget and the corresponding terminal exists
-          // let's connect to it
-          initialTitle = await signaler?.title(name);
-          session = serviceManager.terminals.connectTo({ model: { name } });
-        } else {
-          // we are restoring a terminal widget but the corresponding terminal was closed
-          // let's start a new terminal with the original name
-          session = await serviceManager.terminals.startNew({
-            name,
-            cwd: localPath
-          });
-        }
-      } else {
-        // we are creating a new terminal widget with a new terminal
-        // let the server choose the terminal name
-        session = await serviceManager.terminals.startNew({ cwd: localPath });
+      const mode = args['mode'] as TerminalSplitMode | 'tab-after' | undefined;
+      const ref = args['ref'] as string | undefined;
+      const isAnonymousCreate = !name && !cwd && !mode;
+      if (isAnonymousCreate && pendingAnonymousCreate) {
+        return pendingAnonymousCreate;
       }
 
-      const term = new XTerm(session, { ...options, initialTitle }, translator);
+      const runCreate = async (): Promise<
+        MainAreaWidget<ITerminal.ITerminal>
+      > => {
+        const localPath = cwd
+          ? serviceManager.contents.localPath(cwd)
+          : undefined;
 
-      term.title.icon = terminalIcon;
+        let session;
+        let initialTitle: string | undefined;
+        if (name) {
+          await serviceManager.terminals.ready;
+          await serviceManager.terminals.refreshRunning();
+          const names = Array.from(
+            serviceManager.terminals.running(),
+            model => model.name
+          );
+          if (names.includes(name)) {
+            // we are restoring a terminal widget and the corresponding terminal exists
+            // let's connect to it
+            initialTitle = await signaler?.title(name);
+            session = serviceManager.terminals.connectTo({ model: { name } });
+          } else {
+            // we are restoring a terminal widget but the corresponding terminal was closed
+            // let's start a new terminal with the original name
+            session = await serviceManager.terminals.startNew({
+              name,
+              cwd: localPath
+            });
+          }
+        } else {
+          // we are creating a new terminal widget with a new terminal
+          // let the server choose the terminal name
+          session = await serviceManager.terminals.startNew({ cwd: localPath });
+        }
 
-      term.title.label = initialTitle ?? '...';
+        const customTitle = workspaceModel.getCustomTitle(session.name);
+        const term = new XTerm(
+          session,
+          { ...options, initialTitle, customTitle },
+          translator
+        );
 
-      const main = new MainAreaWidget({ content: term, reveal: term.ready });
-      app.shell.add(main, 'main', { type: 'Terminal' });
-      void tracker.add(main);
-      app.shell.activateById(main.id);
-      return main;
+        term.title.icon = terminalIcon;
+
+        term.title.label = customTitle ?? initialTitle ?? '...';
+
+        const main = new MainAreaWidget({ content: term, reveal: term.ready });
+        if (mode && mode !== 'tab-after') {
+          splitHelpers.ensureUnzoomed();
+        }
+        app.shell.add(main, 'main', {
+          type: 'Terminal',
+          ...(mode ? { mode } : {}),
+          ...(ref ? { ref } : {})
+        });
+        void tracker.add(main);
+        app.shell.activateById(main.id);
+        return main;
+      };
+
+      const promise = runCreate();
+      if (isAnonymousCreate) {
+        pendingAnonymousCreate = promise;
+        void promise.finally(() => {
+          pendingAnonymousCreate = null;
+        });
+      }
+      return promise;
     },
     describedBy: {
       args: {
@@ -725,6 +2208,21 @@ function addCommands(
           cwd: {
             type: 'string',
             description: trans.__('Current working directory for the terminal')
+          },
+          mode: {
+            type: 'string',
+            enum: [
+              'tab-after',
+              'split-right',
+              'split-bottom',
+              'split-left',
+              'split-top'
+            ],
+            description: trans.__('Dock placement mode for the terminal')
+          },
+          ref: {
+            type: 'string',
+            description: trans.__('Reference widget ID to split relative to')
           },
           isPalette: {
             type: 'boolean',
@@ -741,17 +2239,9 @@ function addCommands(
     label: trans.__('Open a terminal by its `name`.'),
     execute: args => {
       const name = args['name'] as string;
-      // Check for a running terminal with the given name.
-      const widget = tracker.find(value => {
-        const content = value.content;
-        return content.session.name === name || false;
-      });
-      if (widget) {
-        app.shell.activateById(widget.id);
-      } else {
-        // Otherwise, create a new terminal with a given name.
-        return commands.execute(CommandIDs.createNew, { name });
-      }
+      const mode = args['mode'] as TerminalSplitMode | 'tab-after' | undefined;
+      const ref = args['ref'] as string | undefined;
+      return splitHelpers.openOrCreateTerminalWidget(name, mode, ref);
     },
     describedBy: {
       args: {
@@ -760,6 +2250,21 @@ function addCommands(
           name: {
             type: 'string',
             description: trans.__('Terminal session name to open')
+          },
+          mode: {
+            type: 'string',
+            enum: [
+              'tab-after',
+              'split-right',
+              'split-bottom',
+              'split-left',
+              'split-top'
+            ],
+            description: trans.__('Dock placement mode for opening terminal')
+          },
+          ref: {
+            type: 'string',
+            description: trans.__('Reference widget ID to split relative to')
           }
         },
         required: ['name']
@@ -1054,12 +2559,410 @@ function addCommands(
     }
   });
 
+  commands.addCommand(CommandIDs.showSidebar, {
+    label: trans.__('Show Terminals Sidebar'),
+    execute: () => {
+      app.shell.activateById(sidebar.id);
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.rename, {
+    label: trans.__('Rename Terminal…'),
+    isEnabled: () => Boolean(tracker.currentWidget),
+    execute: async args => {
+      const argName = args['name'];
+      const name =
+        typeof argName === 'string' && argName.length > 0
+          ? argName
+          : tracker.currentWidget?.content.session.name;
+      if (!name) {
+        return;
+      }
+      const result = await InputDialog.getText({
+        title: trans.__('Rename Terminal'),
+        label: trans.__('New name (leave empty to reset)'),
+        text: workspaceModel.getDisplayTitle(name),
+        okLabel: trans.__('Rename')
+      });
+      if (result.button.accept) {
+        workspaceModel.renameTerminal(name, result.value ?? null);
+      }
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: trans.__('Terminal session name to rename')
+          }
+        }
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.newGroup, {
+    label: trans.__('New Terminal Group'),
+    execute: () => {
+      app.shell.activateById(sidebar.id);
+      sidebar.requestNewGroup();
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.toggleMinimalTabs, {
+    label: trans.__('Arc Minimal Terminal Tabs'),
+    isToggled: () => workspaceModel.minimalTabMode,
+    execute: () => {
+      workspaceModel.setMinimalTabMode(!workspaceModel.minimalTabMode);
+      commands.notifyCommandChanged(CommandIDs.toggleMinimalTabs);
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.reconnect, {
+    label: trans.__('Reconnect Terminal (Keep Output)'),
+    isEnabled,
+    execute: async () => {
+      const current = tracker.currentWidget;
+      if (!current) {
+        return;
+      }
+      app.shell.activateById(current.id);
+      if (current.content.reconnect) {
+        await current.content.reconnect();
+      } else {
+        await current.content.session.reconnect();
+      }
+      current.content.activate();
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.setRenderer, {
+    label: args => {
+      const renderer = args['renderer'] as string | undefined;
+      if (renderer === 'dom') {
+        return trans.__('Use Terminal Renderer: DOM (Crisp Fallback)');
+      }
+      if (renderer === 'webgl') {
+        return trans.__('Use Terminal Renderer: WebGL');
+      }
+      return trans.__('Use Terminal Renderer: Auto');
+    },
+    isToggled: args => (options.renderer ?? 'auto') === args['renderer'],
+    execute: async args => {
+      const renderer = (args['renderer'] as ITerminal.Renderer) ?? 'auto';
+      try {
+        await settingRegistry.set(plugin.id, 'renderer', renderer);
+        commands.notifyCommandChanged(CommandIDs.setRenderer);
+      } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        Private.showErrorMessage(error);
+      }
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {
+          renderer: {
+            type: 'string',
+            enum: ['auto', 'webgl', 'dom'],
+            description: trans.__('Terminal renderer backend')
+          }
+        }
+      }
+    }
+  });
+
+  const registerSplitCommand = (
+    id: string,
+    label: string,
+    mode: TerminalSplitMode
+  ): void => {
+    commands.addCommand(id, {
+      label,
+      execute: async args => {
+        const explicitRef = args['ref'] as string | undefined;
+        const refWidget = explicitRef
+          ? tracker.find(w => w.id === explicitRef)
+          : (tracker.currentWidget ?? app.shell.currentWidget);
+        const refId = explicitRef ?? refWidget?.id;
+        if (refWidget && refWidget instanceof MainAreaWidget) {
+          const maybeTerm = refWidget.content as Partial<ITerminal.ITerminal>;
+          const sourceName = maybeTerm.session?.name;
+          if (sourceName) {
+            const sourceGroup = workspaceModel.findGroupOf(sourceName);
+            if (sourceGroup) {
+              workspaceModel.setPendingGroup(sourceGroup.id);
+            }
+          }
+        }
+        return commands.execute(CommandIDs.createNew, {
+          mode,
+          ...(refId ? { ref: refId } : {})
+        });
+      },
+      describedBy: {
+        args: {
+          type: 'object',
+          properties: {
+            ref: {
+              type: 'string',
+              description: trans.__('Reference widget ID to split relative to')
+            }
+          }
+        }
+      }
+    });
+  };
+
+  registerSplitCommand(
+    CommandIDs.splitRight,
+    trans.__('Split Terminal Right'),
+    'split-right'
+  );
+  registerSplitCommand(
+    CommandIDs.splitDown,
+    trans.__('Split Terminal Down'),
+    'split-bottom'
+  );
+  registerSplitCommand(
+    CommandIDs.splitLeft,
+    trans.__('Split Terminal Left'),
+    'split-left'
+  );
+  registerSplitCommand(
+    CommandIDs.splitUp,
+    trans.__('Split Terminal Up'),
+    'split-top'
+  );
+
+  commands.addCommand(CommandIDs.toggleZoomPane, {
+    label: trans.__('Toggle Maximize Terminal Split Pane'),
+    isToggled: () => splitHelpers.isPaneZoomed(),
+    execute: () => {
+      splitHelpers.toggleZoomPane();
+      commands.notifyCommandChanged(CommandIDs.toggleZoomPane);
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.focusNextPane, {
+    label: trans.__('Focus Next Terminal Pane'),
+    execute: () => splitHelpers.cycleTerminalPane(1),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.focusPrevPane, {
+    label: trans.__('Focus Previous Terminal Pane'),
+    execute: () => splitHelpers.cycleTerminalPane(-1),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.tileGroup, {
+    label: trans.__('Tile Terminal Group in Split Grid'),
+    execute: async args => {
+      const groupId = args['groupId'] as string | undefined;
+      if (groupId) {
+        await splitHelpers.tileGroupTerminals(groupId);
+      }
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {
+          groupId: {
+            type: 'string',
+            description: trans.__('Terminal group ID to tile')
+          }
+        },
+        required: ['groupId']
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.tileLayout, {
+    label: args => {
+      const preset = args['preset'] as TerminalTilePreset | undefined;
+      if (preset === '2x2') {
+        return trans.__('Tile Terminals: 2×2 Quad Grid');
+      }
+      if (preset === '1+2') {
+        return trans.__('Tile Terminals: 1 Main + 2 Stacked');
+      }
+      if (preset === '2x1') {
+        return trans.__('Tile Terminals: 2×1 Top & Bottom');
+      }
+      return trans.__('Tile Terminals: 1×2 Side by Side');
+    },
+    execute: async args => {
+      const preset =
+        (args['preset'] as TerminalTilePreset | undefined) ?? '1x2';
+      await splitHelpers.applyTilePreset(preset);
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {
+          preset: {
+            type: 'string',
+            enum: ['1x2', '2x1', '1+2', '2x2'],
+            description: trans.__('Split layout preset')
+          }
+        }
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.toggleSyncPanes, {
+    label: trans.__('Toggle Synchronize Terminal Panes (Broadcast Input)'),
+    isToggled: () => splitHelpers.isSyncPanesEnabled(),
+    execute: () => {
+      splitHelpers.toggleSyncPanes();
+    },
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.swapPaneNext, {
+    label: trans.__('Swap Active Terminal Pane with Next'),
+    execute: () => splitHelpers.swapActivePane(1),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.swapPanePrev, {
+    label: trans.__('Swap Active Terminal Pane with Previous'),
+    execute: () => splitHelpers.swapActivePane(-1),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.equalizePanes, {
+    label: trans.__('Equalize Terminal Split Pane Sizes'),
+    execute: () => splitHelpers.equalizePanes(),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.cycleLayout, {
+    label: trans.__('Cycle Terminal Split Layouts'),
+    execute: () => splitHelpers.cycleLayout(),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.breakPane, {
+    label: trans.__('Break Terminal Pane Out to Full Tab'),
+    execute: () => splitHelpers.breakPaneOut(),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  commands.addCommand(CommandIDs.displayPanes, {
+    label: trans.__('Display Terminal Pane Numbers (1-9 Jump)'),
+    execute: () => splitHelpers.displayPaneNumbers(),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {}
+      }
+    }
+  });
+
+  (
+    [
+      [CommandIDs.focusPaneLeft, trans.__('Focus Terminal Pane Left'), 'left'],
+      [
+        CommandIDs.focusPaneRight,
+        trans.__('Focus Terminal Pane Right'),
+        'right'
+      ],
+      [CommandIDs.focusPaneUp, trans.__('Focus Terminal Pane Up'), 'up'],
+      [CommandIDs.focusPaneDown, trans.__('Focus Terminal Pane Down'), 'down']
+    ] as const
+  ).forEach(([id, label, dir]) => {
+    commands.addCommand(id, {
+      label,
+      execute: () => splitHelpers.focusPaneInDirection(dir),
+      describedBy: {
+        args: {
+          type: 'object',
+          properties: {}
+        }
+      }
+    });
+  });
+
   // All commands with isEnabled defined directly or in a semantic commands
   const commandIds = [
     CommandIDs.refresh,
+    CommandIDs.reconnect,
     CommandIDs.copy,
     CommandIDs.paste,
-    CommandIDs.shutdown
+    CommandIDs.shutdown,
+    CommandIDs.rename
   ];
   const notify = () => {
     commandIds.forEach(id => commands.notifyCommandChanged(id));
@@ -1136,4 +3039,271 @@ namespace EscapeHintStatus {
   export interface IOptions {
     text: string;
   }
+}
+
+interface IArcTerminalHeaderState {
+  showSidebarBtn: boolean;
+  showZoomBtn: boolean;
+  isZoomed: boolean;
+  showFocusDot: boolean;
+}
+
+/**
+ * Calm, Arc-inspired terminal pane bar rendered at the top of every terminal.
+ * Builds its DOM once and updates in-place so mousedown focus changes never
+ * detach buttons before click events fire.
+ */
+class ArcTerminalHeader extends Widget {
+  constructor(
+    name: string,
+    model: TerminalWorkspaceModel,
+    callbacks: {
+      onToggleSidebar: () => void;
+      onSplitRight: () => void;
+      onSplitDown: () => void;
+      onToggleZoom: () => void;
+      onToggleSync: () => void;
+      isSynced: () => boolean;
+      onRename: () => void;
+      onShutdown: () => void;
+    },
+    translator: ITranslator
+  ) {
+    super();
+    this._name = name;
+    this._model = model;
+    this._callbacks = callbacks;
+    this._trans = translator.load('jupyterlab');
+    this.addClass('jp-Terminal-arcHeader');
+
+    const makeIconBtn = (
+      svgPaths: string,
+      label: string,
+      onClick: () => void,
+      extraClass?: string
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = extraClass
+        ? `jp-Terminal-arcHeaderIconBtn ${extraClass}`
+        : 'jp-Terminal-arcHeaderIconBtn';
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 16 16');
+      svg.setAttribute('width', '13');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.4');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      for (const spec of svgPaths.split('|')) {
+        if (spec.startsWith('R:')) {
+          const [x, y, w, h, rx] = spec.slice(2).split(',');
+          const rect = document.createElementNS(
+            'http://www.w3.org/2000/svg',
+            'rect'
+          );
+          rect.setAttribute('x', x);
+          rect.setAttribute('y', y);
+          rect.setAttribute('width', w);
+          rect.setAttribute('height', h);
+          rect.setAttribute('rx', rx);
+          svg.appendChild(rect);
+        } else {
+          const path = document.createElementNS(
+            'http://www.w3.org/2000/svg',
+            'path'
+          );
+          path.setAttribute('d', spec);
+          svg.appendChild(path);
+        }
+      }
+      btn.appendChild(svg);
+      btn.addEventListener('mousedown', event => {
+        event.stopPropagation();
+      });
+      btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        btn.blur();
+        onClick();
+      });
+      return btn;
+    };
+
+    // Far-left: Sidebar toggle (shown only on the top-left pane in Full Screen)
+    this._sidebarBtn = makeIconBtn(
+      'M3 3v10|M6.5 8h6.5|M9.5 5.2L6.5 8l3 2.8',
+      this._trans.__('Show / Hide Left Sidebar'),
+      () => this._callbacks.onToggleSidebar()
+    );
+    this.node.appendChild(this._sidebarBtn);
+
+    // Subtle active-pane indicator dot (shown only when multiple panes are split)
+    this._focusDot = document.createElement('span');
+    this._focusDot.className = 'jp-Terminal-arcHeaderFocusDot';
+    this._focusDot.setAttribute('aria-hidden', 'true');
+    this.node.appendChild(this._focusDot);
+
+    // Space badge (hidden when ungrouped)
+    this._spaceBadge = document.createElement('span');
+    this._spaceBadge.className = 'jp-Terminal-arcHeaderSpace';
+    this._spaceDot = document.createElement('span');
+    this._spaceDot.className = 'jp-TerminalSidebar-colorDot';
+    this._spaceLabel = document.createElement('span');
+    this._spaceBadge.appendChild(this._spaceDot);
+    this._spaceBadge.appendChild(this._spaceLabel);
+    this.node.appendChild(this._spaceBadge);
+
+    // Editable title
+    this._titleEl = document.createElement('span');
+    this._titleEl.className = 'jp-Terminal-arcHeaderTitle';
+    this._titleEl.addEventListener('dblclick', event => {
+      event.stopPropagation();
+      this._callbacks.onRename();
+    });
+    this.node.appendChild(this._titleEl);
+
+    const spacer = document.createElement('span');
+    spacer.className = 'jp-Terminal-arcHeaderSpacer';
+    this.node.appendChild(spacer);
+
+    // SYNC ON badge (shown only when Sync Panes is active to avoid resting clutter)
+    this._syncBtn = document.createElement('button');
+    this._syncBtn.type = 'button';
+    this._syncBtn.className = 'jp-Terminal-arcHeaderBtn jp-mod-sync-on';
+    this._syncBtn.textContent = this._trans.__('SYNC ON');
+    this._syncBtn.title = this._trans.__(
+      'Sync Panes active — click to turn off broadcast input (⌥⌘I)'
+    );
+    this._syncBtn.addEventListener('mousedown', event => {
+      event.stopPropagation();
+    });
+    this._syncBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this._syncBtn.blur();
+      this._callbacks.onToggleSync();
+    });
+    this.node.appendChild(this._syncBtn);
+
+    // Split Right (left pane + plus on right = unmistakable "add split right")
+    this._splitRightBtn = makeIconBtn(
+      'R:1.8,2.5,5.2,11,1.4|M11.6 5.5v5|M9.1 8h5',
+      this._trans.__('Split New Terminal to Right (⌘D)'),
+      () => this._callbacks.onSplitRight(),
+      'jp-Terminal-arcHeaderSplitBtn'
+    );
+    this.node.appendChild(this._splitRightBtn);
+
+    // Split Down (top pane + plus below = unmistakable "add split below")
+    this._splitDownBtn = makeIconBtn(
+      'R:2,2,12,5,1.4|M8 9.2v4.8|M5.6 11.6h4.8',
+      this._trans.__('Split New Terminal Below (⌘⇧D)'),
+      () => this._callbacks.onSplitDown(),
+      'jp-Terminal-arcHeaderSplitBtn'
+    );
+    this.node.appendChild(this._splitDownBtn);
+
+    // Per-pane Zoom / Restore toggle (shown only when 2+ panes are split or zoomed)
+    this._zoomBtn = makeIconBtn(
+      'M9.5 2.5h4v4|M13.5 2.5L9 7|M6.5 13.5h-4v-4|M2.5 13.5L7 9',
+      this._trans.__('Zoom Pane (⌘⇧↵)'),
+      () => this._callbacks.onToggleZoom(),
+      'jp-Terminal-arcHeaderSplitBtn'
+    );
+    this.node.appendChild(this._zoomBtn);
+
+    // Close / Shut Down
+    this._closeBtn = makeIconBtn(
+      'M4 4l8 8M12 4l-8 8',
+      this._trans.__('Shut Down Terminal'),
+      () => this._callbacks.onShutdown(),
+      'jp-mod-danger'
+    );
+    this.node.appendChild(this._closeBtn);
+
+    this.refresh();
+  }
+
+  refresh(state?: IArcTerminalHeaderState): void {
+    if (this.isDisposed) {
+      return;
+    }
+    if (state) {
+      this._lastState = state;
+    }
+    const effectiveState = this._lastState;
+
+    this._sidebarBtn.style.display = effectiveState.showSidebarBtn
+      ? 'inline-flex'
+      : 'none';
+    this._focusDot.style.display = effectiveState.showFocusDot
+      ? 'inline-block'
+      : 'none';
+
+    const group = this._model.findGroupOf(this._name);
+    if (group) {
+      this._spaceBadge.style.display = 'inline-flex';
+      this._spaceDot.className = `jp-TerminalSidebar-colorDot jp-mod-color-${group.color}`;
+      this._spaceLabel.textContent = group.name;
+    } else {
+      this._spaceBadge.style.display = 'none';
+    }
+
+    const displayTitle = this._model.getDisplayTitle(this._name);
+    const fullShellTitle = this._model.getShellTitle(this._name);
+    this._titleEl.textContent = displayTitle;
+    this._titleEl.title =
+      fullShellTitle && fullShellTitle !== displayTitle
+        ? `${fullShellTitle} — ${this._trans.__('Double-click to rename')}`
+        : this._trans.__('Double-click to rename terminal');
+
+    const synced = this._callbacks.isSynced();
+    this._syncBtn.style.display = synced ? 'inline-flex' : 'none';
+
+    this._zoomBtn.style.display = effectiveState.showZoomBtn
+      ? 'inline-flex'
+      : 'none';
+    this._zoomBtn.classList.toggle('jp-mod-active', effectiveState.isZoomed);
+    const zoomLabel = effectiveState.isZoomed
+      ? this._trans.__('Restore Split Panes (⌘⇧↵)')
+      : this._trans.__('Zoom Pane (⌘⇧↵)');
+    this._zoomBtn.title = zoomLabel;
+    this._zoomBtn.setAttribute('aria-label', zoomLabel);
+  }
+
+  private _name: string;
+  private _model: TerminalWorkspaceModel;
+  private _callbacks: {
+    onToggleSidebar: () => void;
+    onSplitRight: () => void;
+    onSplitDown: () => void;
+    onToggleZoom: () => void;
+    onToggleSync: () => void;
+    isSynced: () => boolean;
+    onRename: () => void;
+    onShutdown: () => void;
+  };
+  private _trans: ReturnType<ITranslator['load']>;
+  private _lastState: IArcTerminalHeaderState = {
+    showSidebarBtn: false,
+    showZoomBtn: false,
+    isZoomed: false,
+    showFocusDot: false
+  };
+  private _sidebarBtn: HTMLButtonElement;
+  private _focusDot: HTMLSpanElement;
+  private _spaceBadge: HTMLSpanElement;
+  private _spaceDot: HTMLSpanElement;
+  private _spaceLabel: HTMLSpanElement;
+  private _titleEl: HTMLSpanElement;
+  private _syncBtn: HTMLButtonElement;
+  private _splitRightBtn: HTMLButtonElement;
+  private _splitDownBtn: HTMLButtonElement;
+  private _zoomBtn: HTMLButtonElement;
+  private _closeBtn: HTMLButtonElement;
 }

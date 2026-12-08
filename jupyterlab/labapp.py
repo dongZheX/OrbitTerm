@@ -65,6 +65,10 @@ from .handlers.build_handler import Builder, BuildHandler, build_path
 from .handlers.error_handler import ErrorHandler
 from .handlers.extension_manager_handler import ExtensionHandler, extensions_handler_path
 from .handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
+from .handlers.terminal_paste_handler import (
+    TerminalPasteImageHandler,
+    terminal_paste_image_path,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -636,6 +640,16 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         help="Whether all plugins are locked (cannot be enabled/disabled from the UI)",
     )
 
+    terminal_login_shell = Bool(
+        True,
+        config=True,
+        help=(
+            "Launch POSIX terminals as login shells (`-l`) when no custom "
+            "`ServerApp.terminado_settings['shell_command']` is configured, "
+            "so shell profiles (conda, nvm, pyenv, PATH) match local terminals."
+        ),
+    )
+
     check_for_updates_class = Type(
         default_value=CheckForUpdate,
         klass=CheckForUpdateABC,
@@ -792,8 +806,30 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         except (AttributeError, OSError):
             return False
 
+    def _configure_terminal_login_shell(self) -> None:
+        """Ensure POSIX terminals start as login shells when unconfigured."""
+        if not self.terminal_login_shell or os.name != "posix" or self.serverapp is None:
+            return
+        if self.serverapp.terminado_settings.get("shell_command"):
+            return
+        login_capable = {"bash", "zsh", "fish"}
+        term_manager = self.serverapp.web_app.settings.get("terminal_manager")
+        if term_manager is not None:
+            cmd = getattr(term_manager, "shell_command", None)
+            if (
+                isinstance(cmd, list)
+                and len(cmd) == 1
+                and isinstance(cmd[0], str)
+                and os.path.basename(cmd[0]) in login_capable
+            ):
+                term_manager.shell_command = [cmd[0], "-l"]
+                self.log.debug(
+                    f"Configured terminal manager to use login shell: {term_manager.shell_command}"
+                )
+
     def initialize_handlers(self):  # noqa
         handlers = []
+        self._configure_terminal_login_shell()
 
         # Set config for Jupyterlab
         page_config = self.serverapp.web_app.settings.setdefault("page_config_data", {})
@@ -841,6 +877,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         builder = Builder(self.core_mode, app_options=app_options)
         build_handler = (build_path, BuildHandler, {"builder": builder})
         handlers.append(build_handler)
+        handlers.append((terminal_paste_image_path, TerminalPasteImageHandler))
 
         errored = False
 

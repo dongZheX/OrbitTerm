@@ -15,3 +15,5 @@ import '@jupyterlab/launcher/style/index.js';
 import '@jupyterlab/mainmenu/style/index.js';
 import '@jupyterlab/running/style/index.js';
 import '@jupyterlab/terminal/style/index.js';
+
+import './base.css';

@@ -24,6 +24,11 @@
         "rank": 3
       },
       {
+        "command": "terminal:rename",
+        "selector": ".jp-Terminal",
+        "rank": 4
+      },
+      {
         "command": "terminal:open-folder-in-terminal",
         "selector": ".jp-DirListing-item[data-isdir=\"true\"]",
         "rank": 2
@@ -61,6 +66,31 @@
     },
     "macOptionIsMeta": {
       "type": "boolean"
+    },
+    "renderer": {
+      "type": "string",
+      "oneOf": [
+        { "const": "auto", "title": "Auto (WebGL with DOM fallback)" },
+        { "const": "webgl", "title": "WebGL" },
+        { "const": "dom", "title": "DOM (Crisp fallback for display issues)" }
+      ]
+    },
+    "resizeMode": {
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "follow-active",
+          "title": "Follow Active (only focused tab resizes PTY)"
+        },
+        {
+          "const": "passive",
+          "title": "Passive / View-Only (never resize server PTY)"
+        },
+        {
+          "const": "always",
+          "title": "Always (legacy: every tab resizes PTY)"
+        }
+      ]
     }
   },
   "properties": {
@@ -124,6 +154,58 @@
       "description": "Option key on macOS can be used as meta key. This enables to use shortcuts such as option + f to move cursor forward one word",
       "type": "boolean",
       "default": false
+    },
+    "macOptionClickForcesSelection": {
+      "title": "Option/Alt-drag forces text selection (tmux mouse mode)",
+      "description": "Hold Option (macOS) or Alt while dragging to select text even when tmux or vim enables mouse reporting.",
+      "type": "boolean",
+      "default": true
+    },
+    "interceptShellShortcuts": {
+      "title": "Protect shell & tmux shortcuts",
+      "description": "Keep Ctrl+B (tmux prefix) and Ctrl+Shift+C/V (copy/paste) inside focused terminals instead of triggering JupyterLab global shortcuts.",
+      "type": "boolean",
+      "default": true
+    },
+    "copyOnSelect": {
+      "title": "Copy text automatically on selection",
+      "description": "Automatically copy selected text in the terminal to the system clipboard.",
+      "type": "boolean",
+      "default": false
+    },
+    "confirmBeforeClose": {
+      "title": "Confirm before closing tab with active terminals",
+      "description": "Prompt before closing or refreshing the browser tab while terminals are open to prevent accidental Ctrl+W closes.",
+      "type": "boolean",
+      "default": false
+    },
+    "renderer": {
+      "title": "Terminal Renderer",
+      "description": "Switch to DOM renderer if your browser shows blurry fonts or invisible text with WebGL.",
+      "$ref": "#/definitions/renderer",
+      "default": "auto"
+    },
+    "minimumContrastRatio": {
+      "title": "Minimum text contrast ratio",
+      "description": "Minimum WCAG contrast ratio enforced by xterm.js (4.5 prevents invisible text across themes and browsers).",
+      "type": "number",
+      "minimum": 1,
+      "maximum": 21,
+      "default": 4.5
+    },
+    "keepAliveInterval": {
+      "title": "Connection keepalive interval (seconds)",
+      "description": "Periodically sends a lightweight resize heartbeat so reverse proxies do not drop long-running terminal WebSockets (0 disables).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 300,
+      "default": 30
+    },
+    "resizeMode": {
+      "title": "Multi-viewer PTY resize mode",
+      "description": "Controls when this browser sends terminal size changes to the server PTY so different screen sizes or tabs do not fight over terminal dimensions.",
+      "$ref": "#/definitions/resizeMode",
+      "default": "follow-active"
     },
     "cursorBlink": {
       "title": "Blinking cursor",

@@ -5,5 +5,6 @@
  * @module terminal
  */
 
+export * from './manager';
 export * from './tokens';
 export * from './widget';

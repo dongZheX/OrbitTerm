@@ -54,7 +54,9 @@
     "@lumino/polling": "^2.1.6",
     "@lumino/signaling": "^2.1.6",
     "@lumino/widgets": "^2.11.0",
-    "@xterm/addon-search": "0.17.0-beta.331"
+    "@xterm/addon-search": "0.17.0-beta.331",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
   },
   "devDependencies": {
     "@types/webpack-env": "^1.18.0",
