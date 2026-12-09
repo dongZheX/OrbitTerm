@@ -94,6 +94,23 @@ from .handlers.rust_pty_bridge import (
     attach_rust_pty,
     rust_pty_ws_path,
 )
+from .handlers.remote_nodes_handler import (
+    DiscoverRayNodesHandler,
+    RemoteExecHandler,
+    RemoteNodeItemHandler,
+    RemoteNodesHandler,
+    RemoteNodeTerminalsHandler,
+    RemoteNodeTestHandler,
+    TerminalSendHandler,
+    attach_remote_nodes,
+    remote_exec_path,
+    remote_node_discover_ray_path,
+    remote_node_item_path,
+    remote_node_terminals_path,
+    remote_node_test_path,
+    remote_nodes_path,
+    terminal_send_path,
+)
 from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
@@ -869,6 +886,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         )
         if not rust_pty_active:
             enhance_terminal_manager(term_manager, self.serverapp)
+        attach_remote_nodes(term_manager, self.serverapp, self.log)
 
         # Set config for Jupyterlab
         page_config = self.serverapp.web_app.settings.setdefault("page_config_data", {})
@@ -952,6 +970,13 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((agent_events_path, AgentEventsSSEHandler))
         handlers.append((alert_config_path, AlertConfigHandler))
         handlers.append((alert_webhook_path, AlertWebhookHandler))
+        handlers.append((remote_node_test_path, RemoteNodeTestHandler))
+        handlers.append((remote_node_discover_ray_path, DiscoverRayNodesHandler))
+        handlers.append((remote_node_terminals_path, RemoteNodeTerminalsHandler))
+        handlers.append((remote_node_item_path, RemoteNodeItemHandler))
+        handlers.append((remote_nodes_path, RemoteNodesHandler))
+        handlers.append((remote_exec_path, RemoteExecHandler))
+        handlers.append((terminal_send_path, TerminalSendHandler))
         handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
 
         errored = False

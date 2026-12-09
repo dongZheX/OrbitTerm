@@ -1,0 +1,429 @@
+// Copyright (c) Jupyter Development Team.
+// Distributed under the terms of the Modified BSD License.
+
+import { Dialog } from '@jupyterlab/apputils';
+import type { ServerConnection } from '@jupyterlab/services';
+import type { TranslationBundle } from '@jupyterlab/translation';
+import { Widget } from '@lumino/widgets';
+import type { IRemoteNodeInfo } from './agentapi';
+import {
+  deleteRemoteNode,
+  discoverRayNodes,
+  fetchRemoteNodes,
+  saveRemoteNode,
+  testRemoteNode
+} from './agentapi';
+
+export interface IRemoteMachinesCallbacks {
+  onOpenRemoteTerminal: (node: IRemoteNodeInfo) => Promise<void>;
+  onNodesChanged: () => void;
+}
+
+class RemoteMachinesDialogBody extends Widget {
+  constructor(
+    serverSettings: ServerConnection.ISettings,
+    trans: TranslationBundle,
+    callbacks: IRemoteMachinesCallbacks,
+    closeDialog: () => void
+  ) {
+    super();
+    this._settings = serverSettings;
+    this._trans = trans;
+    this._callbacks = callbacks;
+    this._closeDialog = closeDialog;
+    this.addClass('jp-OrbitAlertDialog');
+    this.addClass('jp-OrbitNodesDialog');
+
+    const intro = document.createElement('div');
+    intro.className = 'jp-OrbitAlertDialog-status';
+    intro.textContent = trans.__(
+      'Connect remote OrbitTerm / JupyterLab machines over HTTP/WebSocket (no SSH required). Local agents (agy/claude/codex) can also run commands via `jlab run --node <id> "..."`.'
+    );
+    this.node.appendChild(intro);
+
+    this._listContainer = document.createElement('div');
+    this._listContainer.className = 'jp-OrbitNodesDialog-list';
+    this._listContainer.textContent = trans.__('Loading remote machines…');
+    this.node.appendChild(this._listContainer);
+
+    const divider = document.createElement('hr');
+    divider.className = 'jp-OrbitAlertDialog-divider';
+    this.node.appendChild(divider);
+
+    const addTitle = document.createElement('div');
+    addTitle.className = 'jp-OrbitAlertDialog-sectionTitle';
+    addTitle.textContent = trans.__('Add Remote Machine (HTTP/HTTPS)');
+    this.node.appendChild(addTitle);
+
+    const gridRow = document.createElement('div');
+    gridRow.className = 'jp-OrbitNodesDialog-row';
+
+    const idField = document.createElement('label');
+    idField.className = 'jp-OrbitAlertDialog-field';
+    idField.textContent = trans.__('Node ID (a-z, 0-9, _):');
+    this._idInput = document.createElement('input');
+    this._idInput.type = 'text';
+    this._idInput.placeholder = trans.__('gpu01');
+    idField.appendChild(this._idInput);
+    gridRow.appendChild(idField);
+
+    const nameField = document.createElement('label');
+    nameField.className = 'jp-OrbitAlertDialog-field';
+    nameField.textContent = trans.__('Display Name:');
+    this._nameInput = document.createElement('input');
+    this._nameInput.type = 'text';
+    this._nameInput.placeholder = trans.__('A100-Train-01');
+    nameField.appendChild(this._nameInput);
+    gridRow.appendChild(nameField);
+    this.node.appendChild(gridRow);
+
+    const urlField = document.createElement('label');
+    urlField.className = 'jp-OrbitAlertDialog-field';
+    urlField.textContent = trans.__('Remote OrbitTerm HTTP URL:');
+    this._urlInput = document.createElement('input');
+    this._urlInput.type = 'url';
+    this._urlInput.placeholder = trans.__('http://10.0.1.12:8888');
+    urlField.appendChild(this._urlInput);
+    this.node.appendChild(urlField);
+
+    const tokenField = document.createElement('label');
+    tokenField.className = 'jp-OrbitAlertDialog-field';
+    tokenField.textContent = trans.__('Server Token:');
+    this._tokenInput = document.createElement('input');
+    this._tokenInput.type = 'password';
+    this._tokenInput.placeholder = trans.__('Token from remote jupyter lab');
+    tokenField.appendChild(this._tokenInput);
+    this.node.appendChild(tokenField);
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'jp-OrbitAlertDialog-testRow';
+
+    const testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
+    testBtn.textContent = trans.__('Test Connection');
+    testBtn.addEventListener('click', () => {
+      void this._handleTest(testBtn);
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'jp-OrbitAlertDialog-inlineBtn jp-mod-primary';
+    addBtn.textContent = trans.__('Add Machine');
+    addBtn.addEventListener('click', () => {
+      void this._handleAdd(addBtn);
+    });
+
+    this._statusEl = document.createElement('span');
+    this._statusEl.className = 'jp-OrbitAlertDialog-status';
+
+    actionRow.appendChild(testBtn);
+    actionRow.appendChild(addBtn);
+    actionRow.appendChild(this._statusEl);
+    this.node.appendChild(actionRow);
+
+    // Optional Ray cluster auto-discovery helper
+    const rayDivider = document.createElement('hr');
+    rayDivider.className = 'jp-OrbitAlertDialog-divider';
+    this.node.appendChild(rayDivider);
+
+    const rayRow = document.createElement('div');
+    rayRow.className = 'jp-OrbitNodesDialog-rayRow';
+    this._rayInput = document.createElement('input');
+    this._rayInput.type = 'url';
+    this._rayInput.value = 'http://127.0.0.1:8265';
+    this._rayInput.placeholder = trans.__('Ray Dashboard URL (http://host:8265)');
+    const rayBtn = document.createElement('button');
+    rayBtn.type = 'button';
+    rayBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
+    rayBtn.textContent = trans.__('Discover Ray Nodes');
+    rayBtn.addEventListener('click', () => {
+      void this._handleDiscoverRay(rayBtn);
+    });
+    rayRow.appendChild(this._rayInput);
+    rayRow.appendChild(rayBtn);
+    this.node.appendChild(rayRow);
+
+    this._rayResults = document.createElement('div');
+    this._rayResults.className = 'jp-OrbitNodesDialog-rayResults';
+    this.node.appendChild(this._rayResults);
+
+    void this._refreshList();
+  }
+
+  private async _refreshList(): Promise<void> {
+    try {
+      const nodes = await fetchRemoteNodes(this._settings);
+      this._renderList(nodes);
+    } catch (err) {
+      this._listContainer.textContent =
+        err instanceof Error
+          ? err.message
+          : this._trans.__('Failed to load remote machines.');
+    }
+  }
+
+  private _renderList(nodes: IRemoteNodeInfo[]): void {
+    this._listContainer.textContent = '';
+    if (nodes.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'jp-OrbitNodesDialog-empty';
+      empty.textContent = this._trans.__(
+        'No remote machines added yet. Add a remote OrbitTerm HTTP URL below.'
+      );
+      this._listContainer.appendChild(empty);
+      return;
+    }
+
+    for (const node of nodes) {
+      const card = document.createElement('div');
+      card.className = 'jp-OrbitNodesDialog-card';
+
+      const info = document.createElement('div');
+      info.className = 'jp-OrbitNodesDialog-cardInfo';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'jp-OrbitNodesDialog-cardTitle';
+      const dot = document.createElement('span');
+      dot.className = node.online
+        ? 'jp-OrbitNodesDialog-dot jp-mod-online'
+        : 'jp-OrbitNodesDialog-dot jp-mod-offline';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = `${node.name} (${node.id})`;
+      const metaSpan = document.createElement('span');
+      metaSpan.className = 'jp-OrbitNodesDialog-cardMeta';
+      metaSpan.textContent = node.online
+        ? `${node.latencyMs}ms · ${node.terminalCount} term(s)`
+        : node.error || this._trans.__('Offline');
+      titleLine.appendChild(dot);
+      titleLine.appendChild(nameSpan);
+      titleLine.appendChild(metaSpan);
+      info.appendChild(titleLine);
+
+      const subLine = document.createElement('div');
+      subLine.className = 'jp-OrbitNodesDialog-cardSub';
+      const hwParts: string[] = [node.url];
+      if (node.stats?.cpuPercent !== null && node.stats?.cpuPercent !== undefined) {
+        hwParts.push(`CPU ${Math.round(node.stats.cpuPercent)}%`);
+      }
+      if (node.stats?.gpu) {
+        hwParts.push(
+          `GPU ${node.stats.gpu.vramUsedGb.toFixed(1)}/${Math.round(node.stats.gpu.vramTotalGb)}G`
+        );
+      }
+      subLine.textContent = hwParts.join(' · ');
+      info.appendChild(subLine);
+
+      const btns = document.createElement('div');
+      btns.className = 'jp-OrbitNodesDialog-cardActions';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'jp-OrbitAlertDialog-inlineBtn jp-mod-primary';
+      openBtn.textContent = this._trans.__('+ Terminal');
+      openBtn.disabled = !node.online;
+      openBtn.addEventListener('click', () => {
+        openBtn.disabled = true;
+        void this._callbacks
+          .onOpenRemoteTerminal(node)
+          .then(() => {
+            this._closeDialog();
+          })
+          .finally(() => {
+            openBtn.disabled = false;
+          });
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
+      delBtn.textContent = this._trans.__('Remove');
+      delBtn.addEventListener('click', () => {
+        void deleteRemoteNode(this._settings, node.id).then(() => {
+          this._callbacks.onNodesChanged();
+          void this._refreshList();
+        });
+      });
+
+      btns.appendChild(openBtn);
+      btns.appendChild(delBtn);
+
+      card.appendChild(info);
+      card.appendChild(btns);
+      this._listContainer.appendChild(card);
+    }
+  }
+
+  private async _handleTest(btn: HTMLButtonElement): Promise<void> {
+    const url = this._urlInput.value.trim();
+    if (!url) {
+      this._setStatus(this._trans.__('Enter a remote URL first.'), true);
+      return;
+    }
+    btn.disabled = true;
+    this._setStatus(this._trans.__('Testing…'), false);
+    try {
+      const res = await testRemoteNode(this._settings, {
+        id: this._idInput.value.trim() || undefined,
+        url,
+        token: this._tokenInput.value.trim()
+      });
+      if (res.online) {
+        const gpu = res.stats?.gpu ? ` · ${res.stats.gpu.name}` : '';
+        this._setStatus(
+          this._trans.__('Online ✓ (%1ms%2)', res.latencyMs, gpu),
+          false,
+          true
+        );
+      } else {
+        this._setStatus(
+          res.error || this._trans.__('Connection failed'),
+          true
+        );
+      }
+    } catch (err) {
+      this._setStatus(
+        err instanceof Error ? err.message : this._trans.__('Test failed'),
+        true
+      );
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  private async _handleAdd(btn: HTMLButtonElement): Promise<void> {
+    const url = this._urlInput.value.trim();
+    const id = this._idInput.value.trim();
+    const name = this._nameInput.value.trim() || id;
+    if (!id || !url) {
+      this._setStatus(this._trans.__('Node ID and URL are required.'), true);
+      return;
+    }
+    btn.disabled = true;
+    this._setStatus(this._trans.__('Saving…'), false);
+    try {
+      const res = await saveRemoteNode(this._settings, {
+        id,
+        name,
+        url,
+        token: this._tokenInput.value.trim(),
+        enabled: true
+      });
+      if (res.ok && res.node) {
+        this._idInput.value = '';
+        this._nameInput.value = '';
+        this._urlInput.value = '';
+        this._tokenInput.value = '';
+        this._setStatus(
+          res.node.online
+            ? this._trans.__('Added %1 ✓', res.node.name)
+            : this._trans.__('Saved %1 (currently offline)', res.node.name),
+          false,
+          res.node.online
+        );
+        this._callbacks.onNodesChanged();
+        await this._refreshList();
+      } else {
+        this._setStatus(
+          res.error || this._trans.__('Failed to add machine'),
+          true
+        );
+      }
+    } catch (err) {
+      this._setStatus(
+        err instanceof Error ? err.message : this._trans.__('Save failed'),
+        true
+      );
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  private async _handleDiscoverRay(btn: HTMLButtonElement): Promise<void> {
+    const dashUrl = this._rayInput.value.trim();
+    if (!dashUrl) {
+      return;
+    }
+    btn.disabled = true;
+    this._rayResults.textContent = this._trans.__('Querying Ray Dashboard…');
+    try {
+      const res = await discoverRayNodes(this._settings, dashUrl);
+      this._rayResults.textContent = '';
+      if (!res.ok) {
+        this._rayResults.textContent =
+          res.error || this._trans.__('Ray Dashboard unreachable.');
+        return;
+      }
+      if (res.nodes.length === 0) {
+        this._rayResults.textContent = this._trans.__('No alive Ray nodes found.');
+        return;
+      }
+      for (const item of res.nodes) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'jp-OrbitAlertDialog-presetBtn';
+        const gpuLabel = item.gpuCount > 0 ? ` · ${item.gpuCount} GPU` : '';
+        pill.textContent = `${item.id} (${item.ip}${gpuLabel})`;
+        pill.title = this._trans.__('Click to fill form with %1', item.suggestedUrl);
+        pill.addEventListener('click', () => {
+          this._idInput.value = item.id;
+          this._nameInput.value = item.name;
+          this._urlInput.value = item.suggestedUrl;
+        });
+        this._rayResults.appendChild(pill);
+      }
+    } catch (err) {
+      this._rayResults.textContent =
+        err instanceof Error ? err.message : this._trans.__('Ray query failed');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  private _setStatus(msg: string, isError: boolean, isOk = false): void {
+    this._statusEl.textContent = msg;
+    this._statusEl.className = isError
+      ? 'jp-OrbitAlertDialog-status jp-mod-error'
+      : isOk
+        ? 'jp-OrbitAlertDialog-status jp-mod-ok'
+        : 'jp-OrbitAlertDialog-status';
+  }
+
+  private _settings: ServerConnection.ISettings;
+  private _trans: TranslationBundle;
+  private _callbacks: IRemoteMachinesCallbacks;
+  private _closeDialog: () => void;
+  private _listContainer: HTMLDivElement;
+  private _idInput: HTMLInputElement;
+  private _nameInput: HTMLInputElement;
+  private _urlInput: HTMLInputElement;
+  private _tokenInput: HTMLInputElement;
+  private _statusEl: HTMLSpanElement;
+  private _rayInput: HTMLInputElement;
+  private _rayResults: HTMLDivElement;
+}
+
+/**
+ * Show the Multi-Host Remote Machines (HTTP Hub) dialog.
+ */
+export async function showRemoteMachinesDialog(
+  serverSettings: ServerConnection.ISettings,
+  trans: TranslationBundle,
+  callbacks: IRemoteMachinesCallbacks
+): Promise<void> {
+  let activeDialog: Dialog<unknown> | null = null;
+  const body = new RemoteMachinesDialogBody(
+    serverSettings,
+    trans,
+    callbacks,
+    () => {
+      activeDialog?.resolve(0);
+    }
+  );
+  activeDialog = new Dialog({
+    title: trans.__('Remote Machines (HTTP Hub)'),
+    body,
+    buttons: [Dialog.okButton({ label: trans.__('Done') })]
+  });
+  await activeDialog.launch();
+}

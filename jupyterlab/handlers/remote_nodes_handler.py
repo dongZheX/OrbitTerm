@@ -1,0 +1,840 @@
+r"""Multi-Host HTTP/WebSocket Terminal Hub & Cross-Machine Execution for OrbitTerm.
+
+Allows a single OrbitTerm workspace to aggregate terminals across multiple remote
+machines reachable over HTTP/HTTPS/WebSocket (no SSH required) and lets local CLI
+agents (`agy`, `claude`, `codex`) inspect and operate remote machines via `jlab`.
+
+Remote terminals use `\w+`-compatible composite names `n__<node_id>__<remote_name>`
+so they pass natively through `/api/terminals/(\w+)` and `/lab/api/pty-ws/<name>`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import signal
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from jupyter_server._tz import utcnow
+from jupyter_server.base.handlers import APIHandler
+from tornado import httpclient, web
+from tornado.websocket import websocket_connect
+
+remote_nodes_path = r"/lab/api/nodes"
+remote_node_item_path = r"/lab/api/nodes/(?P<node_id>[a-z0-9_]+)"
+remote_node_test_path = r"/lab/api/nodes/test"
+remote_node_discover_ray_path = r"/lab/api/nodes/discover-ray"
+remote_node_terminals_path = r"/lab/api/nodes/(?P<node_id>[a-z0-9_]+)/terminals"
+remote_exec_path = r"/lab/api/exec"
+terminal_send_path = r"/lab/api/terminal-send/(?P<name>[^/]+)"
+
+_NODE_ID_RE = re.compile(r"^[a-z0-9_]{1,24}$")
+_NODES_LOCK = threading.RLock()
+_MAX_EXEC_OUTPUT_BYTES = 512 * 1024
+_REMOTE_CACHE_TTL = 4.0
+
+
+def parse_remote_terminal_name(name: str) -> tuple[str, str] | None:
+    """Split `n__<node_id>__<remote_name>` into `(node_id, remote_name)` or `None`."""
+    if not name or not name.startswith("n__"):
+        return None
+    rest = name[3:]
+    if "__" not in rest:
+        return None
+    node_id, remote_name = rest.split("__", 1)
+    if not node_id or not remote_name or not _NODE_ID_RE.match(node_id):
+        return None
+    return node_id, remote_name
+
+
+def make_remote_terminal_name(node_id: str, remote_name: str) -> str:
+    r"""Build a `\w+`-safe composite terminal name for a remote node terminal."""
+    return f"n__{node_id}__{remote_name}"
+
+
+def sanitize_node_id(raw: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
+    return cleaned[:24]
+
+
+def _nodes_file_path() -> Path:
+    override = os.environ.get("ORBITTERM_NODES_FILE")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".jupyter" / "orbitterm_nodes.json"
+
+
+def _validate_http_url(raw_url: str) -> str:
+    url = raw_url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Node URL must start with http:// or https://")
+    return url
+
+
+def _sanitize_node_entry(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    nid = sanitize_node_id(str(raw.get("id") or raw.get("name") or ""))
+    if not nid or not _NODE_ID_RE.match(nid):
+        return None
+    try:
+        url = _validate_http_url(str(raw.get("url") or ""))
+    except ValueError:
+        return None
+    name = str(raw.get("name") or nid).strip()[:48] or nid
+    token = str(raw.get("token") or "").strip()[:512]
+    enabled = bool(raw.get("enabled", True))
+    color = str(raw.get("color") or "blue").strip()[:24]
+    return {
+        "id": nid,
+        "name": name,
+        "url": url,
+        "token": token,
+        "enabled": enabled,
+        "color": color,
+    }
+
+
+class RemoteNodeRegistry:
+    """Thread-safe persisted registry & cached HTTP proxy for remote OrbitTerm nodes."""
+
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        self.log = logger or logging.getLogger(__name__)
+        self._lock = threading.RLock()
+        self._terminals_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._health_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    def list_nodes(self) -> list[dict[str, Any]]:
+        path = _nodes_file_path()
+        with _NODES_LOCK:
+            try:
+                if path.is_file():
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    raw_nodes = data.get("nodes") if isinstance(data, dict) else []
+                    out: list[dict[str, Any]] = []
+                    seen: set[str] = set()
+                    for item in raw_nodes or []:
+                        entry = _sanitize_node_entry(item)
+                        if entry and entry["id"] not in seen:
+                            seen.add(entry["id"])
+                            out.append(entry)
+                    return out
+            except Exception:
+                pass
+        return []
+
+    def _write_nodes(self, nodes: list[dict[str, Any]]) -> None:
+        path = _nodes_file_path()
+        with _NODES_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"nodes": nodes}, indent=2), encoding="utf-8")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, path)
+
+    def get_node(self, node_id: str) -> dict[str, Any] | None:
+        for node in self.list_nodes():
+            if node["id"] == node_id:
+                return node
+        return None
+
+    def upsert_node(self, raw: dict[str, Any]) -> dict[str, Any]:
+        entry = _sanitize_node_entry(raw)
+        if entry is None:
+            raise ValueError("Invalid node id or URL (must be http:// or https://)")
+        with _NODES_LOCK:
+            nodes = self.list_nodes()
+            replaced = False
+            for idx, existing in enumerate(nodes):
+                if existing["id"] == entry["id"]:
+                    nodes[idx] = entry
+                    replaced = True
+                    break
+            if not replaced:
+                nodes.append(entry)
+            self._write_nodes(nodes)
+        self.invalidate_cache(entry["id"])
+        return entry
+
+    def delete_node(self, node_id: str) -> bool:
+        with _NODES_LOCK:
+            nodes = self.list_nodes()
+            next_nodes = [n for n in nodes if n["id"] != node_id]
+            if len(next_nodes) == len(nodes):
+                return False
+            self._write_nodes(next_nodes)
+        self.invalidate_cache(node_id)
+        return True
+
+    def invalidate_cache(self, node_id: str | None = None) -> None:
+        with self._lock:
+            if node_id is None:
+                self._terminals_cache.clear()
+                self._health_cache.clear()
+            else:
+                self._terminals_cache.pop(node_id, None)
+                self._health_cache.pop(node_id, None)
+
+    def request_json(
+        self,
+        node: dict[str, Any],
+        method: str,
+        api_path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 5.0,
+    ) -> Any:
+        base = node["url"].rstrip("/")
+        url = f"{base}{api_path}"
+        headers = {"Accept": "application/json"}
+        token = node.get("token") or ""
+        if token:
+            headers["Authorization"] = f"token {token}"
+        body: bytes | None = None
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            if not raw:
+                return {}
+            return json.loads(raw)
+
+    def build_ws_request(
+        self, node: dict[str, Any], remote_name: str, use_rust_pty: bool = True
+    ) -> httpclient.HTTPRequest:
+        base = node["url"].rstrip("/")
+        if base.startswith("https://"):
+            ws_base = "wss://" + base[len("https://") :]
+        else:
+            ws_base = "ws://" + base[len("http://") :]
+        encoded = urllib.parse.quote(remote_name, safe="")
+        path = (
+            f"/lab/api/pty-ws/{encoded}"
+            if use_rust_pty
+            else f"/terminals/websocket/{encoded}"
+        )
+        headers: dict[str, str] = {}
+        token = node.get("token") or ""
+        if token:
+            headers["Authorization"] = f"token {token}"
+        return httpclient.HTTPRequest(f"{ws_base}{path}", headers=headers, connect_timeout=5.0)
+
+    def probe_node_sync(self, node: dict[str, Any]) -> dict[str, Any]:
+        started = time.monotonic()
+        try:
+            terms = self.request_json(node, "GET", "/api/terminals", timeout=2.5)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            term_list = terms if isinstance(terms, list) else []
+            stats: dict[str, Any] | None = None
+            try:
+                st = self.request_json(node, "GET", "/lab/api/system-stats", timeout=2.0)
+                if isinstance(st, dict):
+                    stats = st
+            except Exception:
+                stats = None
+            result = {
+                "online": True,
+                "latencyMs": latency_ms,
+                "terminalCount": len(term_list),
+                "stats": stats,
+                "error": None,
+            }
+            with self._lock:
+                self._terminals_cache[node["id"]] = (time.monotonic(), term_list)
+                self._health_cache[node["id"]] = (time.monotonic(), result)
+            return result
+        except urllib.error.HTTPError as err:
+            result = {
+                "online": False,
+                "latencyMs": int((time.monotonic() - started) * 1000),
+                "terminalCount": 0,
+                "stats": None,
+                "error": f"HTTP {err.code}: {err.reason}",
+            }
+            with self._lock:
+                self._health_cache[node["id"]] = (time.monotonic(), result)
+            return result
+        except Exception as exc:
+            result = {
+                "online": False,
+                "latencyMs": int((time.monotonic() - started) * 1000),
+                "terminalCount": 0,
+                "stats": None,
+                "error": str(exc),
+            }
+            with self._lock:
+                self._health_cache[node["id"]] = (time.monotonic(), result)
+            return result
+
+    def list_remote_terminals_sync(self, force: bool = False) -> list[dict[str, Any]]:
+        """Return composite terminal models across all enabled remote nodes."""
+        nodes = [n for n in self.list_nodes() if n.get("enabled", True)]
+        if not nodes:
+            return []
+        now = time.monotonic()
+        models: list[dict[str, Any]] = []
+        for node in nodes:
+            nid = node["id"]
+            cached = self._terminals_cache.get(nid)
+            term_list: list[dict[str, Any]]
+            if not force and cached and (now - cached[0]) < _REMOTE_CACHE_TTL:
+                term_list = cached[1]
+            else:
+                try:
+                    raw = self.request_json(node, "GET", "/api/terminals", timeout=2.0)
+                    term_list = raw if isinstance(raw, list) else []
+                    with self._lock:
+                        self._terminals_cache[nid] = (time.monotonic(), term_list)
+                except Exception:
+                    term_list = cached[1] if cached else []
+                    with self._lock:
+                        self._terminals_cache[nid] = (time.monotonic(), term_list)
+            for item in term_list:
+                rname = str(item.get("name") or "").strip()
+                if not rname or parse_remote_terminal_name(rname) is not None:
+                    # Never re-export another hub's composite remote terminals (prevents loops).
+                    continue
+                models.append(
+                    {
+                        "name": make_remote_terminal_name(nid, rname),
+                        "last_activity": item.get("last_activity") or utcnow().isoformat(),
+                    }
+                )
+        return models
+
+    def collect_remote_telemetry_sync(self) -> dict[str, dict[str, Any]]:
+        """Collect semantic Agent/Git/CWD telemetry from enabled remote OrbitTerm nodes."""
+        nodes = [n for n in self.list_nodes() if n.get("enabled", True)]
+        if not nodes:
+            return {}
+        merged: dict[str, dict[str, Any]] = {}
+        for node in nodes:
+            nid = node["id"]
+            try:
+                data = self.request_json(
+                    node, "GET", "/lab/api/terminal-status?includeRemote=0", timeout=2.5
+                )
+                terminals = data.get("terminals") if isinstance(data, dict) else None
+                if not isinstance(terminals, dict):
+                    continue
+                for rname, info in terminals.items():
+                    if not isinstance(info, dict) or parse_remote_terminal_name(rname):
+                        continue
+                    cname = make_remote_terminal_name(nid, rname)
+                    copied = dict(info)
+                    copied["name"] = cname
+                    copied["nodeId"] = nid
+                    copied["nodeName"] = node["name"]
+                    copied["remoteName"] = rname
+                    merged[cname] = copied
+            except Exception:
+                continue
+        return merged
+
+
+def get_remote_node_registry(settings: dict[str, Any]) -> RemoteNodeRegistry:
+    reg = settings.get("remote_node_registry")
+    if isinstance(reg, RemoteNodeRegistry):
+        return reg
+    reg = RemoteNodeRegistry()
+    settings["remote_node_registry"] = reg
+    return reg
+
+
+def attach_remote_nodes(
+    term_manager: Any,
+    serverapp: Any,
+    logger: logging.Logger,
+) -> RemoteNodeRegistry:
+    """Extend `term_manager` so remote node terminals behave like native terminals."""
+    registry = RemoteNodeRegistry(logger=logger)
+    serverapp.web_app.settings["remote_node_registry"] = registry
+    if term_manager is None or getattr(term_manager, "_remote_nodes_attached", False):
+        return registry
+
+    orig_list = term_manager.list
+    orig_get = term_manager.get
+    orig_create = term_manager.create
+    orig_terminate = term_manager.terminate
+
+    def wrapped_list() -> list[dict[str, Any]]:
+        local_models = list(orig_list())
+        remote_models = registry.list_remote_terminals_sync(force=False)
+        return local_models + remote_models
+
+    def wrapped_get(name: str) -> dict[str, Any]:
+        parsed = parse_remote_terminal_name(name)
+        if parsed is None:
+            return orig_get(name)
+        node_id, remote_name = parsed
+        node = registry.get_node(node_id)
+        if node is None:
+            raise web.HTTPError(404, f"Remote node not found: {node_id}")
+        try:
+            model = registry.request_json(
+                node,
+                "GET",
+                f"/api/terminals/{urllib.parse.quote(remote_name, safe='')}",
+                timeout=3.0,
+            )
+            return {
+                "name": name,
+                "last_activity": (
+                    model.get("last_activity") if isinstance(model, dict) else None
+                )
+                or utcnow().isoformat(),
+            }
+        except urllib.error.HTTPError as err:
+            raise web.HTTPError(err.code, f"Remote terminal error: {err.reason}") from err
+        except Exception as err:
+            raise web.HTTPError(502, f"Remote node unreachable: {err}") from err
+
+    def wrapped_create(**kwargs: Any) -> dict[str, Any]:
+        target_node = kwargs.pop("node", None)
+        req_name = kwargs.get("name")
+        if not target_node and isinstance(req_name, str):
+            parsed = parse_remote_terminal_name(req_name)
+            if parsed is not None:
+                target_node, kwargs["name"] = parsed
+        if not target_node:
+            return orig_create(**kwargs)
+        node = registry.get_node(str(target_node))
+        if node is None:
+            raise web.HTTPError(404, f"Remote node not found: {target_node}")
+        payload: dict[str, Any] = {}
+        if kwargs.get("cwd"):
+            payload["cwd"] = kwargs["cwd"]
+        if kwargs.get("name"):
+            payload["name"] = kwargs["name"]
+        try:
+            created = registry.request_json(
+                node, "POST", "/api/terminals", payload=payload, timeout=5.0
+            )
+            rname = str(created.get("name") or "")
+            if not rname:
+                raise web.HTTPError(502, "Remote node returned empty terminal name")
+            registry.invalidate_cache(node["id"])
+            return {
+                "name": make_remote_terminal_name(node["id"], rname),
+                "last_activity": created.get("last_activity") or utcnow().isoformat(),
+            }
+        except web.HTTPError:
+            raise
+        except Exception as err:
+            raise web.HTTPError(502, f"Failed to create remote terminal: {err}") from err
+
+    async def wrapped_terminate(name: str, force: bool = False) -> None:
+        parsed = parse_remote_terminal_name(name)
+        if parsed is None:
+            await orig_terminate(name, force=force)
+            return
+        node_id, remote_name = parsed
+        node = registry.get_node(node_id)
+        if node is None:
+            return
+        try:
+            await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "DELETE",
+                f"/api/terminals/{urllib.parse.quote(remote_name, safe='')}",
+                None,
+                5.0,
+            )
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                logger.warning("Remote terminate failed for %s: %s", name, err)
+        except Exception as err:
+            logger.warning("Remote terminate error for %s: %s", name, err)
+        finally:
+            registry.invalidate_cache(node_id)
+
+    term_manager.list = wrapped_list
+    term_manager.get = wrapped_get
+    term_manager.create = wrapped_create
+    term_manager.terminate = wrapped_terminate
+    term_manager._remote_nodes_attached = True
+    return registry
+
+
+async def _exec_local_command(
+    command: str, cwd: str | None = None, timeout: float = 60.0
+) -> dict[str, Any]:
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/bash")
+    run_cwd = cwd if (cwd and os.path.isdir(cwd)) else None
+    started = time.monotonic()
+    proc = await asyncio.create_subprocess_exec(
+        shell,
+        "-lc",
+        command,
+        cwd=run_cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    timed_out = False
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except TimeoutError:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        stdout_b, stderr_b = await proc.communicate()
+
+    duration_ms = int((time.monotonic() - started) * 1000)
+    stdout = stdout_b[:_MAX_EXEC_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    stderr = stderr_b[:_MAX_EXEC_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    if len(stdout_b) > _MAX_EXEC_OUTPUT_BYTES:
+        stdout += "\n...[truncated]..."
+    if len(stderr_b) > _MAX_EXEC_OUTPUT_BYTES:
+        stderr += "\n...[truncated]..."
+    return {
+        "ok": (not timed_out) and (proc.returncode == 0),
+        "returncode": -1 if timed_out else int(proc.returncode or 0),
+        "timedOut": timed_out,
+        "stdout": stdout,
+        "stderr": stderr,
+        "durationMs": duration_ms,
+    }
+
+
+async def _send_input_to_local_terminal(
+    settings: dict[str, Any], name: str, data: str
+) -> bool:
+    daemon = settings.get("rust_pty_daemon")
+    term_manager = settings.get("terminal_manager")
+    term = getattr(term_manager, "terminals", {}).get(name) if term_manager else None
+    if term is None:
+        return False
+
+    if getattr(term, "is_rust_pty", False) and daemon is not None and daemon.is_running:
+        ws = await websocket_connect(daemon.ws_request(name))
+        try:
+            frame = b"\x00" + data.encode("utf-8")
+            ws.write_message(frame, binary=True)
+            await asyncio.sleep(0.05)
+        finally:
+            ws.close()
+        return True
+
+    ptyproc = getattr(term, "ptyproc", None)
+    if ptyproc is not None and hasattr(ptyproc, "write"):
+        ptyproc.write(data)
+        return True
+    return False
+
+
+class RemoteNodesHandler(APIHandler):
+    """List or register remote OrbitTerm HTTP/WS nodes."""
+
+    @web.authenticated
+    async def get(self) -> None:
+        registry = get_remote_node_registry(self.settings)
+        nodes = registry.list_nodes()
+        probed = await asyncio.gather(
+            *(asyncio.to_thread(registry.probe_node_sync, node) for node in nodes),
+            return_exceptions=True,
+        )
+        result: list[dict[str, Any]] = []
+        for node, status in zip(nodes, probed):
+            st = (
+                status
+                if isinstance(status, dict)
+                else {"online": False, "latencyMs": 0, "terminalCount": 0, "stats": None, "error": str(status)}
+            )
+            result.append(
+                {
+                    "id": node["id"],
+                    "name": node["name"],
+                    "url": node["url"],
+                    "enabled": node["enabled"],
+                    "color": node["color"],
+                    "hasToken": bool(node.get("token")),
+                    **st,
+                }
+            )
+        self.finish(json.dumps({"nodes": result}))
+
+    @web.authenticated
+    async def post(self) -> None:
+        registry = get_remote_node_registry(self.settings)
+        body = self.get_json_body() or {}
+        try:
+            saved = registry.upsert_node(body)
+        except ValueError as err:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": str(err)}))
+            return
+        status = await asyncio.to_thread(registry.probe_node_sync, saved)
+        self.finish(
+            json.dumps(
+                {
+                    "ok": True,
+                    "node": {
+                        "id": saved["id"],
+                        "name": saved["name"],
+                        "url": saved["url"],
+                        "enabled": saved["enabled"],
+                        "color": saved["color"],
+                        "hasToken": bool(saved.get("token")),
+                        **status,
+                    },
+                }
+            )
+        )
+
+
+class RemoteNodeItemHandler(APIHandler):
+    """Delete a registered remote node."""
+
+    @web.authenticated
+    async def delete(self, node_id: str) -> None:
+        registry = get_remote_node_registry(self.settings)
+        removed = registry.delete_node(node_id)
+        if not removed:
+            self.set_status(404)
+            self.finish(json.dumps({"ok": False, "error": f"Node not found: {node_id}"}))
+            return
+        self.finish(json.dumps({"ok": True, "id": node_id}))
+
+
+class RemoteNodeTestHandler(APIHandler):
+    """Test connectivity and token auth for a candidate remote OrbitTerm URL."""
+
+    @web.authenticated
+    async def post(self) -> None:
+        registry = get_remote_node_registry(self.settings)
+        body = self.get_json_body() or {}
+        try:
+            url = _validate_http_url(str(body.get("url") or ""))
+        except ValueError as err:
+            self.set_status(400)
+            self.finish(json.dumps({"online": False, "error": str(err)}))
+            return
+        candidate = {
+            "id": sanitize_node_id(str(body.get("id") or "probe")) or "probe",
+            "name": str(body.get("name") or "probe"),
+            "url": url,
+            "token": str(body.get("token") or "").strip(),
+            "enabled": True,
+            "color": "blue",
+        }
+        status = await asyncio.to_thread(registry.probe_node_sync, candidate)
+        self.finish(json.dumps(status))
+
+
+class RemoteNodeTerminalsHandler(APIHandler):
+    """Create a new terminal on a specific remote node."""
+
+    @web.authenticated
+    async def post(self, node_id: str) -> None:
+        registry = get_remote_node_registry(self.settings)
+        node = registry.get_node(node_id)
+        if node is None:
+            self.set_status(404)
+            self.finish(json.dumps({"error": f"Node not found: {node_id}"}))
+            return
+        body = self.get_json_body() or {}
+        payload: dict[str, Any] = {}
+        if body.get("cwd"):
+            payload["cwd"] = str(body["cwd"])
+        if body.get("name"):
+            payload["name"] = str(body["name"])
+        try:
+            created = await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "POST",
+                "/api/terminals",
+                payload,
+                6.0,
+            )
+        except Exception as err:
+            self.set_status(502)
+            self.finish(json.dumps({"error": f"Remote node error: {err}"}))
+            return
+        rname = str(created.get("name") or "")
+        if not rname:
+            self.set_status(502)
+            self.finish(json.dumps({"error": "Remote node returned empty terminal name"}))
+            return
+        registry.invalidate_cache(node_id)
+        composite = make_remote_terminal_name(node_id, rname)
+        self.finish(
+            json.dumps(
+                {
+                    "name": composite,
+                    "nodeId": node_id,
+                    "nodeName": node["name"],
+                    "remoteName": rname,
+                    "last_activity": created.get("last_activity") or utcnow().isoformat(),
+                }
+            )
+        )
+
+
+class RemoteExecHandler(APIHandler):
+    """Execute a shell command locally or on a registered remote OrbitTerm node over HTTP."""
+
+    @web.authenticated
+    async def post(self) -> None:
+        body = self.get_json_body() or {}
+        command = str(body.get("command") or "").strip()
+        if not command:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "command is required"}))
+            return
+        cwd = str(body.get("cwd") or "").strip() or None
+        raw_timeout = body.get("timeout", 60.0)
+        try:
+            timeout = max(1.0, min(300.0, float(raw_timeout)))
+        except (TypeError, ValueError):
+            timeout = 60.0
+
+        node_id = str(body.get("node") or "").strip()
+        if not node_id or node_id == "local":
+            res = await _exec_local_command(command, cwd=cwd, timeout=timeout)
+            res["node"] = "local"
+            self.finish(json.dumps(res))
+            return
+
+        registry = get_remote_node_registry(self.settings)
+        node = registry.get_node(node_id)
+        if node is None:
+            self.set_status(404)
+            self.finish(json.dumps({"ok": False, "error": f"Remote node not found: {node_id}"}))
+            return
+        try:
+            res = await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "POST",
+                "/lab/api/exec",
+                {"command": command, "cwd": cwd, "timeout": timeout},
+                timeout + 5.0,
+            )
+            if isinstance(res, dict):
+                res["node"] = node_id
+                res["nodeName"] = node["name"]
+            self.finish(json.dumps(res))
+        except Exception as err:
+            self.set_status(502)
+            self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
+
+
+class TerminalSendHandler(APIHandler):
+    """Inject text/command directly into a live local or remote terminal session."""
+
+    @web.authenticated
+    async def post(self, name: str) -> None:
+        body = self.get_json_body() or {}
+        text = str(body.get("text") or "")
+        press_enter = bool(body.get("enter", True))
+        if not text and not press_enter:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "text is required"}))
+            return
+
+        parsed = parse_remote_terminal_name(name)
+        if parsed is not None:
+            node_id, remote_name = parsed
+            registry = get_remote_node_registry(self.settings)
+            node = registry.get_node(node_id)
+            if node is None:
+                self.set_status(404)
+                self.finish(json.dumps({"ok": False, "error": f"Remote node not found: {node_id}"}))
+                return
+            try:
+                res = await asyncio.to_thread(
+                    registry.request_json,
+                    node,
+                    "POST",
+                    f"/lab/api/terminal-send/{urllib.parse.quote(remote_name, safe='')}",
+                    {"text": text, "enter": press_enter},
+                    6.0,
+                )
+                self.finish(json.dumps(res))
+            except Exception as err:
+                self.set_status(502)
+                self.finish(json.dumps({"ok": False, "error": str(err)}))
+            return
+
+        payload = f"{text}\r" if (press_enter and not text.endswith(("\r", "\n"))) else text
+        ok = await _send_input_to_local_terminal(self.settings, name, payload)
+        if not ok:
+            self.set_status(404)
+            self.finish(json.dumps({"ok": False, "error": f"Terminal not found: {name}"}))
+            return
+        self.finish(json.dumps({"ok": True, "terminal": name}))
+
+
+class DiscoverRayNodesHandler(APIHandler):
+    """Discover alive worker/head node IPs from a Ray Dashboard HTTP API."""
+
+    @web.authenticated
+    async def post(self) -> None:
+        body = self.get_json_body() or {}
+        dashboard_url = str(body.get("dashboardUrl") or "http://127.0.0.1:8265").strip().rstrip("/")
+        default_port = int(body.get("defaultPort") or 8888)
+        try:
+            _validate_http_url(dashboard_url)
+        except ValueError as err:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": str(err), "nodes": []}))
+            return
+
+        def _fetch_ray() -> dict[str, Any]:
+            url = f"{dashboard_url}/nodes?view=summary"
+            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            summary = (data.get("data") or {}).get("summary") or []
+            discovered: list[dict[str, Any]] = []
+            seen_ips: set[str] = set()
+            for item in summary:
+                raylet = item.get("raylet") or {}
+                if str(raylet.get("state") or "").upper() not in ("ALIVE", ""):
+                    continue
+                ip = str(item.get("ip") or raylet.get("nodeManagerAddress") or "").strip()
+                if not ip or ip in seen_ips:
+                    continue
+                seen_ips.add(ip)
+                hostname = str(item.get("hostname") or ip)
+                nid = sanitize_node_id(hostname.split(".", 1)[0] or f"ray_{ip.replace('.', '_')}")
+                gpus = item.get("gpus") or []
+                discovered.append(
+                    {
+                        "id": nid or f"ray_{len(discovered) + 1}",
+                        "name": hostname,
+                        "ip": ip,
+                        "suggestedUrl": f"http://{ip}:{default_port}",
+                        "isHead": bool(raylet.get("isHeadNode")),
+                        "gpuCount": len(gpus) if isinstance(gpus, list) else 0,
+                    }
+                )
+            return {"ok": True, "nodes": discovered}
+
+        try:
+            res = await asyncio.to_thread(_fetch_ray)
+            self.finish(json.dumps(res))
+        except Exception as err:
+            self.finish(json.dumps({"ok": False, "error": str(err), "nodes": []}))

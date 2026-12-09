@@ -397,6 +397,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    */
   async reconnect(): Promise<void> {
     if (!this.isDisposed && this._isReady) {
+      this._agentSuppressUntil = Date.now() + 3500;
       await this.session.reconnect();
       this._setSessionSize();
       this._term.focus();
@@ -411,6 +412,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    */
   async refresh(): Promise<void> {
     if (!this.isDisposed && this._isReady) {
+      this._agentSuppressUntil = Date.now() + 3500;
       await this.session.reconnect();
       this._term.clear();
     }
@@ -872,22 +874,30 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     });
 
     term.onBell(() => {
-      if (this.isDisposed) {
+      if (this.isDisposed || Date.now() < this._agentSuppressUntil) {
         return;
       }
-      if (!this._isTerminalFocused()) {
-        this._setAgentState(
-          'needs_attention',
-          this._trans.__('Waiting for your attention'),
-          'bell'
-        );
+      // Ignore shell startup / idle bells in terminals where no command or agent
+      // has run yet; only raise attention after actual user or agent activity.
+      const hasActivity =
+        this._lastSubmitAt > 0 || this._agentRunningSince > 0;
+      if (!hasActivity || this._isTerminalFocused()) {
+        return;
       }
+      this._setAgentState(
+        'needs_attention',
+        this._trans.__('Waiting for your attention'),
+        'bell'
+      );
     });
 
     // Capture iTerm2 OSC 9 and rxvt/Ghostty OSC 777 notifications emitted by
     // Claude Code, Codex, and Gemini CLI when awaiting approval or finished.
     try {
       term.parser.registerOscHandler(9, data => {
+        if (Date.now() < this._agentSuppressUntil) {
+          return false;
+        }
         const text = data.replace(/^4;[^;]*;?/, '').trim();
         if (text && !/^[\d;]+$/.test(text)) {
           this._setAgentState('needs_attention', text.slice(0, 96), 'osc9');
@@ -895,6 +905,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         return false;
       });
       term.parser.registerOscHandler(777, data => {
+        if (Date.now() < this._agentSuppressUntil) {
+          return false;
+        }
         const parts = data.split(';');
         const msg = parts.slice(1).join(' — ').trim();
         if (msg) {
@@ -2470,6 +2483,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     const now = Date.now();
+    if (now < this._agentSuppressUntil) {
+      return;
+    }
     const shouldAnalyze =
       now - this._lastAgentSampleAt >= 280 || this._agentState !== 'running';
     if (shouldAnalyze) {
@@ -2499,6 +2515,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     const now = Date.now();
+    if (now < this._agentSuppressUntil) {
+      return;
+    }
     // Sample only the tail of each chunk so rapid TUI redraws (e.g. agy / Claude
     // Code streaming at 60 FPS) never block the main thread with ANSI stripping.
     const sample = chunk.length > 768 ? chunk.slice(-768) : chunk;
@@ -2762,6 +2781,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _agentState: ITerminal.AgentState = 'idle';
   private _agentSummary: string | null = null;
   private _agentRunningSince = 0;
+  private _agentSuppressUntil = Date.now() + 3500;
   private _lastInputAt = 0;
   private _lastSubmitAt = 0;
   private _autonomousBurstCount = 0;

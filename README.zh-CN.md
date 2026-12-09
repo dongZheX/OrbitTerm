@@ -123,13 +123,13 @@
 ### 新机器一键安装（推荐 `uv`）
 ```bash
 uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.2.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.3.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
 ### 已有 JupyterLab 环境无缝覆盖升级
 ```bash
-uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.2.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.3.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab
 ```
 *（如果没有 `uv`，把 `uv pip` 换成 `pip` 即可。）*

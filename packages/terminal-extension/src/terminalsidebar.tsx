@@ -89,6 +89,8 @@ export interface IAgentDisplayInfo {
   isWorktree?: boolean;
   isWatching?: boolean;
   watchLabel?: string | null;
+  nodeId?: string;
+  nodeName?: string;
 }
 
 /**
@@ -117,6 +119,7 @@ export interface ITerminalSidebarActions {
   requestBrowserNotifications?: () => Promise<void>;
   openAlertSettings?: () => Promise<void>;
   configureWatchPane?: (name: string) => Promise<void>;
+  openRemoteMachines?: () => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
   toggleZoomPane: () => void;
@@ -615,9 +618,12 @@ function TerminalSidebarComponent({
             : agentInfo?.foregroundProcess
               ? agentInfo.foregroundProcess
               : gitLabel || `#${name}`);
+    const hostPrefix = agentInfo?.nodeId
+      ? `${agentInfo.nodeName || agentInfo.nodeId} · `
+      : '';
     const metaLabel = agentInfo?.isWatching
-      ? `🔔 ${agentInfo.watchLabel || baseMetaLabel}`
-      : baseMetaLabel;
+      ? `🔔 ${hostPrefix}${agentInfo.watchLabel || baseMetaLabel}`
+      : `${hostPrefix}${baseMetaLabel}`;
     const subtitle =
       agentInfo?.summary ??
       (customTitle && shellTitle && shellTitle !== customTitle
@@ -1417,6 +1423,37 @@ function TerminalSidebarComponent({
           <span className="jp-TerminalSidebar-countBadge">{totalCount}</span>
         </div>
         <div className="jp-TerminalSidebar-headerActions">
+          {actions.openRemoteMachines && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-iconBtn"
+              title={trans.__(
+                'Remote Machines (HTTP Hub — aggregate multi-machine terminals without SSH)'
+              )}
+              aria-label={trans.__('Remote Machines (HTTP Hub)')}
+              onClick={() => {
+                setShowSplitMenu(false);
+                setShowPrefs(false);
+                void actions.openRemoteMachines?.();
+              }}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="5.8" />
+                <path d="M2.4 8h11.2" />
+                <path d="M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8C6.4 12.2 5.6 10.2 5.6 8S6.4 3.8 8 2.2Z" />
+              </svg>
+            </button>
+          )}
           {actions.openAlertSettings && (
             <button
               type="button"

@@ -31,6 +31,9 @@ export interface IServerTerminalTelemetry {
   agentKind?: 'agy' | 'claude' | 'codex' | 'gemini' | null;
   hook: ITerminalHookStatus | null;
   git: IGitInfo;
+  nodeId?: string;
+  nodeName?: string;
+  remoteName?: string;
 }
 
 export interface IGitDiffFile {
@@ -466,4 +469,139 @@ export async function sendAlertWebhook(
       error: err instanceof Error ? err.message : String(err)
     };
   }
+}
+
+export interface IRemoteNodeInfo {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  color: string;
+  hasToken: boolean;
+  online: boolean;
+  latencyMs: number;
+  terminalCount: number;
+  stats: {
+    cpuPercent?: number | null;
+    memUsedGb?: number | null;
+    memTotalGb?: number | null;
+    gpu?: {
+      name: string;
+      utilPercent: number;
+      vramUsedGb: number;
+      vramTotalGb: number;
+    } | null;
+  } | null;
+  error: string | null;
+}
+
+export interface IRayDiscoveredNode {
+  id: string;
+  name: string;
+  ip: string;
+  suggestedUrl: string;
+  isHead: boolean;
+  gpuCount: number;
+}
+
+export function parseRemoteTerminalName(
+  name: string
+): { nodeId: string; remoteName: string } | null {
+  if (!name || !name.startsWith('n__')) {
+    return null;
+  }
+  const rest = name.slice(3);
+  const sep = rest.indexOf('__');
+  if (sep <= 0 || sep + 2 >= rest.length) {
+    return null;
+  }
+  return {
+    nodeId: rest.slice(0, sep),
+    remoteName: rest.slice(sep + 2)
+  };
+}
+
+export async function fetchRemoteNodes(
+  settings: ServerConnection.ISettings
+): Promise<IRemoteNodeInfo[]> {
+  const data = await requestJson<{ nodes?: IRemoteNodeInfo[] }>(
+    settings,
+    'lab/api/nodes'
+  );
+  return data.nodes ?? [];
+}
+
+export async function saveRemoteNode(
+  settings: ServerConnection.ISettings,
+  payload: {
+    id: string;
+    name: string;
+    url: string;
+    token: string;
+    enabled?: boolean;
+    color?: string;
+  }
+): Promise<{ ok: boolean; node?: IRemoteNodeInfo; error?: string }> {
+  return requestJson(settings, 'lab/api/nodes', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function deleteRemoteNode(
+  settings: ServerConnection.ISettings,
+  nodeId: string
+): Promise<void> {
+  await requestJson(
+    settings,
+    `lab/api/nodes/${encodeURIComponent(nodeId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function testRemoteNode(
+  settings: ServerConnection.ISettings,
+  payload: { id?: string; url: string; token: string }
+): Promise<{
+  online: boolean;
+  latencyMs: number;
+  terminalCount: number;
+  stats: IRemoteNodeInfo['stats'];
+  error: string | null;
+}> {
+  return requestJson(settings, 'lab/api/nodes/test', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function createRemoteNodeTerminal(
+  settings: ServerConnection.ISettings,
+  nodeId: string,
+  cwd?: string
+): Promise<{
+  name: string;
+  nodeId: string;
+  nodeName: string;
+  remoteName: string;
+}> {
+  return requestJson(
+    settings,
+    `lab/api/nodes/${encodeURIComponent(nodeId)}/terminals`,
+    {
+      method: 'POST',
+      body: JSON.stringify(cwd ? { cwd } : {})
+    }
+  );
+}
+
+export async function discoverRayNodes(
+  settings: ServerConnection.ISettings,
+  dashboardUrl: string,
+  defaultPort = 8888
+): Promise<{ ok: boolean; nodes: IRayDiscoveredNode[]; error?: string }> {
+  return requestJson(settings, 'lab/api/nodes/discover-ray', {
+    method: 'POST',
+    body: JSON.stringify({ dashboardUrl, defaultPort })
+  });
 }

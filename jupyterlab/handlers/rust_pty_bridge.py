@@ -641,6 +641,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         self._term_name: str = ""
         self._last_activity_mark: float = 0.0
         self._closed: bool = False
+        self._remote_json_mode: bool = False
 
     def get_compression_options(self) -> dict[str, Any] | None:
         # Avoid permessage-deflate CPU overhead on local/LAN PTY bursts.
@@ -657,12 +658,24 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         ):
             raise web.HTTPError(403)
 
-        daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
-        term_manager = self.settings.get("terminal_manager")
-        if daemon is None or not daemon.is_running:
-            raise web.HTTPError(503, "Rust PTY daemon is not running")
-        if term_manager is None or name not in getattr(term_manager, "terminals", {}):
-            raise web.HTTPError(404, f"Terminal not found: {name}")
+        from .remote_nodes_handler import (
+            get_remote_node_registry,
+            parse_remote_terminal_name,
+        )
+
+        remote_parsed = parse_remote_terminal_name(name)
+        if remote_parsed is not None:
+            node_id, _remote_name = remote_parsed
+            registry = get_remote_node_registry(self.settings)
+            if registry.get_node(node_id) is None:
+                raise web.HTTPError(404, f"Remote node not found: {node_id}")
+        else:
+            daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
+            term_manager = self.settings.get("terminal_manager")
+            if daemon is None or not daemon.is_running:
+                raise web.HTTPError(503, "Rust PTY daemon is not running")
+            if term_manager is None or name not in getattr(term_manager, "terminals", {}):
+                raise web.HTTPError(404, f"Terminal not found: {name}")
 
         self._term_name = name
         resp = super().get(name, *args, **kwargs)
@@ -670,23 +683,61 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
             await ensure_async(resp)  # type: ignore[arg-type]
 
     async def open(self, name: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
-        self._term_name = name
-        daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
-        if daemon is None or not daemon.is_running:
-            self.close(code=1011, reason="Rust PTY daemon unavailable")
-            return
+        from .remote_nodes_handler import (
+            get_remote_node_registry,
+            parse_remote_terminal_name,
+        )
 
-        try:
-            self._upstream = await websocket_connect(
-                daemon.ws_request(name),
-                max_message_size=_WS_MAX_MESSAGE_BYTES,
-                ping_interval=25,
-                ping_timeout=60,
-            )
-        except Exception as err:
-            self.log.warning("Upstream Rust PTY WS connect failed for %s: %s", name, err)
-            self.close(code=1011, reason="Upstream PTY connect failed")
-            return
+        self._term_name = name
+        remote_parsed = parse_remote_terminal_name(name)
+        if remote_parsed is not None:
+            node_id, remote_name = remote_parsed
+            registry = get_remote_node_registry(self.settings)
+            node = registry.get_node(node_id)
+            if node is None:
+                self.close(code=1008, reason=f"Remote node not found: {node_id}")
+                return
+            try:
+                self._upstream = await websocket_connect(
+                    registry.build_ws_request(node, remote_name, use_rust_pty=True),
+                    max_message_size=_WS_MAX_MESSAGE_BYTES,
+                    ping_interval=25,
+                    ping_timeout=60,
+                )
+                self._remote_json_mode = False
+            except Exception:
+                # Fall back to standard Jupyter terminado WS on vanilla remote servers.
+                try:
+                    self._upstream = await websocket_connect(
+                        registry.build_ws_request(node, remote_name, use_rust_pty=False),
+                        max_message_size=_WS_MAX_MESSAGE_BYTES,
+                        ping_interval=25,
+                        ping_timeout=60,
+                    )
+                    self._remote_json_mode = True
+                except Exception as err:
+                    self.log.warning(
+                        "Remote WS connect failed for %s (%s): %s", name, node["url"], err
+                    )
+                    self.close(code=1011, reason="Remote terminal connect failed")
+                    return
+        else:
+            daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
+            if daemon is None or not daemon.is_running:
+                self.close(code=1011, reason="Rust PTY daemon unavailable")
+                return
+
+            try:
+                self._upstream = await websocket_connect(
+                    daemon.ws_request(name),
+                    max_message_size=_WS_MAX_MESSAGE_BYTES,
+                    ping_interval=25,
+                    ping_timeout=60,
+                )
+            except Exception as err:
+                self.log.warning("Upstream Rust PTY WS connect failed for %s: %s", name, err)
+                self.close(code=1011, reason="Upstream PTY connect failed")
+                return
 
         if self._closed:
             self._upstream.close()
@@ -695,13 +746,28 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
 
         for frame in self._pending_in:
             try:
-                self._upstream.write_message(frame, binary=True)
+                self._forward_to_upstream(frame)
             except Exception:
                 break
         self._pending_in.clear()
 
         self._pump_task = asyncio.create_task(self._pump_upstream())
         self._ping_task = asyncio.create_task(self._keepalive_ping())
+
+    def _forward_to_upstream(self, payload: bytes) -> None:
+        if self._upstream is None or not payload:
+            return
+        if not self._remote_json_mode:
+            self._upstream.write_message(payload, binary=True)
+            return
+        opcode = payload[0]
+        if opcode == 0 and len(payload) > 1:
+            text = payload[1:].decode("utf-8", errors="replace")
+            self._upstream.write_message(json.dumps(["stdin", text]), binary=False)
+        elif opcode == 1 and len(payload) >= 5:
+            rows = (payload[1] << 8) | payload[2]
+            cols = (payload[3] << 8) | payload[4]
+            self._upstream.write_message(json.dumps(["set_size", rows, cols]), binary=False)
 
     async def _keepalive_ping(self) -> None:
         """Send periodic WebSocket Ping frames so proxies keep idle panes alive."""
@@ -728,7 +794,19 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                     break
                 if self._closed or self.ws_connection is None:
                     break
-                if isinstance(msg, bytes):
+                if self._remote_json_mode and isinstance(msg, str):
+                    try:
+                        parsed = json.loads(msg)
+                        if isinstance(parsed, list) and len(parsed) >= 2 and parsed[0] == "stdout":
+                            self.write_message(
+                                b"\x00" + str(parsed[1]).encode("utf-8"), binary=True
+                            )
+                        elif isinstance(parsed, list) and parsed and parsed[0] == "disconnect":
+                            self.write_message(b"\x03\x00\x00\x00\x00", binary=True)
+                            break
+                    except Exception:
+                        pass
+                elif isinstance(msg, bytes):
                     self.write_message(msg, binary=True)
                 else:
                     self.write_message(msg, binary=False)
@@ -751,7 +829,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                 self._pending_in.append(payload)
             return
         try:
-            self._upstream.write_message(payload, binary=True)
+            self._forward_to_upstream(payload)
             self._touch_activity()
         except Exception:
             pass

@@ -511,6 +511,17 @@ class TerminalStatusHandler(APIHandler):
         result = await asyncio.to_thread(
             _collect_terminals_snapshot, store, snapshot, include_git
         )
+        if self.get_query_argument("includeRemote", "1") != "0":
+            remote_registry = self.settings.get("remote_node_registry")
+            if remote_registry is not None:
+                try:
+                    remote_telem = await asyncio.to_thread(
+                        remote_registry.collect_remote_telemetry_sync
+                    )
+                    if remote_telem:
+                        result.update(remote_telem)
+                except Exception:
+                    pass
         store.prune_statuses(live_names)
 
         self.finish(json.dumps({"terminals": result}))
@@ -829,17 +840,47 @@ class TerminalHistoryHandler(APIHandler):
 
     @web.authenticated
     async def get(self, name: str) -> None:
-        term_manager = self.settings.get("terminal_manager")
-        terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
-        term = terminals.get(name)
-        if term is None:
-            raise web.HTTPError(404, f"Terminal '{name}' not found.")
+        from .remote_nodes_handler import (
+            get_remote_node_registry,
+            parse_remote_terminal_name,
+        )
 
         plain = self.get_query_argument("plain", "0") == "1"
         try:
             max_chars = min(int(self.get_query_argument("maxChars", "65536")), 1024 * 1024)
         except ValueError:
             max_chars = 65536
+
+        remote_parsed = parse_remote_terminal_name(name)
+        if remote_parsed is not None:
+            node_id, remote_name = remote_parsed
+            registry = get_remote_node_registry(self.settings)
+            node = registry.get_node(node_id)
+            if node is None:
+                raise web.HTTPError(404, f"Remote node '{node_id}' not found.")
+            try:
+                q = f"plain={'1' if plain else '0'}&maxChars={max_chars}"
+                data = await asyncio.to_thread(
+                    registry.request_json,
+                    node,
+                    "GET",
+                    f"/lab/api/terminal-history/{urllib.parse.quote(remote_name, safe='')}?{q}",
+                    None,
+                    5.0,
+                )
+                content = str(data.get("content") or "") if isinstance(data, dict) else ""
+                self.finish(json.dumps({"name": name, "content": content, "plain": plain}))
+                return
+            except urllib.error.HTTPError as err:
+                raise web.HTTPError(err.code, f"Remote history error: {err.reason}") from err
+            except Exception as err:
+                raise web.HTTPError(502, f"Remote node unreachable: {err}") from err
+
+        term_manager = self.settings.get("terminal_manager")
+        terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
+        term = terminals.get(name)
+        if term is None:
+            raise web.HTTPError(404, f"Terminal '{name}' not found.")
 
         if getattr(term, "is_rust_pty", False):
             daemon = self.settings.get("rust_pty_daemon")
@@ -981,6 +1022,16 @@ class AgentEventsSSEHandler(APIHandler):
         telemetry = await asyncio.to_thread(
             _collect_terminals_snapshot, store, snapshot, True
         )
+        remote_registry = self.settings.get("remote_node_registry")
+        if remote_registry is not None:
+            try:
+                remote_telem = await asyncio.to_thread(
+                    remote_registry.collect_remote_telemetry_sync
+                )
+                if remote_telem:
+                    telemetry.update(remote_telem)
+            except Exception:
+                pass
         store.prune_statuses(live_names)
         telemetry_json = json.dumps(telemetry, sort_keys=True)
         if not force and telemetry_json == last_telemetry_json:

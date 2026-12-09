@@ -74,12 +74,14 @@ import type {
 import {
   connectAgentEventsStream,
   createGitWorktree,
+  createRemoteNodeTerminal,
   DEFAULT_ALERT_CONFIG,
   fetchAlertConfig,
   fetchSharedTerminalWorkspace,
   fetchTerminalTelemetry,
   fetchUiActions,
   isAgentEventsConnected,
+  parseRemoteTerminalName,
   postTerminalStatus,
   saveAlertConfig,
   saveSharedTerminalWorkspace,
@@ -182,6 +184,8 @@ namespace CommandIDs {
   export const configureAlerts = 'terminal:configure-alerts';
 
   export const watchPane = 'terminal:watch-pane';
+
+  export const manageRemoteNodes = 'terminal:manage-remote-nodes';
 }
 
 /**
@@ -606,6 +610,7 @@ function activate(
       watchLabel = parts.join(' · ') || trans.__('Watching');
     }
 
+    const parsedRemote = parseRemoteTerminalName(name);
     return {
       state,
       summary,
@@ -617,7 +622,9 @@ function activate(
       deleted: telem?.git?.isRepo ? telem.git.deleted : undefined,
       isWorktree: telem?.git?.isRepo ? telem.git.isWorktree : undefined,
       isWatching,
-      watchLabel
+      watchLabel,
+      nodeId: telem?.nodeId ?? parsedRemote?.nodeId,
+      nodeName: telem?.nodeName ?? parsedRemote?.nodeId
     };
   };
 
@@ -680,12 +687,30 @@ function activate(
     tabTitleAlerts?.setFlashEnabled(cfg.tabFlashEnabled);
   });
 
+  const alertedPanes = new Set<string>();
+  const clearPaneAlertLatch = (termName: string): void => {
+    alertedPanes.delete(termName);
+    tabTitleAlerts?.clearAlert(termName);
+    for (const key of Array.from(lastAlertedStamp.keys())) {
+      if (key.startsWith(`${termName}:`)) {
+        lastAlertedStamp.delete(key);
+      }
+    }
+  };
+
   const triggerWindowAlert = (
     name: string,
     kind: WindowAlertKind,
     summary: string | null,
     snippetOverride?: string
   ): void => {
+    const isAutoAgentAlert =
+      kind === 'needs_attention' || kind === 'error' || kind === 'done';
+    // Alert at most once per pane until the user focuses, types in, or
+    // acknowledges the pane (badges & tab indicator remain visible).
+    if (isAutoAgentAlert && alertedPanes.has(name)) {
+      return;
+    }
     const now = Date.now();
     const cooldownKey = `${name}:${kind}`;
     const cooldownMs = kind === 'watch' || kind === 'notify' ? 2000 : 8000;
@@ -694,6 +719,9 @@ function activate(
       return;
     }
     lastAlertedStamp.set(cooldownKey, now);
+    if (isAutoAgentAlert) {
+      alertedPanes.add(name);
+    }
 
     const title = workspaceModel.getDisplayTitle(name);
     const body =
@@ -721,6 +749,7 @@ function activate(
         {
           label: trans.__('Jump'),
           callback: () => {
+            alertedPanes.delete(name);
             tabTitleAlerts?.clearAlert(name);
             void openOrCreateTerminalWidget(name, 'tab-after');
           }
@@ -857,6 +886,42 @@ function activate(
     }
     scheduleMinimalTabSync();
     notifySidebar();
+  };
+
+  const openRemoteMachines = async (): Promise<void> => {
+    const { showRemoteMachinesDialog } = await import('./nodes');
+    await showRemoteMachinesDialog(serviceManager.serverSettings, trans, {
+      onOpenRemoteTerminal: async node => {
+        try {
+          const created = await createRemoteNodeTerminal(
+            serviceManager.serverSettings,
+            node.id
+          );
+          let targetGroup = workspaceModel.groups.find(
+            g => g.name.toLowerCase() === node.name.toLowerCase()
+          );
+          if (!targetGroup) {
+            targetGroup = workspaceModel.createGroup(node.name, 'sky');
+          }
+          workspaceModel.registerTerminal(created.name, targetGroup.id);
+          await serviceManager.terminals.refreshRunning();
+          await openOrCreateTerminalWidget(created.name, 'tab-after');
+          notifySidebar();
+        } catch (err) {
+          Notification.error(
+            err instanceof Error
+              ? err.message
+              : trans.__('Failed to open remote terminal.'),
+            { autoClose: 5000 }
+          );
+        }
+      },
+      onNodesChanged: () => {
+        void serviceManager.terminals.refreshRunning().then(() => {
+          notifySidebar();
+        });
+      }
+    });
   };
 
   const requestBrowserNotifications = async (): Promise<void> => {
@@ -1262,7 +1327,13 @@ function activate(
         const termName = key.split(':', 1)[0];
         if (!liveSet.has(termName)) {
           lastAlertedStamp.delete(key);
+          alertedPanes.delete(termName);
           tabTitleAlerts?.clearAlert(termName);
+        }
+      }
+      for (const alertedName of Array.from(alertedPanes)) {
+        if (!liveSet.has(alertedName)) {
+          alertedPanes.delete(alertedName);
         }
       }
     });
@@ -1931,6 +2002,7 @@ function activate(
       requestBrowserNotifications,
       openAlertSettings,
       configureWatchPane,
+      openRemoteMachines,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
         confirmBeforeClose,
@@ -2097,7 +2169,7 @@ function activate(
   notifySettingsChanged = notifySidebar;
   tracker.currentChanged.connect((_, widget) => {
     if (widget && !widget.isDisposed) {
-      tabTitleAlerts?.clearAlert(widget.content.session.name);
+      clearPaneAlertLatch(widget.content.session.name);
     }
     notifySidebar();
   });
@@ -2105,7 +2177,7 @@ function activate(
     const cur = change?.newValue;
     if (cur && tracker.has(cur as MainAreaWidget<ITerminal.ITerminal>)) {
       const termWidget = cur as MainAreaWidget<ITerminal.ITerminal>;
-      tabTitleAlerts?.clearAlert(termWidget.content.session.name);
+      clearPaneAlertLatch(termWidget.content.session.name);
     }
     notifySidebar();
   });
@@ -2228,6 +2300,13 @@ function activate(
       await configureWatchPane();
     }
   });
+  commands.addCommand(CommandIDs.manageRemoteNodes, {
+    label: trans.__('Manage Remote Machines (HTTP Hub)…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openRemoteMachines();
+    }
+  });
 
   if (palette) {
     const agenticCategory = trans.__('Terminal');
@@ -2239,7 +2318,8 @@ function activate(
       CommandIDs.handoffContext,
       CommandIDs.launchRecipe,
       CommandIDs.watchPane,
-      CommandIDs.configureAlerts
+      CommandIDs.configureAlerts,
+      CommandIDs.manageRemoteNodes
     ]) {
       palette.addItem({ command: id, category: agenticCategory });
     }
@@ -2580,6 +2660,7 @@ function activate(
 
   tracker.widgetAdded.connect((_, widget) => {
     const name = widget.content.session.name;
+    const widgetCreatedAt = Date.now();
     workspaceModel.registerTerminal(name);
     widget.title.className = widget.title.className
       ? `${widget.title.className} jp-Terminal-tab`
@@ -2587,6 +2668,9 @@ function activate(
 
     // Broadcast stdin to all other visible terminal panes when Sync Panes is active.
     widget.content.inputSent?.connect((_sender, data) => {
+      if (alertedPanes.has(name)) {
+        clearPaneAlertLatch(name);
+      }
       if (!syncPanesEnabled || !widget.isVisible) {
         return;
       }
@@ -2603,6 +2687,11 @@ function activate(
     widget.content.agentStateChanged?.connect((_sender, change) => {
       const prevState = prevWidgetAgentState;
       prevWidgetAgentState = change.state;
+      // Ignore startup / history-replay transitions while a terminal is booting.
+      if (Date.now() - widgetCreatedAt < 4000) {
+        notifySidebar();
+        return;
+      }
       const tabInactive =
         typeof document !== 'undefined' &&
         (document.hidden || !document.hasFocus());
@@ -2668,7 +2757,7 @@ function activate(
           widget.content.pickAndAttachImages?.();
         },
         onClearAttention: () => {
-          tabTitleAlerts?.clearAlert(name);
+          clearPaneAlertLatch(name);
           widget.content.clearAgentAttention?.();
           void postTerminalStatus(
             serviceManager.serverSettings,
@@ -4215,6 +4304,12 @@ class ArcTerminalHeader extends Widget {
     this._spaceBadge.appendChild(this._spaceLabel);
     this.node.appendChild(this._spaceBadge);
 
+    // Remote machine host badge (hidden for local terminals)
+    this._nodeBadge = document.createElement('span');
+    this._nodeBadge.className = 'jp-Terminal-arcHeaderNodeBadge';
+    this._nodeBadge.style.display = 'none';
+    this.node.appendChild(this._nodeBadge);
+
     // Editable title
     this._titleEl = document.createElement('span');
     this._titleEl.className = 'jp-Terminal-arcHeaderTitle';
@@ -4372,6 +4467,16 @@ class ArcTerminalHeader extends Widget {
         : this._trans.__('Double-click to rename terminal');
 
     const agent = effectiveState.agent;
+    if (agent?.nodeId) {
+      this._nodeBadge.style.display = 'inline-flex';
+      this._nodeBadge.textContent = `🌐 ${agent.nodeName || agent.nodeId}`;
+      this._nodeBadge.title = this._trans.__(
+        'Remote machine: %1',
+        agent.nodeName || agent.nodeId
+      );
+    } else {
+      this._nodeBadge.style.display = 'none';
+    }
     if (agent?.branch) {
       const added = agent.added ?? 0;
       const deleted = agent.deleted ?? 0;
@@ -4475,6 +4580,7 @@ class ArcTerminalHeader extends Widget {
   private _spaceBadge: HTMLSpanElement;
   private _spaceDot: HTMLSpanElement;
   private _spaceLabel: HTMLSpanElement;
+  private _nodeBadge: HTMLSpanElement;
   private _titleEl: HTMLSpanElement;
   private _gitBtn: HTMLButtonElement;
   private _agentBtn: HTMLButtonElement;
