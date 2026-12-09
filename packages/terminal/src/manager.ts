@@ -231,6 +231,12 @@ export class TerminalWorkspaceModel {
         group.terminalNames.push(name);
         group.collapsed = false;
         this._lastKnownGroup.set(name, group.id);
+        if (this._lastKnownGroup.size > 256) {
+          const oldest = this._lastKnownGroup.keys().next().value;
+          if (oldest !== undefined) {
+            this._lastKnownGroup.delete(oldest);
+          }
+        }
         this._emitChanged();
         return;
       }

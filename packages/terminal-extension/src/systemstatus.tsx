@@ -7,6 +7,7 @@ import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
 import { ReactWidget } from '@jupyterlab/ui-components';
 import * as React from 'react';
+import { getLatestSystemStats, isAgentEventsConnected } from './agentapi';
 
 interface IGpuStats {
   name: string;
@@ -42,7 +43,9 @@ const SystemStatusComponent: React.FC<ISystemStatusProps> = ({
   onJumpAttention,
   trans
 }) => {
-  const [stats, setStats] = React.useState<ISystemStats | null>(null);
+  const [stats, setStats] = React.useState<ISystemStats | null>(
+    () => (getLatestSystemStats() as ISystemStats | null) ?? null
+  );
   const [agents, setAgents] = React.useState<IAgentSummary>({
     total: 0,
     running: 0,
@@ -53,8 +56,23 @@ const SystemStatusComponent: React.FC<ISystemStatusProps> = ({
 
   React.useEffect(() => {
     let active = true;
+
+    const latest = getLatestSystemStats() as ISystemStats | null;
+    if (latest) {
+      setStats(latest);
+    }
+
+    const onSseStats = (event: Event) => {
+      const detail = (event as CustomEvent<ISystemStats>).detail;
+      if (detail && active) {
+        setStats(detail);
+      }
+    };
+    window.addEventListener('orbitterm:system-stats', onSseStats);
+
     const poll = async () => {
-      if (document.hidden) {
+      // Skip HTTP polling whenever the unified SSE stream is connected.
+      if (document.hidden || isAgentEventsConnected()) {
         return;
       }
       try {
@@ -68,12 +86,29 @@ const SystemStatusComponent: React.FC<ISystemStatusProps> = ({
         // Ignore transient telemetry errors.
       }
     };
-    void poll();
+
+    const onSseStatus = (event: Event) => {
+      const detail = (event as CustomEvent<{ connected: boolean }>).detail;
+      if (detail && !detail.connected) {
+        void poll();
+      }
+    };
+    window.addEventListener('orbitterm:sse-status', onSseStatus);
+
+    // Give SSE 1.5s to deliver the initial snapshot before firing a fallback HTTP fetch.
+    const initTimer = window.setTimeout(() => {
+      if (!isAgentEventsConnected() && !getLatestSystemStats()) {
+        void poll();
+      }
+    }, 1500);
     const timer = window.setInterval(() => {
       void poll();
-    }, 4000);
+    }, 5000);
     return () => {
       active = false;
+      window.removeEventListener('orbitterm:system-stats', onSseStats);
+      window.removeEventListener('orbitterm:sse-status', onSseStatus);
+      window.clearTimeout(initTimer);
       window.clearInterval(timer);
     };
   }, [serverSettings]);

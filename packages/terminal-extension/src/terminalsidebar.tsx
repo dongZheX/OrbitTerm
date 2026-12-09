@@ -87,6 +87,8 @@ export interface IAgentDisplayInfo {
   added?: number;
   deleted?: number;
   isWorktree?: boolean;
+  isWatching?: boolean;
+  watchLabel?: string | null;
 }
 
 /**
@@ -113,6 +115,8 @@ export interface ITerminalSidebarActions {
   handoffToPane?: (sourceName: string) => Promise<void>;
   launchRecipe?: (recipe: TerminalRecipeId) => Promise<void>;
   requestBrowserNotifications?: () => Promise<void>;
+  openAlertSettings?: () => Promise<void>;
+  configureWatchPane?: (name: string) => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
   toggleZoomPane: () => void;
@@ -600,7 +604,7 @@ function TerminalSidebarComponent({
       ((agentInfo.added ?? 0) > 0 || (agentInfo.deleted ?? 0) > 0)
         ? `${agentInfo.branch} +${agentInfo.added ?? 0} -${agentInfo.deleted ?? 0}`
         : (agentInfo?.branch ?? '');
-    const metaLabel =
+    const baseMetaLabel =
       agentInfo?.summary ||
       (agentState === 'needs_attention'
         ? trans.__('waiting')
@@ -611,6 +615,9 @@ function TerminalSidebarComponent({
             : agentInfo?.foregroundProcess
               ? agentInfo.foregroundProcess
               : gitLabel || `#${name}`);
+    const metaLabel = agentInfo?.isWatching
+      ? `🔔 ${agentInfo.watchLabel || baseMetaLabel}`
+      : baseMetaLabel;
     const subtitle =
       agentInfo?.summary ??
       (customTitle && shellTitle && shellTitle !== customTitle
@@ -1120,6 +1127,21 @@ function TerminalSidebarComponent({
               {trans.__('Send Output to Another Pane…')}
             </button>
           )}
+          {actions.configureWatchPane && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.configureWatchPane?.(name);
+              }}
+            >
+              {actions.getAgentInfo?.(name)?.isWatching
+                ? trans.__('Edit / Stop Watch Mode…')
+                : trans.__('Watch Pane (Idle / Keyword Alert)…')}
+            </button>
+          )}
           <div className="jp-TerminalSidebar-menuDivider" />
           <button
             type="button"
@@ -1395,6 +1417,36 @@ function TerminalSidebarComponent({
           <span className="jp-TerminalSidebar-countBadge">{totalCount}</span>
         </div>
         <div className="jp-TerminalSidebar-headerActions">
+          {actions.openAlertSettings && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-iconBtn"
+              title={trans.__(
+                'Window Alerts & Webhook Settings (Sound, Tab Flash, Feishu/WeCom)'
+              )}
+              aria-label={trans.__('Window Alerts & Webhook Settings')}
+              onClick={() => {
+                setShowSplitMenu(false);
+                setShowPrefs(false);
+                void actions.openAlertSettings?.();
+              }}
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 2a4 4 0 0 0-4 4v2.6L2.8 11h10.4L12 8.6V6a4 4 0 0 0-4-4Z" />
+                <path d="M6.4 12.6a1.7 1.7 0 0 0 3.2 0" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className={[
@@ -1667,18 +1719,23 @@ function TerminalSidebarComponent({
                 {trans.__('Stop All (^C)')}
               </button>
             )}
-            {actions.requestBrowserNotifications && (
+            {(actions.openAlertSettings || actions.requestBrowserNotifications) && (
               <button
                 type="button"
                 className="jp-TerminalSidebar-splitActionBtn"
                 title={trans.__(
-                  'Enable OS browser notifications when an Agent waits for approval'
+                  'Configure Sound, Tab Flash, Done Alerts, OS Notifications & Feishu/WeCom Webhook'
                 )}
                 onClick={() => {
-                  void actions.requestBrowserNotifications?.();
+                  setShowSplitMenu(false);
+                  if (actions.openAlertSettings) {
+                    void actions.openAlertSettings();
+                  } else {
+                    void actions.requestBrowserNotifications?.();
+                  }
                 }}
               >
-                {trans.__('OS Alerts')}
+                {trans.__('Alerts & Webhook…')}
               </button>
             )}
           </div>

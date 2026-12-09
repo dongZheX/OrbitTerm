@@ -66,15 +66,27 @@ import type {
 } from './terminalsidebar';
 // eslint-disable-next-line jupyter/prefer-lazy-imports
 import { TerminalSidebarWidget } from './terminalsidebar';
-import type { IServerTerminalTelemetry } from './agentapi';
+import type {
+  IAlertConfig,
+  IServerTerminalTelemetry,
+  IUiAction
+} from './agentapi';
 import {
+  connectAgentEventsStream,
   createGitWorktree,
+  DEFAULT_ALERT_CONFIG,
+  fetchAlertConfig,
   fetchSharedTerminalWorkspace,
   fetchTerminalTelemetry,
   fetchUiActions,
+  isAgentEventsConnected,
   postTerminalStatus,
-  saveSharedTerminalWorkspace
+  saveAlertConfig,
+  saveSharedTerminalWorkspace,
+  sendAlertWebhook
 } from './agentapi';
+import type * as AlertsNS from './alerts';
+import type { TabTitleAlertController, WindowAlertKind } from './alerts';
 import { SystemStatusWidget } from './systemstatus';
 
 /**
@@ -166,6 +178,10 @@ namespace CommandIDs {
   export const handoffContext = 'terminal:handoff-context';
 
   export const launchRecipe = 'terminal:launch-recipe';
+
+  export const configureAlerts = 'terminal:configure-alerts';
+
+  export const watchPane = 'terminal:watch-pane';
 }
 
 /**
@@ -575,6 +591,21 @@ function activate(
       state = 'running';
     }
 
+    const watchCfg = widget?.content.watchConfig;
+    const isWatching = Boolean(watchCfg?.enabled);
+    let watchLabel: string | null = null;
+    if (isWatching && watchCfg) {
+      const parts: string[] = [];
+      if (watchCfg.idleSeconds > 0) {
+        parts.push(`${watchCfg.idleSeconds}s`);
+      }
+      if (watchCfg.keywords) {
+        const kw = watchCfg.keywords.slice(0, 18);
+        parts.push(watchCfg.keywords.length > 18 ? `${kw}…` : kw);
+      }
+      watchLabel = parts.join(' · ') || trans.__('Watching');
+    }
+
     return {
       state,
       summary,
@@ -584,7 +615,9 @@ function activate(
       branch: telem?.git?.isRepo ? telem.git.branch : undefined,
       added: telem?.git?.isRepo ? telem.git.added : undefined,
       deleted: telem?.git?.isRepo ? telem.git.deleted : undefined,
-      isWorktree: telem?.git?.isRepo ? telem.git.isWorktree : undefined
+      isWorktree: telem?.git?.isRepo ? telem.git.isWorktree : undefined,
+      isWatching,
+      watchLabel
     };
   };
 
@@ -625,41 +658,90 @@ function activate(
     }
   };
 
-  const notifyNeedsAttention = (
+  let alertConfig: IAlertConfig = { ...DEFAULT_ALERT_CONFIG };
+  let alertsModPromise: Promise<typeof AlertsNS> | null = null;
+  let tabTitleAlerts: TabTitleAlertController | null = null;
+  const getAlertsModule = (): Promise<typeof AlertsNS> => {
+    if (!alertsModPromise) {
+      alertsModPromise = import('./alerts');
+    }
+    return alertsModPromise;
+  };
+  const ensureTabTitleAlerts = async (): Promise<TabTitleAlertController> => {
+    if (!tabTitleAlerts) {
+      const mod = await getAlertsModule();
+      tabTitleAlerts = new mod.TabTitleAlertController();
+      tabTitleAlerts.setFlashEnabled(alertConfig.tabFlashEnabled);
+    }
+    return tabTitleAlerts;
+  };
+  void fetchAlertConfig(serviceManager.serverSettings).then(cfg => {
+    alertConfig = cfg;
+    tabTitleAlerts?.setFlashEnabled(cfg.tabFlashEnabled);
+  });
+
+  const triggerWindowAlert = (
     name: string,
+    kind: WindowAlertKind,
     summary: string | null,
-    isError: boolean
+    snippetOverride?: string
   ): void => {
     const now = Date.now();
-    const prev = lastAlertedStamp.get(name) ?? 0;
-    if (now - prev < 8000) {
+    const cooldownKey = `${name}:${kind}`;
+    const cooldownMs = kind === 'watch' || kind === 'notify' ? 2000 : 8000;
+    const prev = lastAlertedStamp.get(cooldownKey) ?? 0;
+    if (now - prev < cooldownMs) {
       return;
     }
-    lastAlertedStamp.set(name, now);
+    lastAlertedStamp.set(cooldownKey, now);
+
     const title = workspaceModel.getDisplayTitle(name);
     const body =
       summary ||
-      (isError
+      (kind === 'error'
         ? trans.__('Terminal reported an error')
-        : trans.__('Waiting for your approval or input'));
+        : kind === 'done'
+          ? trans.__('Task finished — ready for review')
+          : kind === 'watch'
+            ? trans.__('Watched pane triggered an alert')
+            : trans.__('Waiting for your approval or input'));
 
-    Notification.emit(
-      `${title}: ${body}`,
-      isError ? 'error' : 'warning',
-      {
-        autoClose: 7000,
-        actions: [
-          {
-            label: trans.__('Jump'),
-            callback: () => {
-              void openOrCreateTerminalWidget(name, 'tab-after');
-            }
+    const toastKind =
+      kind === 'error'
+        ? 'error'
+        : kind === 'needs_attention'
+          ? 'warning'
+          : kind === 'done'
+            ? 'success'
+            : 'info';
+
+    Notification.emit(`${title}: ${body}`, toastKind, {
+      autoClose: 7500,
+      actions: [
+        {
+          label: trans.__('Jump'),
+          callback: () => {
+            tabTitleAlerts?.clearAlert(name);
+            void openOrCreateTerminalWidget(name, 'tab-after');
           }
-        ]
-      }
-    );
+        }
+      ]
+    });
+
+    if (alertConfig.soundEnabled) {
+      void getAlertsModule().then(mod => {
+        mod.playAlertChime(kind);
+      });
+    }
+
+    if (alertConfig.tabFlashEnabled) {
+      void ensureTabTitleAlerts().then(ctrl => {
+        ctrl.markAlert(name, title, body);
+      });
+    }
 
     if (
+      alertConfig.browserNotifyEnabled &&
       typeof window !== 'undefined' &&
       'Notification' in window &&
       window.Notification.permission === 'granted' &&
@@ -669,12 +751,112 @@ function activate(
         const n = new window.Notification(`${title}`, { body });
         n.onclick = () => {
           window.focus();
+          tabTitleAlerts?.clearAlert(name);
           void openOrCreateTerminalWidget(name, 'tab-after');
         };
       } catch {
         // Ignore OS notification errors.
       }
     }
+
+    if (alertConfig.webhookEnabled && alertConfig.webhookUrl) {
+      const widget = findTerminalWidget(name);
+      const snippet =
+        snippetOverride ?? widget?.content.getRecentOutput?.(8) ?? '';
+      void sendAlertWebhook(serviceManager.serverSettings, {
+        event: kind,
+        terminal: name,
+        title,
+        summary: body,
+        snippet
+      });
+    }
+  };
+
+  const openAlertSettings = async (): Promise<void> => {
+    const mod = await getAlertsModule();
+    const latest = await fetchAlertConfig(serviceManager.serverSettings);
+    alertConfig = latest;
+    const updated = await mod.showAlertSettingsDialog(
+      latest,
+      serviceManager.serverSettings,
+      trans,
+      requestBrowserNotifications
+    );
+    if (!updated) {
+      return;
+    }
+    try {
+      alertConfig = await saveAlertConfig(
+        serviceManager.serverSettings,
+        updated
+      );
+      tabTitleAlerts?.setFlashEnabled(alertConfig.tabFlashEnabled);
+      Notification.success(trans.__('Window alert settings saved.'), {
+        autoClose: 2500
+      });
+    } catch (err) {
+      Notification.error(
+        err instanceof Error
+          ? err.message
+          : trans.__('Failed to save alert settings.'),
+        { autoClose: 4500 }
+      );
+    }
+  };
+
+  const configureWatchPane = async (targetName?: string): Promise<void> => {
+    const name =
+      targetName ?? tracker.currentWidget?.content.session.name ?? null;
+    if (!name) {
+      Notification.info(trans.__('Select or open a terminal first.'), {
+        autoClose: 2500
+      });
+      return;
+    }
+    let widget = findTerminalWidget(name);
+    if (!widget) {
+      await openOrCreateTerminalWidget(name, 'tab-after');
+      widget = findTerminalWidget(name);
+    }
+    if (!widget?.content.setWatchConfig) {
+      return;
+    }
+    const mod = await getAlertsModule();
+    const current = widget.content.watchConfig ?? {
+      enabled: false,
+      idleSeconds: 10,
+      keywords: '',
+      oneShot: true
+    };
+    const next = await mod.showWatchPaneDialog(
+      workspaceModel.getDisplayTitle(name),
+      current,
+      trans
+    );
+    if (!next) {
+      return;
+    }
+    widget.content.setWatchConfig(next);
+    if (next.enabled) {
+      Notification.success(
+        trans.__(
+          'Watching "%1" — will alert you when triggered.',
+          workspaceModel.getDisplayTitle(name)
+        ),
+        { autoClose: 3000 }
+      );
+    } else {
+      Notification.info(
+        trans.__(
+          'Stopped watching "%1".',
+          workspaceModel.getDisplayTitle(name)
+        ),
+        { autoClose: 2500 }
+      );
+    }
+    scheduleMinimalTabSync();
+    notifySidebar();
   };
 
   const requestBrowserNotifications = async (): Promise<void> => {
@@ -1073,7 +1255,16 @@ function activate(
 
   serviceManager.terminals.runningChanged.connect((_, models) => {
     void workspaceReady.then(() => {
-      workspaceModel.syncRunning(models.map(model => model.name));
+      const liveNames = models.map(model => model.name);
+      workspaceModel.syncRunning(liveNames);
+      const liveSet = new Set(liveNames);
+      for (const key of Array.from(lastAlertedStamp.keys())) {
+        const termName = key.split(':', 1)[0];
+        if (!liveSet.has(termName)) {
+          lastAlertedStamp.delete(key);
+          tabTitleAlerts?.clearAlert(termName);
+        }
+      }
     });
   });
 
@@ -1738,6 +1929,8 @@ function activate(
       handoffToPane,
       launchRecipe,
       requestBrowserNotifications,
+      openAlertSettings,
+      configureWatchPane,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
         confirmBeforeClose,
@@ -1902,8 +2095,20 @@ function activate(
     });
   };
   notifySettingsChanged = notifySidebar;
-  tracker.currentChanged.connect(notifySidebar);
-  app.shell.currentChanged?.connect(notifySidebar);
+  tracker.currentChanged.connect((_, widget) => {
+    if (widget && !widget.isDisposed) {
+      tabTitleAlerts?.clearAlert(widget.content.session.name);
+    }
+    notifySidebar();
+  });
+  app.shell.currentChanged?.connect((_, change) => {
+    const cur = change?.newValue;
+    if (cur && tracker.has(cur as MainAreaWidget<ITerminal.ITerminal>)) {
+      const termWidget = cur as MainAreaWidget<ITerminal.ITerminal>;
+      tabTitleAlerts?.clearAlert(termWidget.content.session.name);
+    }
+    notifySidebar();
+  });
   app.commands.commandChanged.connect((_, args) => {
     if (args.id === 'application:toggle-zen-mode') {
       syncMinimalTabMode();
@@ -2009,6 +2214,20 @@ function activate(
       await launchRecipe(map[idx] ?? 'agent-trio');
     }
   });
+  commands.addCommand(CommandIDs.configureAlerts, {
+    label: trans.__('Window Alerts & Webhook Settings…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openAlertSettings();
+    }
+  });
+  commands.addCommand(CommandIDs.watchPane, {
+    label: trans.__('Watch Terminal Pane (Idle / Keyword Alert)…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await configureWatchPane();
+    }
+  });
 
   if (palette) {
     const agenticCategory = trans.__('Terminal');
@@ -2018,70 +2237,113 @@ function activate(
       CommandIDs.openGitDiff,
       CommandIDs.emergencyStopAll,
       CommandIDs.handoffContext,
-      CommandIDs.launchRecipe
+      CommandIDs.launchRecipe,
+      CommandIDs.watchPane,
+      CommandIDs.configureAlerts
     ]) {
       palette.addItem({ command: id, category: agenticCategory });
     }
   }
 
-  // Poll live backend terminal telemetry (Agent hook states, cwd, foreground process, git diff).
+  // Apply incoming terminal telemetry snapshot (shared by SSE stream & fallback poll).
   let telemetryBusy = false;
+  let telemetryInitialized = false;
   let lastTelemetryDigest = '';
-  const pollTelemetry = async (): Promise<void> => {
-    if (telemetryBusy || document.hidden || tracker.size === 0) {
+  const applyTelemetrySnapshot = (
+    latest: Record<string, IServerTerminalTelemetry>
+  ): void => {
+    const nextDigest = JSON.stringify(latest);
+    if (nextDigest === lastTelemetryDigest) {
       return;
     }
-    telemetryBusy = true;
-    try {
-      const prevHooks = new Map<string, number>();
-      for (const [k, v] of serverTelemetry.entries()) {
-        if (v.hook) {
-          prevHooks.set(k, v.hook.updatedAt);
-        }
+    lastTelemetryDigest = nextDigest;
+    const prevHooks = new Map<string, number>();
+    for (const [k, v] of serverTelemetry.entries()) {
+      if (v.hook) {
+        prevHooks.set(k, v.hook.updatedAt);
       }
-      const latest = await fetchTerminalTelemetry(
-        serviceManager.serverSettings
-      );
-      const nextDigest = JSON.stringify(latest);
-      if (nextDigest === lastTelemetryDigest) {
-        return;
-      }
-      lastTelemetryDigest = nextDigest;
-      serverTelemetry.clear();
-      for (const [k, v] of Object.entries(latest)) {
-        serverTelemetry.set(k, v);
-        if (
-          v.hook &&
-          (v.hook.state === 'needs_attention' || v.hook.state === 'error') &&
-          prevHooks.get(k) !== v.hook.updatedAt
-        ) {
-          const w = findTerminalWidget(k);
-          if (!w || app.shell.currentWidget !== w) {
-            notifyNeedsAttention(
-              k,
-              v.hook.summary || null,
-              v.hook.state === 'error'
-            );
-          }
-        }
-      }
-      notifySidebar();
-    } catch {
-      // Ignore transient network errors while polling telemetry.
-    } finally {
-      telemetryBusy = false;
     }
+    serverTelemetry.clear();
+    const isInitialLoad = !telemetryInitialized;
+    telemetryInitialized = true;
+    for (const [k, v] of Object.entries(latest)) {
+      serverTelemetry.set(k, v);
+      if (isInitialLoad || !v.hook || prevHooks.get(k) === v.hook.updatedAt) {
+        continue;
+      }
+      const st = v.hook.state;
+      const shouldNotify =
+        st === 'needs_attention' ||
+        st === 'error' ||
+        (st === 'done' && alertConfig.notifyOnDone);
+      if (shouldNotify) {
+        const w = findTerminalWidget(k);
+        const tabInactive =
+          typeof document !== 'undefined' &&
+          (document.hidden || !document.hasFocus());
+        if (!w || app.shell.currentWidget !== w || tabInactive) {
+          triggerWindowAlert(k, st, v.hook.summary || null);
+        }
+      }
+    }
+    notifySidebar();
   };
-  window.setInterval(() => {
-    void pollTelemetry();
-  }, 5000);
 
-  // Bridge CLI `jlab open` / `jlab diff` / `jlab notify` actions straight into the DockPanel.
+  let lastStoreId: string | null = null;
   let lastUiActionId = 0;
   let uiActionInitialized = false;
+  const syncStoreIdentity = (storeId?: string, latestId?: number): void => {
+    if (storeId && lastStoreId && storeId !== lastStoreId) {
+      // Server restarted with a new in-memory AgentWorkspaceStore; reset sequence cursor.
+      lastUiActionId = 0;
+    }
+    if (storeId) {
+      lastStoreId = storeId;
+    }
+    if (typeof latestId === 'number' && latestId < lastUiActionId) {
+      lastUiActionId = 0;
+    }
+  };
+
+  const applyUiAction = async (act: IUiAction): Promise<void> => {
+    if (act.id <= lastUiActionId) {
+      return;
+    }
+    lastUiActionId = act.id;
+    const refWidget =
+      (act.terminal ? findTerminalWidget(act.terminal) : null) ??
+      tracker.currentWidget ??
+      app.shell.currentWidget;
+    if (act.type === 'open' && act.path) {
+      if (commands.hasCommand('docmanager:open')) {
+        void commands.execute('docmanager:open', {
+          path: act.path,
+          options: {
+            mode: act.mode ?? 'split-right',
+            ref: refWidget?.id
+          }
+        });
+      }
+    } else if (act.type === 'diff') {
+      const { VisualDiffWidget } = await import('./diffviewer');
+      const diffWidget = new VisualDiffWidget(
+        act.cwd ?? '',
+        serviceManager.serverSettings,
+        translator
+      );
+      app.shell.add(diffWidget, 'main', {
+        mode: act.mode ?? 'split-right',
+        ref: refWidget?.id
+      });
+      app.shell.activateById(diffWidget.id);
+    } else if (act.type === 'notify' && act.terminal) {
+      triggerWindowAlert(act.terminal, 'notify', act.message ?? null);
+    }
+  };
+
   let uiActionBusy = false;
-  const pollUiActions = async (): Promise<void> => {
-    if (uiActionBusy || document.hidden) {
+  const catchUpUiActions = async (): Promise<void> => {
+    if (uiActionBusy) {
       return;
     }
     uiActionBusy = true;
@@ -2090,52 +2352,95 @@ function activate(
         serviceManager.serverSettings,
         lastUiActionId
       );
+      syncStoreIdentity(res.storeId, res.latestId);
       if (!uiActionInitialized) {
         uiActionInitialized = true;
         lastUiActionId = res.latestId;
         return;
       }
-      lastUiActionId = Math.max(lastUiActionId, res.latestId);
       for (const act of res.actions) {
-        const refWidget =
-          (act.terminal ? findTerminalWidget(act.terminal) : null) ??
-          tracker.currentWidget ??
-          app.shell.currentWidget;
-        if (act.type === 'open' && act.path) {
-          if (commands.hasCommand('docmanager:open')) {
-            void commands.execute('docmanager:open', {
-              path: act.path,
-              options: {
-                mode: act.mode ?? 'split-right',
-                ref: refWidget?.id
-              }
-            });
-          }
-        } else if (act.type === 'diff') {
-          const { VisualDiffWidget } = await import('./diffviewer');
-          const diffWidget = new VisualDiffWidget(
-            act.cwd ?? '',
-            serviceManager.serverSettings,
-            translator
-          );
-          app.shell.add(diffWidget, 'main', {
-            mode: act.mode ?? 'split-right',
-            ref: refWidget?.id
-          });
-          app.shell.activateById(diffWidget.id);
-        } else if (act.type === 'notify' && act.terminal) {
-          notifyNeedsAttention(act.terminal, act.message ?? null, false);
-        }
+        await applyUiAction(act);
       }
+      lastUiActionId = Math.max(lastUiActionId, res.latestId);
     } catch {
       // Ignore transient polling errors.
     } finally {
       uiActionBusy = false;
     }
   };
-  window.setInterval(() => {
+
+  // Prefer a single authenticated streaming fetch SSE connection (`/lab/api/agent-events`);
+  // keep REST polling as a standby fallback when SSE is unavailable or disconnected.
+  const disposeSse = connectAgentEventsStream(serviceManager.serverSettings, {
+    onOpen: reconnected => {
+      if (reconnected && uiActionInitialized) {
+        // Replay any UI actions that arrived while the SSE stream was reconnecting.
+        void catchUpUiActions();
+      }
+    },
+    onTelemetry: terminals => {
+      applyTelemetrySnapshot(terminals);
+    },
+    onUiActionInit: payload => {
+      syncStoreIdentity(payload.storeId, payload.latestId);
+      if (!uiActionInitialized) {
+        uiActionInitialized = true;
+        lastUiActionId = payload.latestId;
+      } else if (payload.latestId > lastUiActionId) {
+        void catchUpUiActions();
+      }
+    },
+    onUiAction: act => {
+      uiActionInitialized = true;
+      void applyUiAction(act);
+    }
+  });
+
+  // Standby fallback polling (only active when SSE is unavailable/disconnected).
+  const pollTelemetry = async (): Promise<void> => {
+    if (
+      isAgentEventsConnected() ||
+      telemetryBusy ||
+      document.hidden ||
+      tracker.size === 0
+    ) {
+      return;
+    }
+    telemetryBusy = true;
+    try {
+      const latest = await fetchTerminalTelemetry(
+        serviceManager.serverSettings
+      );
+      applyTelemetrySnapshot(latest);
+    } catch {
+      // Ignore transient network errors while polling telemetry.
+    } finally {
+      telemetryBusy = false;
+    }
+  };
+  const telemetryInterval = window.setInterval(() => {
+    void pollTelemetry();
+  }, 5000);
+
+  const pollUiActions = async (): Promise<void> => {
+    if (isAgentEventsConnected() || document.hidden) {
+      return;
+    }
+    await catchUpUiActions();
+  };
+  const uiActionsInterval = window.setInterval(() => {
     void pollUiActions();
-  }, 2000);
+  }, 3000);
+
+  const cleanupBackgroundStreams = (): void => {
+    disposeSse();
+    tabTitleAlerts?.dispose();
+    tabTitleAlerts = null;
+    window.clearInterval(telemetryInterval);
+    window.clearInterval(uiActionsInterval);
+    window.removeEventListener('beforeunload', cleanupBackgroundStreams);
+  };
+  window.addEventListener('beforeunload', cleanupBackgroundStreams);
 
   // iTerm2 + tmux conflict-free split pane keyboard shortcuts when a terminal is focused.
   const isMac =
@@ -2293,17 +2598,39 @@ function activate(
     });
 
     // React to zero-config Agent semantic state transitions (BEL/OSC/stdout)
+    let prevWidgetAgentState: ITerminal.AgentState =
+      widget.content.agentState ?? 'idle';
     widget.content.agentStateChanged?.connect((_sender, change) => {
+      const prevState = prevWidgetAgentState;
+      prevWidgetAgentState = change.state;
+      const tabInactive =
+        typeof document !== 'undefined' &&
+        (document.hidden || !document.hasFocus());
+      const paneNotFocused = app.shell.currentWidget !== widget || tabInactive;
       if (
         (change.state === 'needs_attention' || change.state === 'error') &&
-        app.shell.currentWidget !== widget
+        paneNotFocused
       ) {
-        notifyNeedsAttention(
-          name,
-          change.summary,
-          change.state === 'error'
-        );
+        triggerWindowAlert(name, change.state, change.summary);
+      } else if (
+        change.state === 'done' &&
+        prevState === 'running' &&
+        alertConfig.notifyOnDone &&
+        paneNotFocused
+      ) {
+        triggerWindowAlert(name, 'done', change.summary);
       }
+      notifySidebar();
+    });
+
+    // React to per-pane Watch Mode triggers (idle completion or keyword/regex match)
+    widget.content.watchChanged?.connect(() => {
+      scheduleMinimalTabSync();
+      notifySidebar();
+    });
+    widget.content.watchTriggered?.connect((_sender, trigger) => {
+      triggerWindowAlert(name, 'watch', trigger.summary, trigger.snippet);
+      scheduleMinimalTabSync();
       notifySidebar();
     });
 
@@ -2334,10 +2661,14 @@ function activate(
         onOpenDiff: () => {
           void openGitDiffForTerminal(name);
         },
+        onWatchPane: () => {
+          void configureWatchPane(name);
+        },
         onUploadImage: () => {
           widget.content.pickAndAttachImages?.();
         },
         onClearAttention: () => {
+          tabTitleAlerts?.clearAlert(name);
           widget.content.clearAgentAttention?.();
           void postTerminalStatus(
             serviceManager.serverSettings,
@@ -2888,6 +3219,14 @@ function addCommands(
         term.title.label = customTitle ?? initialTitle ?? '...';
 
         const main = new MainAreaWidget({ content: term, reveal: term.ready });
+        // Always release the frontend WebSocket TerminalConnection when this
+        // pane widget is closed/hidden (`shutdownOnClose: false` keeps the
+        // backend PTY alive, while `session.dispose()` prevents leaked sockets).
+        main.disposed.connect(() => {
+          if (!session.isDisposed && !term.getOption('shutdownOnClose')) {
+            session.dispose();
+          }
+        });
         if (mode && mode !== 'tab-after') {
           splitHelpers.ensureUnzoomed();
         }
@@ -3779,6 +4118,7 @@ class ArcTerminalHeader extends Widget {
       onToggleSync: () => void;
       isSynced: () => boolean;
       onOpenDiff: () => void;
+      onWatchPane: () => void;
       onUploadImage: () => void;
       onClearAttention: () => void;
       onRename: () => void;
@@ -3939,6 +4279,15 @@ class ArcTerminalHeader extends Widget {
     });
     this.node.appendChild(this._syncBtn);
 
+    // Watch Mode Bell (idle completion / keyword alert for any terminal pane)
+    this._watchBtn = makeIconBtn(
+      'M8 2a4 4 0 0 0-4 4v2.6L2.8 11h10.4L12 8.6V6a4 4 0 0 0-4-4Z|M6.4 12.6a1.7 1.7 0 0 0 3.2 0',
+      this._trans.__('Watch Pane (alert on output stop or keyword)'),
+      () => this._callbacks.onWatchPane(),
+      'jp-Terminal-arcHeaderWatchBtn'
+    );
+    this.node.appendChild(this._watchBtn);
+
     // Upload Image over HTTP (works on remote servers without SSH / xclip / HTTPS)
     this._imageBtn = makeIconBtn(
       'R:2,3,12,10,1.6|M2.5 11.2l3.1-3.2 2.4 2.4 2.2-2.2 3.3 3|M5.6 6.2h.01',
@@ -4076,6 +4425,17 @@ class ArcTerminalHeader extends Widget {
     const synced = this._callbacks.isSynced();
     this._syncBtn.style.display = synced ? 'inline-flex' : 'none';
 
+    const watching = Boolean(agent?.isWatching);
+    this._watchBtn.classList.toggle('jp-mod-watching', watching);
+    const watchTitle = watching
+      ? this._trans.__(
+          'Watching (%1) — click to edit or stop',
+          agent?.watchLabel || this._trans.__('active')
+        )
+      : this._trans.__('Watch Pane (alert when output stops or matches keyword)');
+    this._watchBtn.title = watchTitle;
+    this._watchBtn.setAttribute('aria-label', watchTitle);
+
     this._zoomBtn.style.display = effectiveState.showZoomBtn
       ? 'inline-flex'
       : 'none';
@@ -4097,6 +4457,7 @@ class ArcTerminalHeader extends Widget {
     onToggleSync: () => void;
     isSynced: () => boolean;
     onOpenDiff: () => void;
+    onWatchPane: () => void;
     onUploadImage: () => void;
     onClearAttention: () => void;
     onRename: () => void;
@@ -4118,6 +4479,7 @@ class ArcTerminalHeader extends Widget {
   private _gitBtn: HTMLButtonElement;
   private _agentBtn: HTMLButtonElement;
   private _syncBtn: HTMLButtonElement;
+  private _watchBtn: HTMLButtonElement;
   private _imageBtn: HTMLButtonElement;
   private _splitRightBtn: HTMLButtonElement;
   private _splitDownBtn: HTMLButtonElement;

@@ -122,13 +122,13 @@ The single `.whl` ships pre-compiled **macOS Apple Silicon (`darwin-arm64`)** an
 ### Fresh Install (Recommended: `uv`)
 ```bash
 uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.2.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
 ### Drop-in Upgrade on an Existing JupyterLab Setup
 ```bash
-uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.2.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab
 ```
 *(No `uv`? Just swap `uv pip` for `pip`.)*

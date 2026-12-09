@@ -66,6 +66,9 @@ from .handlers.error_handler import ErrorHandler
 from .handlers.extension_manager_handler import ExtensionHandler, extensions_handler_path
 from .handlers.plugin_manager_handler import PluginHandler, plugins_handler_path
 from .handlers.agent_workspace_handler import (
+    AgentEventsSSEHandler,
+    AlertConfigHandler,
+    AlertWebhookHandler,
     GitDiffHandler,
     GitWorktreeHandler,
     SystemStatsHandler,
@@ -73,6 +76,10 @@ from .handlers.agent_workspace_handler import (
     TerminalStatusHandler,
     TerminalWorkspaceStateHandler,
     UiActionHandler,
+    agent_events_path,
+    alert_config_path,
+    alert_webhook_path,
+    close_agent_sse_streams,
     enhance_terminal_manager,
     git_diff_path,
     git_worktree_path,
@@ -868,11 +875,14 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         page_config.update(get_static_page_config(logger=self.log, level="all"))
         page_config["rustPtyAvailable"] = rust_pty_active
 
-        # Hide rarely used Extension Manager and Table of Contents sidebars via
-        # page_config_hook (which runs after LabHandler merges disk page_config).
+        # Hide rarely used sidebars (Table of Contents, Extension Manager,
+        # Debugger, and Property Inspector) via page_config_hook so the
+        # terminal workspace stays clean and uncluttered by default.
         default_disabled = (
             "@jupyterlab/toc-extension:tracker",
             "@jupyterlab/extensionmanager-extension:plugin",
+            "@jupyterlab/debugger-extension",
+            "@jupyterlab/application-extension:property-inspector",
         )
         prev_hook = self.serverapp.web_app.settings.get("page_config_hook")
 
@@ -939,6 +949,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((ui_action_path, UiActionHandler))
         handlers.append((terminal_history_path, TerminalHistoryHandler))
         handlers.append((terminal_workspace_path, TerminalWorkspaceStateHandler))
+        handlers.append((agent_events_path, AgentEventsSSEHandler))
+        handlers.append((alert_config_path, AlertConfigHandler))
+        handlers.append((alert_webhook_path, AlertWebhookHandler))
         handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
 
         errored = False
@@ -1091,6 +1104,12 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         # Extend Server handlers with jupyterlab handlers.
         self.handlers.extend(handlers)
         super().initialize_handlers()
+
+    async def stop_extension(self):
+        """Close active SSE streams promptly on server shutdown."""
+        if self.serverapp is not None and getattr(self.serverapp, "web_app", None) is not None:
+            close_agent_sse_streams(self.serverapp.web_app.settings)
+        await super().stop_extension()
 
     def initialize(self, argv: Sequence[str] | None = None):
         """Subclass because the ExtensionApp.initialize() method does not take arguments"""

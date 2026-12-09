@@ -149,11 +149,12 @@ export async function fetchGitDiff(
 export async function fetchUiActions(
   settings: ServerConnection.ISettings,
   since: number
-): Promise<{ latestId: number; actions: IUiAction[] }> {
-  return requestJson<{ latestId: number; actions: IUiAction[] }>(
-    settings,
-    `lab/api/ui-action?since=${since}`
-  );
+): Promise<{ storeId?: string; latestId: number; actions: IUiAction[] }> {
+  return requestJson<{
+    storeId?: string;
+    latestId: number;
+    actions: IUiAction[];
+  }>(settings, `lab/api/ui-action?since=${since}`);
 }
 
 export async function fetchSharedTerminalWorkspace(
@@ -174,4 +175,295 @@ export async function saveSharedTerminalWorkspace(
     method: 'PUT',
     body: JSON.stringify({ state })
   });
+}
+
+let latestSystemStats: unknown = null;
+let agentEventsConnected = false;
+
+export function getLatestSystemStats(): unknown {
+  return latestSystemStats;
+}
+
+export function isAgentEventsConnected(): boolean {
+  return agentEventsConnected;
+}
+
+function setAgentEventsConnected(connected: boolean): void {
+  if (agentEventsConnected === connected) {
+    return;
+  }
+  agentEventsConnected = connected;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('orbitterm:sse-status', { detail: { connected } })
+    );
+  }
+}
+
+export function publishSystemStats(stats: unknown): void {
+  latestSystemStats = stats;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('orbitterm:system-stats', { detail: stats })
+    );
+  }
+}
+
+export interface IAgentEventsHandlers {
+  onOpen?: (reconnected: boolean) => void;
+  onTelemetry?: (terminals: Record<string, IServerTerminalTelemetry>) => void;
+  onUiActionInit?: (payload: { storeId?: string; latestId: number }) => void;
+  onUiAction?: (action: IUiAction) => void;
+  onStats?: (stats: unknown) => void;
+}
+
+/**
+ * Subscribe to `/lab/api/agent-events` using authenticated streaming `fetch`
+ * (`ServerConnection.makeRequest`) so token auth works even when cookies are
+ * unavailable or `appendToken` is false. Returns a cleanup function.
+ */
+export function connectAgentEventsStream(
+  settings: ServerConnection.ISettings,
+  handlers: IAgentEventsHandlers
+): () => void {
+  let disposed = false;
+  let controller: AbortController | null = null;
+  let retryTimer: number | null = null;
+  let retryDelayMs = 1000;
+  let everConnected = false;
+
+  const dispatchFrame = (eventName: string, dataStr: string): void => {
+    if (!dataStr) {
+      return;
+    }
+    try {
+      if (eventName === 'telemetry') {
+        const parsed = JSON.parse(dataStr) as {
+          terminals?: Record<string, IServerTerminalTelemetry>;
+        };
+        if (parsed.terminals) {
+          handlers.onTelemetry?.(parsed.terminals);
+        }
+      } else if (eventName === 'ui_action_init') {
+        const parsed = JSON.parse(dataStr) as {
+          storeId?: string;
+          latestId?: number;
+        };
+        if (typeof parsed.latestId === 'number') {
+          handlers.onUiActionInit?.({
+            storeId: parsed.storeId,
+            latestId: parsed.latestId
+          });
+        }
+      } else if (eventName === 'ui_action') {
+        const parsed = JSON.parse(dataStr) as IUiAction;
+        handlers.onUiAction?.(parsed);
+      } else if (eventName === 'stats') {
+        const parsed = JSON.parse(dataStr) as unknown;
+        publishSystemStats(parsed);
+        handlers.onStats?.(parsed);
+      }
+    } catch {
+      // Ignore malformed SSE frames.
+    }
+  };
+
+  const scheduleReconnect = (): void => {
+    if (disposed || typeof window === 'undefined') {
+      return;
+    }
+    const delay = retryDelayMs;
+    retryDelayMs = Math.min(15000, retryDelayMs * 2);
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      void start();
+    }, delay);
+  };
+
+  const start = async (): Promise<void> => {
+    if (disposed) {
+      return;
+    }
+    controller = new AbortController();
+    const url = URLExt.join(settings.baseUrl, 'lab/api/agent-events');
+    try {
+      const response = await ServerConnection.makeRequest(
+        url,
+        {
+          method: 'GET',
+          headers: { Accept: 'text/event-stream' },
+          signal: controller.signal
+        },
+        settings
+      );
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        // Auth rejected or endpoint unavailable: stay cleanly on fallback polling.
+        setAgentEventsConnected(false);
+        return;
+      }
+      if (!response.ok || !response.body) {
+        setAgentEventsConnected(false);
+        scheduleReconnect();
+        return;
+      }
+
+      const wasConnected = everConnected;
+      everConnected = true;
+      retryDelayMs = 1000;
+      setAgentEventsConnected(true);
+      handlers.onOpen?.(wasConnected);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let currentEvent = 'message';
+      let currentDataLines: string[] = [];
+
+      while (!disposed) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIdx = buffer.indexOf('\n');
+        while (newlineIdx !== -1) {
+          let line = buffer.slice(0, newlineIdx);
+          buffer = buffer.slice(newlineIdx + 1);
+          if (line.endsWith('\r')) {
+            line = line.slice(0, -1);
+          }
+          if (line === '') {
+            if (currentDataLines.length > 0) {
+              dispatchFrame(currentEvent, currentDataLines.join('\n'));
+            }
+            currentEvent = 'message';
+            currentDataLines = [];
+          } else if (line.startsWith(':')) {
+            // Comment keepalive line.
+          } else if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            const raw = line.slice(5);
+            currentDataLines.push(raw.startsWith(' ') ? raw.slice(1) : raw);
+          }
+          newlineIdx = buffer.indexOf('\n');
+        }
+      }
+    } catch {
+      // Aborted or transient network disconnect.
+    } finally {
+      controller = null;
+      setAgentEventsConnected(false);
+    }
+    if (!disposed) {
+      scheduleReconnect();
+    }
+  };
+
+  void start();
+
+  return () => {
+    disposed = true;
+    if (retryTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (controller) {
+      controller.abort();
+      controller = null;
+    }
+    setAgentEventsConnected(false);
+  };
+}
+
+export type AlertWebhookType = 'auto' | 'feishu' | 'wecom' | 'slack' | 'generic';
+
+export interface IAlertConfig {
+  soundEnabled: boolean;
+  tabFlashEnabled: boolean;
+  notifyOnDone: boolean;
+  browserNotifyEnabled: boolean;
+  webhookEnabled: boolean;
+  webhookUrl: string;
+  webhookType: AlertWebhookType;
+  webhookSecret: string;
+}
+
+export const DEFAULT_ALERT_CONFIG: IAlertConfig = {
+  soundEnabled: true,
+  tabFlashEnabled: true,
+  notifyOnDone: true,
+  browserNotifyEnabled: true,
+  webhookEnabled: false,
+  webhookUrl: '',
+  webhookType: 'auto',
+  webhookSecret: ''
+};
+
+export interface IAlertWebhookResult {
+  ok: boolean;
+  status?: number;
+  provider?: string;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
+}
+
+export async function fetchAlertConfig(
+  settings: ServerConnection.ISettings
+): Promise<IAlertConfig> {
+  try {
+    const data = await requestJson<Partial<IAlertConfig>>(
+      settings,
+      'lab/api/alert-config'
+    );
+    return { ...DEFAULT_ALERT_CONFIG, ...data };
+  } catch {
+    return { ...DEFAULT_ALERT_CONFIG };
+  }
+}
+
+export async function saveAlertConfig(
+  settings: ServerConnection.ISettings,
+  config: IAlertConfig
+): Promise<IAlertConfig> {
+  const data = await requestJson<Partial<IAlertConfig>>(
+    settings,
+    'lab/api/alert-config',
+    {
+      method: 'PUT',
+      body: JSON.stringify(config)
+    }
+  );
+  return { ...DEFAULT_ALERT_CONFIG, ...data };
+}
+
+export async function sendAlertWebhook(
+  settings: ServerConnection.ISettings,
+  payload: {
+    event: 'needs_attention' | 'done' | 'error' | 'watch' | 'notify' | 'test';
+    terminal: string;
+    title: string;
+    summary: string;
+    snippet?: string;
+    overrideUrl?: string;
+    overrideType?: AlertWebhookType;
+    overrideSecret?: string;
+  }
+): Promise<IAlertWebhookResult> {
+  try {
+    return await requestJson<IAlertWebhookResult>(
+      settings,
+      'lab/api/alert-webhook',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
 }

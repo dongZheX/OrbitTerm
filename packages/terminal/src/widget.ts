@@ -155,7 +155,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
           break;
       }
     };
-    session.messageReceived.connect(bufferMessage);
+    session.messageReceived.connect(bufferMessage, this);
     session.disposed.connect(() => {
       this._stopKeepAlive();
       if (this.getOption('closeOnExit')) {
@@ -170,6 +170,13 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     // Create the xterm.
     Private.createTerminal(xtermOptions, setHoveredLink)
       .then(([term, fitAddon, searchAddon]) => {
+        session.messageReceived.disconnect(bufferMessage, this);
+        if (this.isDisposed) {
+          buffer = '';
+          term.dispose();
+          this._ready.resolve();
+          return;
+        }
         this._term = term;
         this._fitAddon = fitAddon;
         this._searchAddon = searchAddon;
@@ -182,8 +189,8 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
         if (buffer) {
           this._term.write(buffer);
+          buffer = '';
         }
-        session.messageReceived.disconnect(bufferMessage);
         session.messageReceived.connect(this._onMessage, this);
 
         if (session.connectionStatus === 'connected') {
@@ -309,8 +316,13 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         this._term.options.minimumContrastRatio = value as number | undefined;
         break;
       case 'renderer':
+        this._webglContextLost = false;
         if (this._termOpened) {
-          this._applyRenderer(value as ITerminal.Renderer);
+          if (this.isVisible) {
+            this._applyRenderer(value as ITerminal.Renderer);
+          } else {
+            this._disposeWebglRenderer();
+          }
         }
         break;
       case 'keepAliveInterval':
@@ -333,8 +345,14 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
    * Dispose of the resources held by the terminal widget.
    */
   dispose(): void {
+    if (this.isDisposed) {
+      return;
+    }
     this._stopKeepAlive();
     this._clearAgentSilenceTimer();
+    this._clearWatchIdleTimer();
+    this._watchTail = '';
+    this._watchMatchers = [];
     if (this._titleChangeTimer !== null) {
       window.clearTimeout(this._titleChangeTimer);
       this._titleChangeTimer = null;
@@ -343,10 +361,23 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       window.clearTimeout(this._resizeSendTimer);
       this._resizeSendTimer = null;
     }
-    this._flushPendingOutput();
+    if (this._escapeResetTimer !== null) {
+      window.clearTimeout(this._escapeResetTimer);
+      this._escapeResetTimer = null;
+    }
+    this._clearPendingOutput();
     this._detachRecoveryListeners();
+    this._detachMobileViewportListener();
     this._clearImageToast();
     this._hideDropOverlay();
+    this._connectionBanner?.remove();
+    this._connectionBanner = null;
+    this._mobileBar?.remove();
+    this._mobileBar = null;
+    this._mobileCtrlBtn = null;
+    this._mobileLockBtn = null;
+    this._imageFileInput?.remove();
+    this._imageFileInput = null;
     this._disposeWebglRenderer();
     if (!this.session.isDisposed) {
       if (this.getOption('shutdownOnClose')) {
@@ -355,9 +386,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         });
       }
     }
-    void this.ready.then(() => {
+    if (this._isReady && this._term) {
       this._term.dispose();
-    });
+    }
     super.dispose();
   }
 
@@ -504,6 +535,52 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
+   * Current per-pane Watch mode configuration.
+   */
+  get watchConfig(): ITerminal.IWatchConfig {
+    return { ...this._watchConfig };
+  }
+
+  /**
+   * Signal emitted when per-pane Watch mode configuration changes.
+   */
+  get watchChanged(): ISignal<this, ITerminal.IWatchConfig> {
+    return this._watchChanged;
+  }
+
+  /**
+   * Signal emitted when a Watch rule triggers.
+   */
+  get watchTriggered(): ISignal<this, ITerminal.IWatchTrigger> {
+    return this._watchTriggered;
+  }
+
+  /**
+   * Configure or disable per-pane Watch mode.
+   */
+  setWatchConfig(config: ITerminal.IWatchConfig): void {
+    if (this.isDisposed) {
+      return;
+    }
+    const idleSeconds = Number.isFinite(config.idleSeconds)
+      ? Math.max(0, Math.min(3600, Math.round(config.idleSeconds)))
+      : 0;
+    const keywords = (config.keywords ?? '').trim();
+    const enabled = Boolean(config.enabled) && (idleSeconds > 0 || keywords.length > 0);
+    this._watchConfig = {
+      enabled,
+      idleSeconds,
+      keywords,
+      oneShot: config.oneShot !== false
+    };
+    this._clearWatchIdleTimer();
+    this._watchTail = '';
+    this._watchLastKeywordFireAt = 0;
+    this._watchMatchers = enabled ? this._compileWatchMatchers(keywords) : [];
+    this._watchChanged.emit({ ...this._watchConfig });
+  }
+
+  /**
    * Clear transient attention/done badges once the user focuses the pane.
    */
   clearAgentAttention(): void {
@@ -523,6 +600,21 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     if (!this._isReady || !this._term) {
       return '';
     }
+    let pendingTailText = '';
+    if (this._pendingBinaryBytes > 0 || this._pendingOutput.length > 0) {
+      // Snapshot plain text of any still-queued bytes before flushing, because
+      // xterm's `write()` parses asynchronously on the next tick.
+      const parts: string[] = [];
+      for (const chunk of this._pendingBinaryChunks) {
+        parts.push(this._agentTextDecoder.decode(chunk, { stream: true }));
+      }
+      parts.push(this._agentTextDecoder.decode());
+      if (this._pendingOutput) {
+        parts.push(this._pendingOutput);
+      }
+      pendingTailText = this._stripAnsi(parts.join('')).replace(/\r/g, '\n');
+      this._flushAllPendingOutput();
+    }
     const buf = this._term.buffer.active;
     const end = buf.length;
     const start = Math.max(0, end - maxLines);
@@ -533,10 +625,15 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         lines.push(line.translateToString(true));
       }
     }
+    if (pendingTailText.trim().length > 0) {
+      for (const ln of pendingTailText.split('\n')) {
+        lines.push(ln.replace(/\s+$/, ''));
+      }
+    }
     while (lines.length > 0 && lines[lines.length - 1].trim() === '') {
       lines.pop();
     }
-    return lines.join('\n');
+    return lines.slice(-maxLines).join('\n');
   }
 
   /**
@@ -601,13 +698,37 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this._hoveredLink = null;
     this._clearEscapeResetTimer();
     this._escapePressedOnce = false;
+    if (this._outputFlushFrame !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this._outputFlushFrame);
+      this._outputFlushFrame = null;
+    }
+    this._scheduleWebglRelease();
   }
 
   /**
    * Set the size of the terminal when shown if dirty.
    */
   protected onAfterShow(msg: Message): void {
+    this._clearWebglReleaseTimer();
+    if (this._termOpened && !this._webglAddon && !this._webglContextLost) {
+      this._applyRenderer(this._options.renderer ?? 'auto');
+    }
+    if (this._pendingBinaryBytes > 0 || this._pendingOutput.length > 0) {
+      this._flushPendingOutput();
+    }
     this.update();
+  }
+
+  /**
+   * Pause active GPU WebGL context after a short grace period when hidden so
+   * multi-pane sessions never exhaust the browser's WebGL context quota.
+   */
+  protected onAfterHide(msg: Message): void {
+    if (this._outputFlushFrame !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this._outputFlushFrame);
+      this._outputFlushFrame = null;
+    }
+    this._scheduleWebglRelease();
   }
 
   /**
@@ -947,14 +1068,20 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         if (msg.binaryContent && msg.binaryContent.byteLength > 0) {
           this._enqueueBinaryOutput(msg.binaryContent);
           this._observeBinaryStdoutForAgentState(msg.binaryContent);
+          if (this._watchConfig.enabled) {
+            this._observeWatchBinary(msg.binaryContent);
+          }
         } else if (msg.content) {
           const chunk = msg.content[0] as string;
           this._enqueueOutput(chunk);
           this._observeStdoutForAgentState(chunk);
+          if (this._watchConfig.enabled) {
+            this._observeWatchString(chunk);
+          }
         }
         break;
       case 'disconnect':
-        this._flushPendingOutput();
+        this._flushAllPendingOutput();
         this._term.write('\r\n\r\n[Finished… Term Session]\r\n');
         break;
       default:
@@ -975,11 +1102,50 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
     this._pendingBinaryChunks.push(chunk);
     this._pendingBinaryBytes += chunk.byteLength;
+
+    // While the pane is hidden in a background tab, buffer bounded output
+    // without running 60 FPS xterm VT parsing/layout on the main thread.
+    if (this._termOpened && !this.isVisible) {
+      this._trimHiddenBinaryBuffer();
+      return;
+    }
+
     if (this._outputFlushFrame === null) {
       this._outputFlushFrame = window.requestAnimationFrame(() => {
         this._outputFlushFrame = null;
         this._flushPendingOutput();
       });
+    }
+  }
+
+  private _trimHiddenBinaryBuffer(): void {
+    const maxHiddenBytes = 512 * 1024;
+    let droppedAny = false;
+    while (
+      this._pendingBinaryBytes > maxHiddenBytes &&
+      this._pendingBinaryChunks.length > 1
+    ) {
+      const dropped = this._pendingBinaryChunks.shift();
+      if (dropped) {
+        droppedAny = true;
+        this._pendingBinaryBytes = Math.max(
+          0,
+          this._pendingBinaryBytes - dropped.byteLength
+        );
+      }
+    }
+    if (
+      this._pendingBinaryBytes > maxHiddenBytes &&
+      this._pendingBinaryChunks.length === 1
+    ) {
+      const only = this._pendingBinaryChunks[0];
+      const trimmed = only.subarray(only.byteLength - maxHiddenBytes);
+      this._pendingBinaryChunks[0] = trimmed;
+      this._pendingBinaryBytes = trimmed.byteLength;
+      droppedAny = true;
+    }
+    if (droppedAny) {
+      this._hiddenOutputDropped = true;
     }
   }
 
@@ -995,11 +1161,148 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     this._pendingOutput += chunk;
+    if (this._termOpened && !this.isVisible) {
+      const maxHiddenChars = 512 * 1024;
+      if (this._pendingOutput.length > maxHiddenChars) {
+        this._pendingOutput = this._pendingOutput.slice(-maxHiddenChars);
+        this._hiddenOutputDropped = true;
+      }
+      return;
+    }
     if (this._outputFlushFrame === null) {
       this._outputFlushFrame = window.requestAnimationFrame(() => {
         this._outputFlushFrame = null;
         this._flushPendingOutput();
       });
+    }
+  }
+
+  private _clearPendingOutput(): void {
+    if (this._outputFlushFrame !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this._outputFlushFrame);
+      this._outputFlushFrame = null;
+    }
+    this._pendingOutput = '';
+    this._pendingBinaryChunks.length = 0;
+    this._pendingBinaryBytes = 0;
+    this._hiddenOutputDropped = false;
+  }
+
+  /**
+   * Align a trimmed byte slice past leading UTF-8 continuation bytes and
+   * any partial escape sequence so xterm never renders garbled fragments.
+   */
+  private _alignTrimmedBinaryHead(bytes: Uint8Array): Uint8Array {
+    let start = 0;
+    // Skip UTF-8 continuation bytes (10xxxxxx).
+    while (start < bytes.byteLength && (bytes[start] & 0xc0) === 0x80) {
+      start += 1;
+    }
+    // If the trimmed head does not start with ESC or newline, skip up to the
+    // first newline (within 256 bytes) to avoid dangling escape parameter text.
+    if (start < bytes.byteLength && bytes[start] !== 0x1b && bytes[start] !== 0x0a) {
+      const scanEnd = Math.min(bytes.byteLength, start + 256);
+      for (let i = start; i < scanEnd; i++) {
+        if (bytes[i] === 0x0a) {
+          start = i + 1;
+          break;
+        }
+      }
+    }
+    return start > 0 ? bytes.subarray(start) : bytes;
+  }
+
+  private _alignTrimmedStringHead(text: string): string {
+    let start = 0;
+    // Skip orphaned UTF-16 low surrogate.
+    if (start < text.length) {
+      const code = text.charCodeAt(start);
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        start += 1;
+      }
+    }
+    if (start < text.length && text[start] !== '\x1b' && text[start] !== '\n') {
+      const nl = text.indexOf('\n', start);
+      if (nl !== -1 && nl - start < 256) {
+        start = nl + 1;
+      }
+    }
+    return start > 0 ? text.slice(start) : text;
+  }
+
+  private _prepareAfterHiddenDrop(): void {
+    if (!this._hiddenOutputDropped) {
+      return;
+    }
+    this._hiddenOutputDropped = false;
+    // CAN (0x18) returns xterm's VT parser from any OSC/DCS/CSI state to GROUND.
+    this._term.write('\x18\x1b[0m');
+    if (this._pendingBinaryChunks.length > 0) {
+      const head = this._pendingBinaryChunks[0];
+      const aligned = this._alignTrimmedBinaryHead(head);
+      this._pendingBinaryBytes = Math.max(
+        0,
+        this._pendingBinaryBytes - (head.byteLength - aligned.byteLength)
+      );
+      if (aligned.byteLength === 0) {
+        this._pendingBinaryChunks.shift();
+      } else {
+        this._pendingBinaryChunks[0] = aligned;
+      }
+    }
+    if (this._pendingOutput) {
+      this._pendingOutput = this._alignTrimmedStringHead(this._pendingOutput);
+    }
+  }
+
+  private _flushAllPendingOutput(onParsed?: () => void): void {
+    if (this._outputFlushFrame !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this._outputFlushFrame);
+      this._outputFlushFrame = null;
+    }
+    if (this.isDisposed || !this._isReady) {
+      this._clearPendingOutput();
+      return;
+    }
+
+    this._prepareAfterHiddenDrop();
+
+    const hasBinary = this._pendingBinaryBytes > 0;
+    const hasText = this._pendingOutput.length > 0;
+    if (!hasBinary && !hasText) {
+      onParsed?.();
+      return;
+    }
+
+    if (hasBinary) {
+      let payload: Uint8Array;
+      if (this._pendingBinaryChunks.length === 1) {
+        payload = this._pendingBinaryChunks[0];
+      } else {
+        payload = new Uint8Array(this._pendingBinaryBytes);
+        let offset = 0;
+        for (const chunk of this._pendingBinaryChunks) {
+          payload.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      }
+      this._pendingBinaryChunks.length = 0;
+      this._pendingBinaryBytes = 0;
+      if (!hasText && onParsed) {
+        this._term.write(payload, onParsed);
+      } else {
+        this._term.write(payload);
+      }
+    }
+
+    if (hasText) {
+      const data = this._pendingOutput;
+      this._pendingOutput = '';
+      if (onParsed) {
+        this._term.write(data, onParsed);
+      } else {
+        this._term.write(data);
+      }
     }
   }
 
@@ -1009,11 +1312,11 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       this._outputFlushFrame = null;
     }
     if (this.isDisposed || !this._isReady) {
-      this._pendingOutput = '';
-      this._pendingBinaryChunks.length = 0;
-      this._pendingBinaryBytes = 0;
+      this._clearPendingOutput();
       return;
     }
+
+    this._prepareAfterHiddenDrop();
 
     let needMoreFrames = false;
 
@@ -1077,6 +1380,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
     if (
       needMoreFrames &&
+      (!this._termOpened || this.isVisible) &&
       typeof window !== 'undefined' &&
       typeof window.requestAnimationFrame === 'function'
     ) {
@@ -1398,6 +1702,34 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   private _attachWebglRenderer(): void {
+    if (!this._term || this.isDisposed) {
+      return;
+    }
+    // Enforce a bounded WebGL context pool (<= 6) so multi-pane sessions never
+    // trigger browser WebGL context eviction storms. First evict hidden owners.
+    if (
+      !Private.activeWebglOwners.has(this) &&
+      Private.activeWebglOwners.size >= Private.MAX_ACTIVE_WEBGL_CONTEXTS
+    ) {
+      for (const owner of Private.activeWebglOwners) {
+        if (!owner.isVisible || !owner.isAttached) {
+          owner._disposeWebglRenderer();
+          if (
+            Private.activeWebglOwners.size < Private.MAX_ACTIVE_WEBGL_CONTEXTS
+          ) {
+            break;
+          }
+        }
+      }
+    }
+    if (
+      !Private.activeWebglOwners.has(this) &&
+      Private.activeWebglOwners.size >= Private.MAX_ACTIVE_WEBGL_CONTEXTS
+    ) {
+      // Keep the DOM renderer for 7th+ simultaneously visible panes.
+      return;
+    }
+
     const addon = Private.createWebglRenderer();
     if (!addon || !this._term || this.isDisposed) {
       return;
@@ -1405,9 +1737,11 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     try {
       this._term.loadAddon(addon);
       this._webglAddon = addon;
+      Private.activeWebglOwners.add(this);
       addon.onContextLoss(() => {
-        // Fall back cleanly to the DOM renderer rather than fighting the
-        // browser's WebGL context limit with repeated re-creations that flash.
+        // Permanently fall back to DOM renderer for this pane so tab switches
+        // do not thrash WebGL context creation on context-constrained GPUs.
+        this._webglContextLost = true;
         this._disposeWebglRenderer();
       });
     } catch (error) {
@@ -1415,11 +1749,38 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         'Failed to activate the WebGL renderer, falling back to the DOM renderer.',
         error
       );
+      try {
+        addon.dispose();
+      } catch {
+        // Ignore disposal errors on failed WebGL addon activation.
+      }
       this._disposeWebglRenderer();
     }
   }
 
+  private _scheduleWebglRelease(): void {
+    this._clearWebglReleaseTimer();
+    if (!this._webglAddon || typeof window === 'undefined') {
+      return;
+    }
+    this._webglReleaseTimer = window.setTimeout(() => {
+      this._webglReleaseTimer = null;
+      if (!this.isDisposed && !this.isVisible) {
+        this._disposeWebglRenderer();
+      }
+    }, 2500);
+  }
+
+  private _clearWebglReleaseTimer(): void {
+    if (this._webglReleaseTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this._webglReleaseTimer);
+      this._webglReleaseTimer = null;
+    }
+  }
+
   private _disposeWebglRenderer(): void {
+    this._clearWebglReleaseTimer();
+    Private.activeWebglOwners.delete(this);
     if (this._webglAddon) {
       try {
         this._webglAddon.dispose();
@@ -2201,24 +2562,151 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     this._autonomousBurstCount = 0;
-    const lines = this._getViewportBottomLines(16);
-    const wasRunningMs =
-      this._agentRunningSince > 0 ? Date.now() - this._agentRunningSince : 0;
-    const verdict = classifyAgentViewport(lines, {
-      wasRunningMs,
-      isFocused: this._isTerminalFocused()
-    });
-    this._setAgentState(verdict.state, verdict.summary, verdict.reason);
+    const classify = (): void => {
+      if (this.isDisposed) {
+        return;
+      }
+      const lines = this._getViewportBottomLines(16);
+      const wasRunningMs =
+        this._agentRunningSince > 0 ? Date.now() - this._agentRunningSince : 0;
+      const verdict = classifyAgentViewport(lines, {
+        wasRunningMs,
+        isFocused: this._isTerminalFocused()
+      });
+      this._setAgentState(verdict.state, verdict.summary, verdict.reason);
 
-    // While an Agent's viewport still displays an active thinking/working
-    // indicator during a quiet LLM pause, re-check periodically until it completes.
-    if (verdict.state === 'running') {
-      this._clearAgentSilenceTimer();
-      this._agentSilenceTimer = window.setTimeout(() => {
-        this._agentSilenceTimer = null;
-        this._evaluateAgentSilence();
-      }, 1800);
+      // While an Agent's viewport still displays an active thinking/working
+      // indicator during a quiet LLM pause, re-check periodically until it completes.
+      if (verdict.state === 'running') {
+        this._clearAgentSilenceTimer();
+        this._agentSilenceTimer = window.setTimeout(() => {
+          this._agentSilenceTimer = null;
+          this._evaluateAgentSilence();
+        }, 1800);
+      }
+    };
+    // Flush all paused bytes and wait for xterm's async parser callback so
+    // viewport classification always inspects the freshest lines.
+    if (this._pendingBinaryBytes > 0 || this._pendingOutput.length > 0) {
+      this._flushAllPendingOutput(classify);
+    } else {
+      classify();
     }
+  }
+
+  private _clearWatchIdleTimer(): void {
+    if (this._watchIdleTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this._watchIdleTimer);
+      this._watchIdleTimer = null;
+    }
+  }
+
+  private _compileWatchMatchers(
+    raw: string
+  ): Array<{ label: string; regex: RegExp | null; needle: string }> {
+    const out: Array<{ label: string; regex: RegExp | null; needle: string }> =
+      [];
+    for (const part of raw.split(/[\n,]+/)) {
+      const token = part.trim();
+      if (!token) {
+        continue;
+      }
+      if (token.startsWith('/') && token.lastIndexOf('/') > 0) {
+        const lastSlash = token.lastIndexOf('/');
+        const pattern = token.slice(1, lastSlash);
+        const rawFlags = token.slice(lastSlash + 1);
+        const safeFlags = rawFlags.replace(/[^ims]/g, '') || 'i';
+        try {
+          out.push({
+            label: token,
+            regex: new RegExp(pattern, safeFlags),
+            needle: ''
+          });
+          continue;
+        } catch {
+          // Invalid regex falls back to literal case-insensitive substring match.
+        }
+      }
+      out.push({ label: token, regex: null, needle: token.toLowerCase() });
+    }
+    return out;
+  }
+
+  private _observeWatchBinary(chunk: Uint8Array): void {
+    if (!this._watchConfig.enabled || this.isDisposed) {
+      return;
+    }
+    const text = this._watchTextDecoder.decode(chunk, { stream: true });
+    if (text) {
+      this._observeWatchString(text);
+    }
+  }
+
+  private _observeWatchString(chunk: string): void {
+    if (!this._watchConfig.enabled || !chunk || this.isDisposed) {
+      return;
+    }
+    const plain = this._stripAnsi(chunk).replace(/\r/g, '\n');
+    if (plain.trim().length === 0) {
+      return;
+    }
+
+    const searchWindow = this._watchTail.slice(-160) + plain;
+    this._watchTail = (this._watchTail + plain).slice(-2048);
+
+    if (this._watchMatchers.length > 0) {
+      const now = Date.now();
+      if (now - this._watchLastKeywordFireAt >= 4000) {
+        const lowerWindow = searchWindow.toLowerCase();
+        for (const matcher of this._watchMatchers) {
+          const hit = matcher.regex
+            ? matcher.regex.test(searchWindow)
+            : lowerWindow.includes(matcher.needle);
+          if (hit) {
+            this._watchLastKeywordFireAt = now;
+            this._fireWatchTrigger('keyword', matcher.label);
+            return;
+          }
+        }
+      }
+    }
+
+    if (this._watchConfig.idleSeconds > 0 && typeof window !== 'undefined') {
+      this._clearWatchIdleTimer();
+      this._watchIdleTimer = window.setTimeout(() => {
+        this._watchIdleTimer = null;
+        this._fireWatchTrigger('idle');
+      }, this._watchConfig.idleSeconds * 1000);
+    }
+  }
+
+  private _fireWatchTrigger(
+    reason: 'idle' | 'keyword',
+    matchedKeyword?: string
+  ): void {
+    if (this.isDisposed || !this._watchConfig.enabled) {
+      return;
+    }
+    this._clearWatchIdleTimer();
+    const snippet = this.getRecentOutput(8);
+    const summary =
+      reason === 'keyword' && matchedKeyword
+        ? this._trans.__('Watch matched "%1"', matchedKeyword)
+        : this._trans.__(
+            'Watch: output quiet for %1s',
+            this._watchConfig.idleSeconds
+          );
+    if (this._watchConfig.oneShot) {
+      this._watchConfig = { ...this._watchConfig, enabled: false };
+      this._watchMatchers = [];
+      this._watchChanged.emit({ ...this._watchConfig });
+    }
+    this._watchTriggered.emit({
+      reason,
+      matchedKeyword,
+      summary,
+      snippet
+    });
   }
 
   private async _tryMacCtrlVImageOrForward(): Promise<void> {
@@ -2254,6 +2742,23 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _agentStateChanged = new Signal<this, ITerminal.IAgentStateChange>(
     this
   );
+  private _watchChanged = new Signal<this, ITerminal.IWatchConfig>(this);
+  private _watchTriggered = new Signal<this, ITerminal.IWatchTrigger>(this);
+  private _watchConfig: ITerminal.IWatchConfig = {
+    enabled: false,
+    idleSeconds: 10,
+    keywords: '',
+    oneShot: true
+  };
+  private _watchMatchers: Array<{
+    label: string;
+    regex: RegExp | null;
+    needle: string;
+  }> = [];
+  private _watchIdleTimer: number | null = null;
+  private _watchTail = '';
+  private _watchLastKeywordFireAt = 0;
+  private _watchTextDecoder = new TextDecoder('utf-8', { fatal: false });
   private _agentState: ITerminal.AgentState = 'idle';
   private _agentSummary: string | null = null;
   private _agentRunningSince = 0;
@@ -2276,9 +2781,12 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _pendingOutput = '';
   private _pendingBinaryChunks: Uint8Array[] = [];
   private _pendingBinaryBytes = 0;
+  private _hiddenOutputDropped = false;
   private _agentTextDecoder = new TextDecoder('utf-8', { fatal: false });
   private _outputFlushFrame: number | null = null;
   private _webglAddon: WebglAddon | null = null;
+  private _webglContextLost = false;
+  private _webglReleaseTimer: number | null = null;
   private _sendMobileSequence(sequence: string): void {
     if (this.isDisposed) {
       return;
@@ -2846,6 +3354,8 @@ namespace Private {
  * Utility functions for creating a Terminal widget
  */
 namespace Private {
+  export const MAX_ACTIVE_WEBGL_CONTEXTS = 6;
+  export const activeWebglOwners = new Set<Terminal>();
   let Xterm_: typeof Xterm;
   let FitAddon_: typeof FitAddon;
   let WeblinksAddon_: typeof WebLinksAddon;

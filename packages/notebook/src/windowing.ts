@@ -65,13 +65,12 @@ window.IntersectionObserver = class extends window.IntersectionObserver {
     super(entries => {
       this._delayCallbackInScrollingNotebook(entries);
     }, options);
-    this._throttler = new Throttler(
-      entries => {
-        // keep delaying until no longer in scrolling notebook
-        this._delayCallbackInScrollingNotebook(entries);
-      },
-      { limit: 1000, edge: 'trailing' }
-    );
+  }
+
+  disconnect(): void {
+    this._throttler?.dispose();
+    this._throttler = null;
+    super.disconnect();
   }
 
   private _delayCallbackInScrollingNotebook = (
@@ -94,10 +93,19 @@ window.IntersectionObserver = class extends window.IntersectionObserver {
       this.callback(nonOutputEntries, this);
     }
     if (entriesInScrollingNotebook.length) {
+      if (!this._throttler) {
+        this._throttler = new Throttler(
+          delayedEntries => {
+            // keep delaying until no longer in scrolling notebook
+            this._delayCallbackInScrollingNotebook(delayedEntries);
+          },
+          { limit: 1000, edge: 'trailing' }
+        );
+      }
       void this._throttler.invoke(entriesInScrollingNotebook);
     }
   };
-  private _throttler: Throttler;
+  private _throttler: Throttler | null = null;
 };
 
 /**
@@ -108,13 +116,12 @@ window.ResizeObserver = class extends window.ResizeObserver {
     super(entries => {
       this._delayCallbackInScrollingNotebook(entries);
     });
-    this._throttler = new Throttler(
-      entries => {
-        // keep delaying until no longer in scrolling notebook
-        this._delayCallbackInScrollingNotebook(entries);
-      },
-      { limit: 1000, edge: 'trailing' }
-    );
+  }
+
+  disconnect(): void {
+    this._throttler?.dispose();
+    this._throttler = null;
+    super.disconnect();
   }
 
   private _delayCallbackInScrollingNotebook = (
@@ -137,10 +144,19 @@ window.ResizeObserver = class extends window.ResizeObserver {
       this.callback(nonOutputEntries, this);
     }
     if (entriesInScrollingNotebook.length) {
+      if (!this._throttler) {
+        this._throttler = new Throttler(
+          delayedEntries => {
+            // keep delaying until no longer in scrolling notebook
+            this._delayCallbackInScrollingNotebook(delayedEntries);
+          },
+          { limit: 1000, edge: 'trailing' }
+        );
+      }
       void this._throttler.invoke(entriesInScrollingNotebook);
     }
   };
-  private _throttler: Throttler;
+  private _throttler: Throttler | null = null;
 };
 
 /**

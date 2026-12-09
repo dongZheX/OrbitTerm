@@ -126,6 +126,49 @@ export namespace ITerminal {
      * Open a native file picker to upload image(s) to the server and paste their path(s).
      */
     pickAndAttachImages?(): void;
+
+    /**
+     * Current per-pane Watch mode configuration (idle / keyword alerts).
+     */
+    readonly watchConfig?: IWatchConfig;
+
+    /**
+     * Configure or disable per-pane Watch mode.
+     */
+    setWatchConfig?(config: IWatchConfig): void;
+
+    /**
+     * Signal emitted when per-pane Watch configuration changes.
+     */
+    readonly watchChanged?: ISignal<this, IWatchConfig>;
+
+    /**
+     * Signal emitted when a Watch rule triggers (idle completion or keyword match).
+     */
+    readonly watchTriggered?: ISignal<this, IWatchTrigger>;
+  }
+
+  /**
+   * Configuration for per-terminal Watch mode ("remind me to look at this pane").
+   */
+  export interface IWatchConfig {
+    enabled: boolean;
+    /** Trigger when output goes quiet for N seconds after receiving output (0 disables). */
+    idleSeconds: number;
+    /** Comma-separated keywords or /regex/flags patterns to match in terminal output. */
+    keywords: string;
+    /** Auto-disarm after firing once when true (default true). */
+    oneShot: boolean;
+  }
+
+  /**
+   * Payload emitted when a terminal's Watch rule triggers.
+   */
+  export interface IWatchTrigger {
+    reason: 'idle' | 'keyword';
+    matchedKeyword?: string;
+    summary: string;
+    snippet: string;
   }
 
   /**

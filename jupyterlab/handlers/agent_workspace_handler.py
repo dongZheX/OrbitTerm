@@ -13,13 +13,21 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
+import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +46,9 @@ git_diff_path = r"/lab/api/git-diff"
 ui_action_path = r"/lab/api/ui-action"
 terminal_history_path = r"/lab/api/terminal-history/(?P<name>[^/]+)"
 terminal_workspace_path = r"/lab/api/terminal-workspace"
+agent_events_path = r"/lab/api/agent-events"
+alert_config_path = r"/lab/api/alert-config"
+alert_webhook_path = r"/lab/api/alert-webhook"
 
 _VALID_AGENT_STATES = frozenset({"idle", "running", "needs_attention", "done", "error"})
 _SHELL_NAMES = frozenset({"zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "login"})
@@ -82,11 +93,75 @@ class AgentWorkspaceStore:
     """In-memory per-server state for Agent hooks, UI actions, and cached probes."""
 
     def __init__(self) -> None:
+        self.store_id = secrets.token_hex(8)
+        self._lock = threading.RLock()
+        self._stats_refresh_lock = threading.Lock()
         self.statuses: dict[str, dict[str, Any]] = {}
         self.ui_actions: collections.deque[dict[str, Any]] = collections.deque(maxlen=128)
         self._action_seq = 0
         self._stats_cache: tuple[float, dict[str, Any]] | None = None
         self._git_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._webhook_last_sent: dict[tuple[str, str], float] = {}
+        self._sse_subscribers: set[asyncio.Queue[tuple[str, dict[str, Any]] | None]] = set()
+
+    def allow_webhook_dispatch(self, terminal: str, event: str, cooldown: float = 8.0) -> bool:
+        now = time.monotonic()
+        key = (terminal, event)
+        with self._lock:
+            prev = self._webhook_last_sent.get(key, 0.0)
+            if now - prev < cooldown:
+                return False
+            self._webhook_last_sent[key] = now
+            if len(self._webhook_last_sent) > 128:
+                cutoff = now - 60.0
+                for old_key in [k for k, ts in self._webhook_last_sent.items() if ts < cutoff]:
+                    self._webhook_last_sent.pop(old_key, None)
+            return True
+
+    def subscribe(self) -> asyncio.Queue[tuple[str, dict[str, Any]] | None]:
+        q: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(maxsize=64)
+        self._sse_subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[tuple[str, dict[str, Any]] | None]) -> None:
+        self._sse_subscribers.discard(q)
+
+    def _enqueue_nowait(
+        self,
+        q: asyncio.Queue[tuple[str, dict[str, Any]] | None],
+        item: tuple[str, dict[str, Any]] | None,
+    ) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(item)
+        except asyncio.QueueFull:
+            pass
+
+    def publish(self, event_name: str, payload: dict[str, Any]) -> None:
+        if not self._sse_subscribers:
+            return
+        for q in list(self._sse_subscribers):
+            self._enqueue_nowait(q, (event_name, payload))
+
+    def close_all_sse(self) -> None:
+        for q in list(self._sse_subscribers):
+            self._enqueue_nowait(q, None)
+
+    def get_status(self, terminal: str) -> dict[str, Any] | None:
+        with self._lock:
+            entry = self.statuses.get(terminal)
+            return dict(entry) if entry is not None else None
+
+    def prune_statuses(self, live_names: set[str]) -> None:
+        with self._lock:
+            for dead in [k for k in self.statuses if k not in live_names]:
+                self.statuses.pop(dead, None)
+            for key in [k for k in self._webhook_last_sent if k[0] not in live_names]:
+                self._webhook_last_sent.pop(key, None)
 
     def set_status(
         self,
@@ -105,48 +180,63 @@ class AgentWorkspaceStore:
             "source": source,
             "updatedAt": int(time.time() * 1000),
         }
-        self.statuses[terminal] = entry
+        with self._lock:
+            self.statuses[terminal] = entry
+        self.publish("status_change", entry)
         return entry
 
     def push_ui_action(self, action: dict[str, Any]) -> dict[str, Any]:
-        self._action_seq += 1
-        item = {
-            **action,
-            "id": self._action_seq,
-            "timestamp": int(time.time() * 1000),
-        }
-        self.ui_actions.append(item)
+        with self._lock:
+            self._action_seq += 1
+            item = {
+                **action,
+                "id": self._action_seq,
+                "timestamp": int(time.time() * 1000),
+            }
+            self.ui_actions.append(item)
+        self.publish("ui_action", item)
         return item
 
     def get_ui_actions_since(self, since: int) -> tuple[int, list[dict[str, Any]]]:
-        items = [a for a in self.ui_actions if a["id"] > since]
-        return self._action_seq, items
+        with self._lock:
+            items = [a for a in self.ui_actions if a["id"] > since]
+            return self._action_seq, items
 
     def get_cached_git_info(self, cwd: str) -> dict[str, Any]:
         now = time.monotonic()
-        cached = self._git_cache.get(cwd)
-        if cached and (now - cached[0]) < _GIT_INFO_CACHE_TTL:
-            return cached[1]
+        with self._lock:
+            cached = self._git_cache.get(cwd)
+            if cached and (now - cached[0]) < _GIT_INFO_CACHE_TTL:
+                return cached[1]
         info = _probe_git_info(cwd)
-        self._git_cache[cwd] = (now, info)
-        if len(self._git_cache) > 64:
-            oldest_key = min(self._git_cache, key=lambda k: self._git_cache[k][0])
-            self._git_cache.pop(oldest_key, None)
+        with self._lock:
+            self._git_cache[cwd] = (time.monotonic(), info)
+            if len(self._git_cache) > 64:
+                oldest_key = min(self._git_cache, key=lambda k: self._git_cache[k][0])
+                self._git_cache.pop(oldest_key, None)
         return info
 
     def invalidate_git_cache(self, cwd: str | None = None) -> None:
-        if cwd is None:
-            self._git_cache.clear()
-        else:
-            self._git_cache.pop(cwd, None)
+        with self._lock:
+            if cwd is None:
+                self._git_cache.clear()
+            else:
+                self._git_cache.pop(cwd, None)
 
     def get_system_stats(self) -> dict[str, Any]:
         now = time.monotonic()
-        if self._stats_cache and (now - self._stats_cache[0]) < _SYSTEM_STATS_CACHE_TTL:
-            return self._stats_cache[1]
-        stats = _collect_system_stats()
-        self._stats_cache = (now, stats)
-        return stats
+        with self._lock:
+            if self._stats_cache and (now - self._stats_cache[0]) < _SYSTEM_STATS_CACHE_TTL:
+                return self._stats_cache[1]
+        with self._stats_refresh_lock:
+            now = time.monotonic()
+            with self._lock:
+                if self._stats_cache and (now - self._stats_cache[0]) < _SYSTEM_STATS_CACHE_TTL:
+                    return self._stats_cache[1]
+            stats = _collect_system_stats()
+            with self._lock:
+                self._stats_cache = (time.monotonic(), stats)
+            return stats
 
 
 def _get_store(settings: dict[str, Any]) -> AgentWorkspaceStore:
@@ -172,36 +262,62 @@ def _probe_git_info(cwd: str) -> dict[str, Any]:
     if not cwd or not os.path.isdir(cwd):
         return {"isRepo": False}
     try:
-        top = _run_git(cwd, ["rev-parse", "--show-toplevel"])
-        if top.returncode != 0:
+        # Combine toplevel, git-dir, and git-common-dir into a single subprocess.
+        meta = _run_git(
+            cwd,
+            ["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"],
+        )
+        if meta.returncode != 0:
             return {"isRepo": False}
-        repo_root = top.stdout.strip()
-        branch_res = _run_git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
-        branch = branch_res.stdout.strip() or "HEAD"
+        meta_lines = [ln.rstrip("\r\n") for ln in meta.stdout.splitlines() if ln.rstrip("\r\n")]
+        if len(meta_lines) < 3:
+            return {"isRepo": False}
+        repo_root, git_dir_raw, common_dir_raw = meta_lines[0], meta_lines[1], meta_lines[2]
+        gd = os.path.realpath(os.path.join(cwd, git_dir_raw))
+        cd = os.path.realpath(os.path.join(cwd, common_dir_raw))
+        is_worktree = gd != cd
 
-        git_dir_res = _run_git(cwd, ["rev-parse", "--git-dir"])
-        common_dir_res = _run_git(cwd, ["rev-parse", "--git-common-dir"])
-        is_worktree = False
-        if git_dir_res.returncode == 0 and common_dir_res.returncode == 0:
-            gd = os.path.realpath(os.path.join(cwd, git_dir_res.stdout.strip()))
-            cd = os.path.realpath(os.path.join(cwd, common_dir_res.stdout.strip()))
-            is_worktree = gd != cd
+        # Single porcelain-v2 status call provides both current branch and dirty file count.
+        status_res = _run_git(cwd, ["status", "--porcelain=v2", "--branch"])
+        branch = "HEAD"
+        changed_files = 0
+        has_tracked_changes = False
+        if status_res.returncode == 0:
+            for line in status_res.stdout.splitlines():
+                if line.startswith("# branch.head "):
+                    raw_branch = line[len("# branch.head ") :].strip()
+                    if raw_branch and raw_branch != "(detached)":
+                        branch = raw_branch
+                elif line and not line.startswith("#"):
+                    changed_files += 1
+                    if not line.startswith("?"):
+                        has_tracked_changes = True
+        else:
+            # Fallback for older git (< 2.11) lacking --porcelain=v2.
+            branch_res = _run_git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])
+            if branch_res.returncode == 0 and branch_res.stdout.strip():
+                branch = branch_res.stdout.strip()
+            legacy_status = _run_git(cwd, ["status", "--porcelain"])
+            for line in legacy_status.stdout.splitlines():
+                if line.strip():
+                    changed_files += 1
+                    if not line.startswith("??"):
+                        has_tracked_changes = True
 
+        # Skip `git diff --numstat` altogether when there are no tracked changes.
         added = 0
         deleted = 0
-        diff_res = _run_git(cwd, ["diff", "--numstat", "HEAD"])
-        if diff_res.returncode != 0:
-            diff_res = _run_git(cwd, ["diff", "--numstat"])
-        for line in diff_res.stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2:
-                if parts[0].isdigit():
-                    added += int(parts[0])
-                if parts[1].isdigit():
-                    deleted += int(parts[1])
-
-        status_res = _run_git(cwd, ["status", "--porcelain"])
-        changed_files = len([ln for ln in status_res.stdout.splitlines() if ln.strip()])
+        if has_tracked_changes:
+            diff_res = _run_git(cwd, ["diff", "--numstat", "HEAD"])
+            if diff_res.returncode != 0:
+                diff_res = _run_git(cwd, ["diff", "--numstat"])
+            for line in diff_res.stdout.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 2:
+                    if parts[0].isdigit():
+                        added += int(parts[0])
+                    if parts[1].isdigit():
+                        deleted += int(parts[1])
 
         return {
             "isRepo": True,
@@ -390,33 +506,12 @@ class TerminalStatusHandler(APIHandler):
         terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
         include_git = self.get_query_argument("git", "1") != "0"
         snapshot = list(terminals.items())
+        live_names = {name for name, _ in snapshot}
 
-        def _collect() -> dict[str, Any]:
-            out: dict[str, Any] = {}
-            for name, term in snapshot:
-                cwd, fg_proc, has_child, agent_kind = _inspect_terminal_process(term)
-                hook = store.statuses.get(name)
-                git_info = (
-                    store.get_cached_git_info(cwd)
-                    if (include_git and cwd)
-                    else {"isRepo": False}
-                )
-                out[name] = {
-                    "name": name,
-                    "cwd": cwd,
-                    "foregroundProcess": fg_proc,
-                    "hasActiveChild": has_child,
-                    "agentKind": agent_kind,
-                    "hook": hook,
-                    "git": git_info,
-                }
-            return out
-
-        result = await asyncio.to_thread(_collect)
-
-        # Prune stale hooks for shut-down terminals.
-        for dead in [k for k in store.statuses if k not in terminals]:
-            store.statuses.pop(dead, None)
+        result = await asyncio.to_thread(
+            _collect_terminals_snapshot, store, snapshot, include_git
+        )
+        store.prune_statuses(live_names)
 
         self.finish(json.dumps({"terminals": result}))
 
@@ -678,7 +773,15 @@ class UiActionHandler(APIHandler):
             since = 0
         store = _get_store(self.settings)
         latest_id, actions = store.get_ui_actions_since(since)
-        self.finish(json.dumps({"latestId": latest_id, "actions": actions}))
+        self.finish(
+            json.dumps(
+                {
+                    "storeId": store.store_id,
+                    "latestId": latest_id,
+                    "actions": actions,
+                }
+            )
+        )
 
     @web.authenticated
     def post(self) -> None:
@@ -798,3 +901,504 @@ class TerminalWorkspaceStateHandler(APIHandler):
         except OSError as err:
             raise web.HTTPError(500, f"Failed to persist terminal workspace state: {err}") from err
         self.finish(json.dumps({"ok": True}))
+
+
+def close_agent_sse_streams(settings: dict[str, Any]) -> None:
+    """Close all active SSE subscribers immediately during server shutdown."""
+    store = settings.get("agent_workspace_store")
+    if isinstance(store, AgentWorkspaceStore):
+        store.close_all_sse()
+
+
+def _collect_terminals_snapshot(
+    store: AgentWorkspaceStore,
+    snapshot: list[tuple[str, Any]],
+    include_git: bool = True,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name, term in snapshot:
+        cwd, fg_proc, has_child, agent_kind = _inspect_terminal_process(term)
+        hook = store.get_status(name)
+        git_info = (
+            store.get_cached_git_info(cwd)
+            if (include_git and cwd)
+            else {"isRepo": False}
+        )
+        out[name] = {
+            "name": name,
+            "cwd": cwd,
+            "foregroundProcess": fg_proc,
+            "hasActiveChild": has_child,
+            "agentKind": agent_kind,
+            "hook": hook,
+            "git": git_info,
+        }
+    return out
+
+
+class AgentEventsSSEHandler(APIHandler):
+    """Unified Server-Sent Events stream for instant UI actions, telemetry, and hardware stats."""
+
+    def initialize(self) -> None:
+        self._closed = False
+        self._queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] | None = None
+
+    def on_connection_close(self) -> None:
+        self._closed = True
+        if self._queue is not None:
+            try:
+                self._queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
+    async def _send_sse(
+        self,
+        event_name: str,
+        payload: dict[str, Any],
+        event_id: int | None = None,
+    ) -> bool:
+        if self._closed:
+            return False
+        try:
+            prefix = f"id: {event_id}\n" if event_id is not None else ""
+            self.write(f"{prefix}event: {event_name}\ndata: {json.dumps(payload)}\n\n")
+            await self.flush()
+            return True
+        except Exception:
+            self._closed = True
+            return False
+
+    async def _push_telemetry(
+        self,
+        store: AgentWorkspaceStore,
+        term_manager: Any,
+        last_telemetry_json: str,
+        force: bool = False,
+    ) -> tuple[bool, str]:
+        terminals: dict[str, Any] = getattr(term_manager, "terminals", {}) or {}
+        snapshot = list(terminals.items())
+        live_names = {name for name, _ in snapshot}
+        telemetry = await asyncio.to_thread(
+            _collect_terminals_snapshot, store, snapshot, True
+        )
+        store.prune_statuses(live_names)
+        telemetry_json = json.dumps(telemetry, sort_keys=True)
+        if not force and telemetry_json == last_telemetry_json:
+            return True, last_telemetry_json
+        ok = await self._send_sse("telemetry", {"terminals": telemetry})
+        return ok, telemetry_json
+
+    @web.authenticated
+    async def get(self) -> None:
+        # Disable response compression transforms so SSE chunks flush immediately.
+        self._transforms = []
+        self.set_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.set_header("Cache-Control", "no-cache, no-transform")
+        self.set_header("X-Accel-Buffering", "no")
+
+        store = _get_store(self.settings)
+        term_manager = self.settings.get("terminal_manager")
+        queue = store.subscribe()
+        self._queue = queue
+
+        last_stats_json = ""
+        last_telemetry_json = ""
+        last_periodic_at = float("-inf")
+        last_keepalive_at = time.monotonic()
+
+        try:
+            latest_id, _ = store.get_ui_actions_since(0)
+            if not await self._send_sse(
+                "ui_action_init", {"storeId": store.store_id, "latestId": latest_id}
+            ):
+                return
+
+            while not self._closed:
+                now = time.monotonic()
+                if now - last_periodic_at >= 5.0:
+                    last_periodic_at = now
+                    stats = await asyncio.to_thread(store.get_system_stats)
+                    stats_json = json.dumps(stats, sort_keys=True)
+                    if stats_json != last_stats_json:
+                        last_stats_json = stats_json
+                        last_keepalive_at = now
+                        if not await self._send_sse("stats", stats):
+                            return
+
+                    ok, next_t_json = await self._push_telemetry(
+                        store, term_manager, last_telemetry_json
+                    )
+                    if not ok:
+                        return
+                    if next_t_json != last_telemetry_json:
+                        last_telemetry_json = next_t_json
+                        last_keepalive_at = now
+
+                if now - last_keepalive_at >= 15.0:
+                    last_keepalive_at = now
+                    try:
+                        self.write(": keepalive\n\n")
+                        await self.flush()
+                    except Exception:
+                        return
+
+                wait_sec = max(0.2, min(1.0, 5.0 - (time.monotonic() - last_periodic_at)))
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=wait_sec)
+                except TimeoutError:
+                    continue
+
+                if item is None or self._closed:
+                    break
+
+                # Drain any queued items so bursts of status updates coalesce cleanly.
+                batch = [item]
+                while True:
+                    try:
+                        extra = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                    if extra is None:
+                        self._closed = True
+                        break
+                    batch.append(extra)
+
+                needs_telemetry_push = False
+                for event_name, payload in batch:
+                    if event_name == "ui_action":
+                        last_keepalive_at = time.monotonic()
+                        action_id = payload.get("id")
+                        if not await self._send_sse(
+                            "ui_action",
+                            payload,
+                            event_id=action_id if isinstance(action_id, int) else None,
+                        ):
+                            return
+                    elif event_name == "status_change":
+                        needs_telemetry_push = True
+
+                if needs_telemetry_push and not self._closed:
+                    last_keepalive_at = time.monotonic()
+                    ok, next_t_json = await self._push_telemetry(
+                        store, term_manager, last_telemetry_json, force=True
+                    )
+                    if not ok:
+                        return
+                    last_telemetry_json = next_t_json
+        except asyncio.CancelledError:
+            self._closed = True
+        finally:
+            self._queue = None
+            store.unsubscribe(queue)
+            if not self._finished:
+                try:
+                    self.finish()
+                except Exception:
+                    pass
+
+
+_ALERT_CONFIG_LOCK = threading.RLock()
+_VALID_WEBHOOK_TYPES = frozenset({"auto", "feishu", "wecom", "slack", "generic"})
+_DEFAULT_ALERT_CONFIG: dict[str, Any] = {
+    "soundEnabled": True,
+    "tabFlashEnabled": True,
+    "notifyOnDone": True,
+    "browserNotifyEnabled": True,
+    "webhookEnabled": False,
+    "webhookUrl": "",
+    "webhookType": "auto",
+    "webhookSecret": "",
+}
+
+
+def _alert_config_file_path() -> Path:
+    override = os.environ.get("ORBITTERM_ALERTS_FILE")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".jupyter" / "orbitterm_alerts.json"
+
+
+def _sanitize_alert_config(raw: Any) -> dict[str, Any]:
+    cfg = dict(_DEFAULT_ALERT_CONFIG)
+    if not isinstance(raw, dict):
+        return cfg
+    for bool_key in (
+        "soundEnabled",
+        "tabFlashEnabled",
+        "notifyOnDone",
+        "browserNotifyEnabled",
+        "webhookEnabled",
+    ):
+        if isinstance(raw.get(bool_key), bool):
+            cfg[bool_key] = raw[bool_key]
+    url = raw.get("webhookUrl")
+    if isinstance(url, str):
+        cfg["webhookUrl"] = url.strip()[:1024]
+    wtype = raw.get("webhookType")
+    if isinstance(wtype, str) and wtype in _VALID_WEBHOOK_TYPES:
+        cfg["webhookType"] = wtype
+    secret = raw.get("webhookSecret")
+    if isinstance(secret, str):
+        cfg["webhookSecret"] = secret.strip()[:512]
+    return cfg
+
+
+def _load_alert_config() -> dict[str, Any]:
+    path = _alert_config_file_path()
+    with _ALERT_CONFIG_LOCK:
+        try:
+            if path.is_file():
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return _sanitize_alert_config(data)
+        except Exception:
+            pass
+    return dict(_DEFAULT_ALERT_CONFIG)
+
+
+def _save_alert_config(raw: Any) -> dict[str, Any]:
+    cfg = _sanitize_alert_config(raw)
+    path = _alert_config_file_path()
+    with _ALERT_CONFIG_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    return cfg
+
+
+def _detect_webhook_provider(url: str, configured_type: str) -> str:
+    if configured_type != "auto" and configured_type in _VALID_WEBHOOK_TYPES:
+        return configured_type
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if "feishu.cn" in host or "larksuite.com" in host:
+        return "feishu"
+    if "qyapi.weixin.qq.com" in host:
+        return "wecom"
+    if "hooks.slack.com" in host or "discord.com" in host or "discordapp.com" in host:
+        return "slack"
+    return "generic"
+
+
+def _clean_snippet(snippet: str) -> str:
+    if not snippet:
+        return ""
+    cleaned = _ANSI_ESCAPE_RE.sub("", snippet).replace("\r", "")
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", cleaned)
+    lines = [line.rstrip() for line in cleaned.split("\n") if line.strip()]
+    tail = "\n".join(lines[-10:])
+    if len(tail) > 1400:
+        tail = tail[-1400:]
+    return tail
+
+
+def _build_webhook_payload(
+    provider: str,
+    url: str,
+    secret: str,
+    event: str,
+    terminal: str,
+    title: str,
+    summary: str,
+    snippet: str,
+) -> dict[str, Any]:
+    event_labels = {
+        "needs_attention": ("Needs Attention", "orange"),
+        "error": ("Terminal Error", "red"),
+        "done": ("Task Finished", "green"),
+        "watch": ("Watch Triggered", "blue"),
+        "notify": ("Window Alert", "blue"),
+        "test": ("Test Alert", "turquoise"),
+    }
+    label, color = event_labels.get(event, ("Window Alert", "blue"))
+    heading = f"[OrbitTerm] {label}: {title}"
+    clean_body = summary or label
+    clean_snip = _clean_snippet(snippet)
+
+    if provider == "feishu":
+        elements: list[dict[str, Any]] = [
+            {
+                "tag": "div",
+                "text": {"tag": "lark_md", "content": f"**{clean_body}**"},
+            }
+        ]
+        if clean_snip:
+            elements.append(
+                {
+                    "tag": "div",
+                    "text": {
+                        "tag": "lark_md",
+                        "content": f"```text\n{clean_snip}\n```",
+                    },
+                }
+            )
+        payload: dict[str, Any] = {
+            "msg_type": "interactive",
+            "card": {
+                "header": {
+                    "template": color,
+                    "title": {"tag": "plain_text", "content": heading},
+                },
+                "elements": elements,
+            },
+        }
+        if secret:
+            ts = str(int(time.time()))
+            string_to_sign = f"{ts}\n{secret}".encode("utf-8")
+            hmac_code = hmac.new(string_to_sign, digestmod=hashlib.sha256).digest()
+            payload["timestamp"] = ts
+            payload["sign"] = base64.b64encode(hmac_code).decode("utf-8")
+        return payload
+
+    if provider == "wecom":
+        md_lines = [f"### {heading}", f"> {clean_body}"]
+        if clean_snip:
+            md_lines.append(f"\n```\n{clean_snip}\n```")
+        return {"msgtype": "markdown", "markdown": {"content": "\n".join(md_lines)}}
+
+    if provider == "slack":
+        text = f"*{heading}*\n{clean_body}"
+        if clean_snip:
+            text += f"\n```\n{clean_snip}\n```"
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if "discord.com" in host or "discordapp.com" in host:
+            return {"content": text[:1950]}
+        return {"text": text}
+
+    return {
+        "source": "OrbitTerm",
+        "event": event,
+        "terminal": terminal,
+        "title": title,
+        "summary": clean_body,
+        "snippet": clean_snip,
+        "timestamp": int(time.time()),
+    }
+
+
+def _dispatch_webhook_sync(
+    url: str,
+    provider: str,
+    secret: str,
+    event: str,
+    terminal: str,
+    title: str,
+    summary: str,
+    snippet: str,
+) -> dict[str, Any]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return {"ok": False, "provider": provider, "error": "Webhook URL must start with http:// or https://"}
+    payload = _build_webhook_payload(
+        provider=provider,
+        url=url,
+        secret=secret,
+        event=event,
+        terminal=terminal,
+        title=title,
+        summary=summary,
+        snippet=snippet,
+    )
+    body_bytes = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body_bytes,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "OrbitTerm-AlertWebhook/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            status = getattr(resp, "status", 200)
+            resp_text = resp.read(512).decode("utf-8", errors="replace")
+            # Feishu returns HTTP 200 with non-zero JSON `code` on signature/payload errors.
+            if provider == "feishu" and resp_text:
+                try:
+                    parsed_resp = json.loads(resp_text)
+                    code = parsed_resp.get("code", parsed_resp.get("StatusCode", 0))
+                    if isinstance(code, int) and code != 0:
+                        msg = parsed_resp.get("msg") or parsed_resp.get("StatusMessage") or f"Feishu error {code}"
+                        return {"ok": False, "status": status, "provider": provider, "error": str(msg)}
+                except Exception:
+                    pass
+            return {"ok": 200 <= status < 300, "status": status, "provider": provider}
+    except urllib.error.HTTPError as err:
+        return {"ok": False, "status": err.code, "provider": provider, "error": f"HTTP {err.code}: {err.reason}"}
+    except Exception as exc:
+        return {"ok": False, "provider": provider, "error": str(exc)}
+
+
+class AlertConfigHandler(APIHandler):
+    """Read or update OrbitTerm window alert & webhook preferences."""
+
+    @web.authenticated
+    async def get(self) -> None:
+        cfg = await asyncio.to_thread(_load_alert_config)
+        self.finish(json.dumps(cfg))
+
+    @web.authenticated
+    async def put(self) -> None:
+        body = self.get_json_body() or {}
+        cfg = await asyncio.to_thread(_save_alert_config, body)
+        self.finish(json.dumps(cfg))
+
+
+class AlertWebhookHandler(APIHandler):
+    """Forward a terminal window alert to Feishu / WeCom / Slack / custom Webhook."""
+
+    @web.authenticated
+    async def post(self) -> None:
+        body = self.get_json_body() or {}
+        event = str(body.get("event") or "notify")
+        terminal = str(body.get("terminal") or "")
+        title = str(body.get("title") or terminal or "Terminal")
+        summary = str(body.get("summary") or "")
+        snippet = str(body.get("snippet") or "")
+
+        cfg = await asyncio.to_thread(_load_alert_config)
+        override_url = str(body.get("overrideUrl") or "").strip()
+        override_type = str(body.get("overrideType") or "").strip()
+        override_secret = body.get("overrideSecret")
+
+        url = override_url or str(cfg.get("webhookUrl") or "").strip()
+        wtype = override_type or str(cfg.get("webhookType") or "auto")
+        secret = (
+            str(override_secret).strip()
+            if isinstance(override_secret, str)
+            else str(cfg.get("webhookSecret") or "")
+        )
+
+        if event != "test" and not cfg.get("webhookEnabled", False):
+            self.finish(json.dumps({"ok": False, "skipped": True, "reason": "disabled"}))
+            return
+        if not url:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "Webhook URL is empty"}))
+            return
+
+        store = _get_store(self.settings)
+        cooldown = 2.0 if event in ("watch", "notify") else 8.0
+        if event != "test" and not store.allow_webhook_dispatch(
+            terminal, event, cooldown=cooldown
+        ):
+            self.finish(json.dumps({"ok": False, "skipped": True, "reason": "rate_limited"}))
+            return
+
+        provider = _detect_webhook_provider(url, wtype)
+        result = await asyncio.to_thread(
+            _dispatch_webhook_sync,
+            url,
+            provider,
+            secret,
+            event,
+            terminal,
+            title,
+            summary,
+            snippet,
+        )
+        self.finish(json.dumps(result))

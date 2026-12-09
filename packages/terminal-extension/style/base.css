@@ -1755,3 +1755,123 @@
 .jp-SystemStatus-alertBtn.jp-mod-error {
   background-color: var(--md-sys-color-error, var(--jp-error-color1));
 }
+
+/* Per-pane Watch Mode bell button */
+.jp-Terminal-arcHeaderWatchBtn.jp-mod-watching,
+.jp-Terminal-paneUnfocused .jp-Terminal-arcHeaderWatchBtn.jp-mod-watching {
+  opacity: 1 !important;
+  color: var(--md-sys-color-warn, var(--jp-warn-color1, #f59e0b));
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+/* Watch & Alert/Webhook Settings Dialogs */
+.jp-OrbitAlertDialog {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 390px;
+  max-width: 480px;
+  padding: 4px 2px;
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-OrbitAlertDialog-toggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jp-OrbitAlertDialog-checkRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.jp-OrbitAlertDialog-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitAlertDialog-presetBtn,
+.jp-OrbitAlertDialog-inlineBtn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-full, 9999px);
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ui-font-size0);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitAlertDialog-presetBtn:hover,
+.jp-OrbitAlertDialog-inlineBtn:hover {
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+}
+
+.jp-OrbitAlertDialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--jp-ui-font-size0);
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color1));
+}
+
+.jp-OrbitAlertDialog-field input,
+.jp-OrbitAlertDialog-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  font-size: var(--jp-ui-font-size1);
+}
+
+.jp-OrbitAlertDialog-divider {
+  width: 100%;
+  border: none;
+  border-top: 1px solid
+    var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  margin: 4px 0;
+}
+
+.jp-OrbitAlertDialog-sectionTitle {
+  font-size: var(--jp-ui-font-size1);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-OrbitAlertDialog-testRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.jp-OrbitAlertDialog-status {
+  font-size: var(--jp-ui-font-size0);
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+}
+
+.jp-OrbitAlertDialog-status.jp-mod-ok {
+  color: var(--md-sys-color-success, var(--jp-success-color1));
+  font-weight: 600;
+}
+
+.jp-OrbitAlertDialog-status.jp-mod-error {
+  color: var(--md-sys-color-error, var(--jp-error-color1));
+}

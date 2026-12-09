@@ -79,6 +79,9 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
     }
 
     this._isDisposed = true;
+    clearTimeout(this._reconnectTimeout);
+    this._reconnectTimeout = undefined;
+    this._pendingMessages.length = 0;
     this._disposed.emit();
 
     this._updateConnectionStatus('disconnected');
