@@ -606,3 +606,53 @@ export async function discoverRayNodes(
     body: JSON.stringify({ dashboardUrl, defaultPort })
   });
 }
+
+export interface ITerminalShareInfo {
+  id: string;
+  token: string;
+  path: string;
+  terminal: string;
+  mode: 'rw' | 'ro';
+  label: string;
+  createdAt: number;
+  expiresAt: number;
+  activeViewers: number;
+}
+
+export async function fetchTerminalShares(
+  settings: ServerConnection.ISettings,
+  terminal?: string
+): Promise<ITerminalShareInfo[]> {
+  const q = terminal ? `?terminal=${encodeURIComponent(terminal)}` : '';
+  const data = await requestJson<{ shares?: ITerminalShareInfo[] }>(
+    settings,
+    `lab/api/terminal-shares${q}`
+  );
+  return data.shares ?? [];
+}
+
+export async function createTerminalShare(
+  settings: ServerConnection.ISettings,
+  payload: {
+    terminal: string;
+    mode: 'rw' | 'ro';
+    ttlSeconds: number;
+    label?: string;
+  }
+): Promise<{ ok: boolean; share?: ITerminalShareInfo; error?: string }> {
+  return requestJson(settings, 'lab/api/terminal-shares', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function revokeTerminalShare(
+  settings: ServerConnection.ISettings,
+  shareId: string
+): Promise<void> {
+  await requestJson(
+    settings,
+    `lab/api/terminal-shares/${encodeURIComponent(shareId)}`,
+    { method: 'DELETE' }
+  );
+}

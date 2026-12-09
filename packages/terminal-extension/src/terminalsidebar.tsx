@@ -119,6 +119,7 @@ export interface ITerminalSidebarActions {
   requestBrowserNotifications?: () => Promise<void>;
   openAlertSettings?: () => Promise<void>;
   configureWatchPane?: (name: string) => Promise<void>;
+  shareTerminal?: (name: string) => Promise<void>;
   openRemoteMachines?: () => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
@@ -1146,6 +1147,19 @@ function TerminalSidebarComponent({
               {actions.getAgentInfo?.(name)?.isWatching
                 ? trans.__('Edit / Stop Watch Mode…')
                 : trans.__('Watch Pane (Idle / Keyword Alert)…')}
+            </button>
+          )}
+          {actions.shareTerminal && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.shareTerminal?.(name);
+              }}
+            >
+              {trans.__('Share Terminal Link…')}
             </button>
           )}
           <div className="jp-TerminalSidebar-menuDivider" />

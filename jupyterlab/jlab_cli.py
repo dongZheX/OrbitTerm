@@ -1031,6 +1031,214 @@ def _cmd_read(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_share(args: argparse.Namespace) -> int:
+    base_url, _token = _discover_server()
+    if args.revoke:
+        _api_request(
+            "DELETE",
+            f"/lab/api/terminal-shares/{urllib.parse.quote(args.revoke, safe='')}",
+        )
+        print(f"Revoked share '{args.revoke}'")
+        return 0
+
+    if args.list:
+        q = ""
+        if args.term:
+            target = _resolve_target_term_name(args.term, args.node)
+            q = f"?terminal={urllib.parse.quote(target, safe='')}"
+        res = _api_request("GET", f"/lab/api/terminal-shares{q}")
+        shares = res.get("shares") or []
+        if not shares:
+            print("No active terminal share links.")
+            return 0
+        for s in shares:
+            url = f"{base_url.rstrip('/')}/{str(s.get('path') or '').lstrip('/')}"
+            mode = str(s.get("mode") or "rw").upper()
+            viewers = int(s.get("activeViewers") or 0)
+            print(f"{s['id']:<12} {s['terminal']:<20} {mode:<4} viewers={viewers:<3} {url}")
+        return 0
+
+    raw_term = args.term or os.environ.get("JLAB_TERMINAL_NAME")
+    if not raw_term:
+        print("Error: --term is required outside a JupyterLab terminal.", file=sys.stderr)
+        return 1
+    target = _resolve_target_term_name(raw_term, args.node)
+    res = _api_request(
+        "POST",
+        "/lab/api/terminal-shares",
+        {
+            "terminal": target,
+            "mode": "ro" if args.ro else "rw",
+            "ttlSeconds": int(args.ttl),
+            "label": args.label or target,
+        },
+    )
+    share = res.get("share") or {}
+    url = f"{base_url.rstrip('/')}/{str(share.get('path') or '').lstrip('/')}"
+    mode = "VIEW-ONLY" if share.get("mode") == "ro" else "INTERACTIVE"
+    print(f"[{share.get('id')}] {mode} share link for '{target}':\n{url}")
+    return 0
+
+
+def _parse_share_url(share_url: str) -> tuple[str, str]:
+    """Parse `<origin>[/<prefix>]/lab/share/t/<token>` -> `(api_base_url, token)`."""
+    clean = share_url.strip().rstrip("/")
+    parsed = urllib.parse.urlparse(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Share URL must start with http:// or https://")
+    marker = "/lab/share/t/"
+    idx = parsed.path.find(marker)
+    if idx < 0:
+        raise ValueError("Invalid OrbitTerm share URL (expected /lab/share/t/<token>)")
+    prefix = parsed.path[:idx].rstrip("/")
+    token = parsed.path[idx + len(marker) :].split("/", 1)[0].strip()
+    if not token:
+        raise ValueError("Missing share token in URL")
+    api_base = f"{parsed.scheme}://{parsed.netloc}{prefix}/lab/share/api/{urllib.parse.quote(token, safe='')}"
+    return api_base, token
+
+
+def _share_api_request(
+    share_url: str,
+    action: str,
+    method: str = "GET",
+    payload: dict[str, Any] | None = None,
+    query: str = "",
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    api_base, _token = _parse_share_url(share_url)
+    url = f"{api_base}/{action}{query}"
+    headers = {"Accept": "application/json"}
+    data: bytes | None = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code}: {detail}") from err
+
+
+def _cmd_guest(args: argparse.Namespace) -> int:
+    sub_cmd = args.guest_action
+    share_url = args.url
+
+    if sub_cmd == "schema":
+        data = _share_api_request(share_url, "schema", "GET")
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if sub_cmd == "status":
+        data = _share_api_request(
+            share_url, "status", "GET", query=f"?lines={int(args.lines)}"
+        )
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        git = data.get("git") or {}
+        branch = f"  git={git.get('branch')} (+{git.get('added', 0)}/-{git.get('deleted', 0)})" if git.get("isRepo") else ""
+        print(
+            f"label={data.get('label')}  mode={data.get('mode')}  state={data.get('state')}  "
+            f"agent={data.get('agentKind') or '-'}  fg={data.get('foregroundProcess') or '-'}"
+        )
+        print(f"cwd={data.get('cwd') or '-'}{branch}  digest={data.get('digest')}")
+        out = str(data.get("recentOutput") or "").strip()
+        if out:
+            print("--- recent output ---")
+            print(out)
+        return 0
+
+    if sub_cmd == "read":
+        data = _share_api_request(
+            share_url,
+            "read",
+            "GET",
+            query=f"?lines={int(args.lines)}&maxChars={int(args.max_chars)}",
+        )
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        print(str(data.get("content") or ""))
+        return 0
+
+    if sub_cmd == "send":
+        text = " ".join(args.text)
+        data = _share_api_request(
+            share_url,
+            "input",
+            "POST",
+            {
+                "text": text,
+                "enter": not args.no_enter,
+                "delayMs": int(args.delay_ms),
+            },
+        )
+        if args.wait_idle is not None:
+            wait_res = _share_api_request(
+                share_url,
+                "wait",
+                "POST",
+                {
+                    "until": "idle",
+                    "idleSeconds": float(args.wait_idle),
+                    "timeout": float(args.timeout),
+                    "requireChange": True,
+                },
+                timeout=float(args.timeout) + 10.0,
+            )
+            if args.json:
+                print(json.dumps(wait_res, ensure_ascii=False, indent=2))
+            else:
+                print(str(wait_res.get("recentOutput") or ""))
+            return 0
+        print(json.dumps(data) if args.json else "Sent.")
+        return 0
+
+    if sub_cmd == "key":
+        data = _share_api_request(
+            share_url,
+            "input",
+            "POST",
+            {"keys": list(args.keys), "delayMs": int(args.delay_ms)},
+        )
+        print(json.dumps(data) if args.json else f"Sent keys: {', '.join(args.keys)}")
+        return 0
+
+    if sub_cmd == "wait":
+        until = "pattern" if args.pattern else ("change" if args.change else "idle")
+        body: dict[str, Any] = {
+            "until": until,
+            "idleSeconds": float(args.idle),
+            "timeout": float(args.timeout),
+            "lines": int(args.lines),
+            "requireChange": bool(args.require_change),
+        }
+        if args.pattern:
+            body["pattern"] = args.pattern
+        data = _share_api_request(
+            share_url,
+            "wait",
+            "POST",
+            body,
+            timeout=float(args.timeout) + 10.0,
+        )
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0 if data.get("matched") else 124
+        print(
+            f"[wait:{data.get('reason')} {data.get('elapsedMs', 0)}ms state={data.get('state')}]"
+        )
+        print(str(data.get("recentOutput") or ""))
+        return 0 if data.get("matched") else 124
+
+    print(f"Unknown guest action: {sub_cmd}", file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="jlab",
@@ -1137,6 +1345,70 @@ def main(argv: list[str] | None = None) -> int:
     p_read.add_argument("--lines", "-l", type=int, default=40, help="Number of tail lines to print (default: 40)")
     p_read.add_argument("--max-chars", type=int, default=32768, help="Max history bytes to fetch")
     p_read.set_defaults(func=_cmd_read)
+
+    p_share = sub.add_parser(
+        "share",
+        help="Create, list, or revoke a scoped single-terminal share link (guests can only use that terminal)",
+    )
+    p_share.add_argument("--term", "-t", default=None, help="Terminal name (defaults to current terminal)")
+    p_share.add_argument("--node", "-n", default=None, help="Optional remote node ID")
+    p_share.add_argument("--ro", action="store_true", help="Create a view-only (read-only) spectator link")
+    p_share.add_argument("--ttl", type=int, default=86400, help="Expiration in seconds (0 = never, default: 86400)")
+    p_share.add_argument("--label", default=None, help="Optional display label on guest page")
+    p_share.add_argument("--list", action="store_true", help="List active share links")
+    p_share.add_argument("--revoke", metavar="SHARE_ID", default=None, help="Revoke a share link immediately")
+    p_share.set_defaults(func=_cmd_share)
+
+    p_guest = sub.add_parser(
+        "guest",
+        help="Operate or inspect a shared OrbitTerm terminal via STAP v1 using ONLY its share URL (zero server token)",
+    )
+    guest_sub = p_guest.add_subparsers(dest="guest_action", required=True)
+
+    p_g_schema = guest_sub.add_parser("schema", help="Fetch the STAP v1 capability manifest for a share URL")
+    p_g_schema.add_argument("url", help="Shared terminal URL (http(s)://.../lab/share/t/<token>)")
+    p_g_schema.set_defaults(func=_cmd_guest)
+
+    p_g_status = guest_sub.add_parser("status", help="Inspect inner Agent state, process, CWD, Git, and recent output")
+    p_g_status.add_argument("url", help="Shared terminal URL")
+    p_g_status.add_argument("--lines", "-l", type=int, default=40)
+    p_g_status.add_argument("--json", action="store_true", help="Print raw structured JSON")
+    p_g_status.set_defaults(func=_cmd_guest)
+
+    p_g_read = guest_sub.add_parser("read", help="Read clean plain-text output from a shared terminal")
+    p_g_read.add_argument("url", help="Shared terminal URL")
+    p_g_read.add_argument("--lines", "-l", type=int, default=60)
+    p_g_read.add_argument("--max-chars", type=int, default=65536)
+    p_g_read.add_argument("--json", action="store_true")
+    p_g_read.set_defaults(func=_cmd_guest)
+
+    p_g_send = guest_sub.add_parser("send", help="Send a prompt/command to the shared terminal or inner Agent")
+    p_g_send.add_argument("url", help="Shared terminal URL")
+    p_g_send.add_argument("--no-enter", action="store_true", help="Do not press Enter after text")
+    p_g_send.add_argument("--delay-ms", type=int, default=40, help="Delay between text and Enter (ms, TUI-safe)")
+    p_g_send.add_argument("--wait-idle", type=float, default=None, help="Optionally wait N idle seconds and print reply")
+    p_g_send.add_argument("--timeout", type=float, default=60.0)
+    p_g_send.add_argument("--json", action="store_true")
+    p_g_send.add_argument("text", nargs="+", help="Prompt or shell command")
+    p_g_send.set_defaults(func=_cmd_guest)
+
+    p_g_key = guest_sub.add_parser("key", help="Send named control keys (ctrl+c, esc, tab, shift+tab, up, down, enter)")
+    p_g_key.add_argument("url", help="Shared terminal URL")
+    p_g_key.add_argument("--delay-ms", type=int, default=40)
+    p_g_key.add_argument("--json", action="store_true")
+    p_g_key.add_argument("keys", nargs="+", help="One or more named keys")
+    p_g_key.set_defaults(func=_cmd_guest)
+
+    p_g_wait = guest_sub.add_parser("wait", help="Wait until the inner Agent goes idle, changes output, or matches regex")
+    p_g_wait.add_argument("url", help="Shared terminal URL")
+    p_g_wait.add_argument("--idle", type=float, default=2.5, help="Idle seconds threshold (default: 2.5)")
+    p_g_wait.add_argument("--pattern", default=None, help="Wait until regex pattern matches output")
+    p_g_wait.add_argument("--change", action="store_true", help="Wait until output changes")
+    p_g_wait.add_argument("--require-change", action="store_true", help="For --idle, wait for at least one change first")
+    p_g_wait.add_argument("--timeout", type=float, default=30.0)
+    p_g_wait.add_argument("--lines", "-l", type=int, default=60)
+    p_g_wait.add_argument("--json", action="store_true")
+    p_g_wait.set_defaults(func=_cmd_guest)
 
     args = parser.parse_args(argv)
     try:

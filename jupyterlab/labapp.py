@@ -124,6 +124,23 @@ from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
 )
+from .handlers.terminal_share_handler import (
+    SharedTerminalAgentApiHandler,
+    SharedTerminalAgentWebSocketHandler,
+    SharedTerminalAssetHandler,
+    SharedTerminalPageHandler,
+    SharedTerminalWebSocketHandler,
+    TerminalShareItemHandler,
+    TerminalSharesHandler,
+    get_terminal_share_registry,
+    shared_terminal_agent_api_path,
+    shared_terminal_agent_ws_path,
+    shared_terminal_asset_path,
+    shared_terminal_page_path,
+    shared_terminal_ws_path,
+    terminal_share_item_path,
+    terminal_shares_path,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -994,6 +1011,13 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((node_reverse_tunnel_path, ReverseNodeTunnelHandler))
         handlers.append((exec_stream_ws_path, ExecStreamWebSocketHandler))
         handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
+        handlers.append((terminal_share_item_path, TerminalShareItemHandler))
+        handlers.append((terminal_shares_path, TerminalSharesHandler))
+        handlers.append((shared_terminal_asset_path, SharedTerminalAssetHandler))
+        handlers.append((shared_terminal_agent_api_path, SharedTerminalAgentApiHandler))
+        handlers.append((shared_terminal_agent_ws_path, SharedTerminalAgentWebSocketHandler))
+        handlers.append((shared_terminal_ws_path, SharedTerminalWebSocketHandler))
+        handlers.append((shared_terminal_page_path, SharedTerminalPageHandler))
 
         errored = False
 
@@ -1151,6 +1175,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         if self.serverapp is not None and getattr(self.serverapp, "web_app", None) is not None:
             close_agent_sse_streams(self.serverapp.web_app.settings)
             get_node_ws_manager(self.serverapp.web_app.settings).stop()
+            get_terminal_share_registry(self.serverapp.web_app.settings).close_all_sockets()
         await super().stop_extension()
 
     def initialize(self, argv: Sequence[str] | None = None):

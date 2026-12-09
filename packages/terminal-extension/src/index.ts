@@ -888,6 +888,17 @@ function activate(
     notifySidebar();
   };
 
+  const shareTerminal = async (name: string): Promise<void> => {
+    const { showShareTerminalDialog } = await import('./share');
+    const label = workspaceModel.getDisplayTitle(name);
+    await showShareTerminalDialog(
+      serviceManager.serverSettings,
+      trans,
+      name,
+      label
+    );
+  };
+
   const openRemoteMachines = async (): Promise<void> => {
     const { showRemoteMachinesDialog } = await import('./nodes');
     await showRemoteMachinesDialog(serviceManager.serverSettings, trans, {
@@ -2013,6 +2024,7 @@ function activate(
       requestBrowserNotifications,
       openAlertSettings,
       configureWatchPane,
+      shareTerminal,
       openRemoteMachines,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
@@ -2772,6 +2784,9 @@ function activate(
         },
         onWatchPane: () => {
           void configureWatchPane(name);
+        },
+        onShareTerminal: () => {
+          void shareTerminal(name);
         },
         onUploadImage: () => {
           widget.content.pickAndAttachImages?.();
@@ -4228,6 +4243,7 @@ class ArcTerminalHeader extends Widget {
       isSynced: () => boolean;
       onOpenDiff: () => void;
       onWatchPane: () => void;
+      onShareTerminal: () => void;
       onUploadImage: () => void;
       onClearAttention: () => void;
       onRename: () => void;
@@ -4402,6 +4418,15 @@ class ArcTerminalHeader extends Widget {
       'jp-Terminal-arcHeaderWatchBtn'
     );
     this.node.appendChild(this._watchBtn);
+
+    // Share single terminal via scoped link (interactive or view-only)
+    this._shareBtn = makeIconBtn(
+      'M10.5 3.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z|M5.5 6a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z|M10.5 8.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z|M7.3 7.1l1.4-.7|M7.3 8.9l1.4.7',
+      this._trans.__('Share Single Terminal Link…'),
+      () => this._callbacks.onShareTerminal(),
+      'jp-Terminal-arcHeaderShareBtn'
+    );
+    this.node.appendChild(this._shareBtn);
 
     // Upload Image over HTTP (works on remote servers without SSH / xclip / HTTPS)
     this._imageBtn = makeIconBtn(
@@ -4583,6 +4608,7 @@ class ArcTerminalHeader extends Widget {
     isSynced: () => boolean;
     onOpenDiff: () => void;
     onWatchPane: () => void;
+    onShareTerminal: () => void;
     onUploadImage: () => void;
     onClearAttention: () => void;
     onRename: () => void;
@@ -4606,6 +4632,7 @@ class ArcTerminalHeader extends Widget {
   private _agentBtn: HTMLButtonElement;
   private _syncBtn: HTMLButtonElement;
   private _watchBtn: HTMLButtonElement;
+  private _shareBtn: HTMLButtonElement;
   private _imageBtn: HTMLButtonElement;
   private _splitRightBtn: HTMLButtonElement;
   private _splitDownBtn: HTMLButtonElement;
