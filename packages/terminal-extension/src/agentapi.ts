@@ -479,6 +479,7 @@ export interface IRemoteNodeInfo {
   color: string;
   hasToken: boolean;
   online: boolean;
+  transport?: 'ws-forward' | 'ws-tunnel' | 'http' | 'offline';
   latencyMs: number;
   terminalCount: number;
   stats: {

@@ -642,6 +642,8 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         self._last_activity_mark: float = 0.0
         self._closed: bool = False
         self._remote_json_mode: bool = False
+        self._tunnel_channel: Any = None
+        self._tunnel_sid: str | None = None
 
     def get_compression_options(self) -> dict[str, Any] | None:
         # Avoid permessage-deflate CPU overhead on local/LAN PTY bursts.
@@ -658,6 +660,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         ):
             raise web.HTTPError(403)
 
+        from .node_ws_tunnel import get_node_ws_manager
         from .remote_nodes_handler import (
             get_remote_node_registry,
             parse_remote_terminal_name,
@@ -666,8 +669,9 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         remote_parsed = parse_remote_terminal_name(name)
         if remote_parsed is not None:
             node_id, _remote_name = remote_parsed
+            ws_ch = get_node_ws_manager(self.settings).get_channel(node_id)
             registry = get_remote_node_registry(self.settings)
-            if registry.get_node(node_id) is None:
+            if ws_ch is None and registry.get_node(node_id) is None:
                 raise web.HTTPError(404, f"Remote node not found: {node_id}")
         else:
             daemon: RustPtyDaemon | None = self.settings.get("rust_pty_daemon")
@@ -683,6 +687,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
             await ensure_async(resp)  # type: ignore[arg-type]
 
     async def open(self, name: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        from .node_ws_tunnel import get_node_ws_manager
         from .remote_nodes_handler import (
             get_remote_node_registry,
             parse_remote_terminal_name,
@@ -692,6 +697,33 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         remote_parsed = parse_remote_terminal_name(name)
         if remote_parsed is not None:
             node_id, remote_name = remote_parsed
+            ws_ch = get_node_ws_manager(self.settings).get_channel(node_id)
+            if ws_ch is not None and ws_ch.transport == "ws-tunnel":
+                # Reverse Outbound WebSocket Tunnel: multiplex raw 60 FPS binary PTY frames!
+                self._tunnel_channel = ws_ch
+
+                def _on_tunnel_frame(pkt: bytes | None) -> None:
+                    if self._closed or self.ws_connection is None:
+                        return
+                    if pkt is None:
+                        try:
+                            self.close(code=1000)
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        self.write_message(pkt, binary=True)
+                        self._touch_activity()
+                    except Exception:
+                        pass
+
+                self._tunnel_sid = ws_ch.open_pty_stream(remote_name, _on_tunnel_frame)
+                for frame in self._pending_in:
+                    ws_ch.send_pty_frame(self._tunnel_sid, frame)
+                self._pending_in.clear()
+                self._ping_task = asyncio.create_task(self._keepalive_ping())
+                return
+
             registry = get_remote_node_registry(self.settings)
             node = registry.get_node(node_id)
             if node is None:
@@ -701,8 +733,8 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                 self._upstream = await websocket_connect(
                     registry.build_ws_request(node, remote_name, use_rust_pty=True),
                     max_message_size=_WS_MAX_MESSAGE_BYTES,
-                    ping_interval=25,
-                    ping_timeout=60,
+                    ping_interval=30,
+                    ping_timeout=25,
                 )
                 self._remote_json_mode = False
             except Exception:
@@ -711,8 +743,8 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                     self._upstream = await websocket_connect(
                         registry.build_ws_request(node, remote_name, use_rust_pty=False),
                         max_message_size=_WS_MAX_MESSAGE_BYTES,
-                        ping_interval=25,
-                        ping_timeout=60,
+                        ping_interval=30,
+                        ping_timeout=25,
                     )
                     self._remote_json_mode = True
                 except Exception as err:
@@ -731,8 +763,8 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                 self._upstream = await websocket_connect(
                     daemon.ws_request(name),
                     max_message_size=_WS_MAX_MESSAGE_BYTES,
-                    ping_interval=25,
-                    ping_timeout=60,
+                    ping_interval=30,
+                    ping_timeout=25,
                 )
             except Exception as err:
                 self.log.warning("Upstream Rust PTY WS connect failed for %s: %s", name, err)
@@ -824,6 +856,13 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         if self._closed:
             return
         payload = message if isinstance(message, bytes) else message.encode("utf-8")
+        if self._tunnel_channel is not None and self._tunnel_sid is not None:
+            try:
+                self._tunnel_channel.send_pty_frame(self._tunnel_sid, payload)
+                self._touch_activity()
+            except Exception:
+                pass
+            return
         if self._upstream is None:
             if len(self._pending_in) < 128:
                 self._pending_in.append(payload)
@@ -837,6 +876,13 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
     def on_close(self) -> None:
         self._closed = True
         self._pending_in.clear()
+        if self._tunnel_channel is not None and self._tunnel_sid is not None:
+            try:
+                self._tunnel_channel.close_pty_stream(self._tunnel_sid)
+            except Exception:
+                pass
+            self._tunnel_channel = None
+            self._tunnel_sid = None
         if self._upstream is not None:
             try:
                 self._upstream.close()

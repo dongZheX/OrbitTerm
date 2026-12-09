@@ -1,8 +1,9 @@
 """Lightweight `jlab` CLI for Agent terminals running inside OrbitTerm / JupyterLab.
 
 Enables CLI agents (`agy`, Claude Code, Codex, Gemini CLI) and users to:
-- `jlab nodes` — list, add, remove, or Ray-discover remote HTTP OrbitTerm machines
-- `jlab run --node <id> "<cmd>"` — execute commands on remote machines over HTTP (no SSH)
+- `jlab nodes` — list, add, remove, or Ray-discover remote OrbitTerm machines
+- `jlab agent --hub <url> --token <tok> --id <id>` — reverse outbound WS tunnel for NAT/firewall machines
+- `jlab run --node <id> "<cmd>"` — stream commands live over WebSocket (HTTP fallback, no SSH)
 - `jlab terms` / `jlab new --node <id>` — list or spawn local & remote terminals
 - `jlab send --term <name> [--node <id>] "<cmd>"` — inject commands into a live terminal pane
 - `jlab read --term <name> [--node <id>]` — read recent plain-text output from any terminal
@@ -16,8 +17,11 @@ Enables CLI agents (`agy`, Claude Code, Codex, Gemini CLI) and users to:
 from __future__ import annotations
 
 import argparse
+import asyncio
+import datetime
 import json
 import os
+import socket
 import sys
 import urllib.error
 import urllib.parse
@@ -274,7 +278,12 @@ def _cmd_nodes(args: argparse.Namespace) -> int:
         print("No remote machines configured. Use `jlab nodes --add <id> <http://host:port> --token <tok>`.")
         return 0
     for n in nodes:
-        state = f"ONLINE {n.get('latencyMs', 0)}ms" if n.get("online") else f"OFFLINE ({n.get('error') or 'unreachable'})"
+        transport = str(n.get("transport") or ("http" if n.get("online") else "offline")).upper()
+        state = (
+            f"{transport} {n.get('latencyMs', 0)}ms"
+            if n.get("online")
+            else f"OFFLINE ({n.get('error') or 'unreachable'})"
+        )
         stats = n.get("stats") or {}
         hw_parts: list[str] = []
         if stats.get("cpuPercent") is not None:
@@ -286,9 +295,107 @@ def _cmd_nodes(args: argparse.Namespace) -> int:
             hw_parts.append(f"GPU {gpu.get('vramUsedGb', 0):.1f}/{gpu.get('vramTotalGb', 0):.0f}G")
         hw = f" | {' · '.join(hw_parts)}" if hw_parts else ""
         print(
-            f"{n['id']:<14} {n['name']:<18} {n['url']:<28} {state:<18} terms={n.get('terminalCount', 0)}{hw}"
+            f"{n['id']:<14} {n['name']:<18} {n['url']:<28} {state:<22} terms={n.get('terminalCount', 0)}{hw}"
         )
     return 0
+
+
+def _to_ws_url(base_url: str, path: str) -> str:
+    clean = base_url.rstrip("/")
+    if clean.startswith("https://"):
+        ws_base = "wss://" + clean[len("https://") :]
+    elif clean.startswith("http://"):
+        ws_base = "ws://" + clean[len("http://") :]
+    elif clean.startswith(("ws://", "wss://")):
+        ws_base = clean
+    else:
+        ws_base = f"ws://{clean}"
+    return f"{ws_base}{path}"
+
+
+async def _run_via_ws(
+    base_url: str,
+    token: str,
+    node: str,
+    command: str,
+    cwd: str | None,
+    timeout: float,
+) -> int:
+    from tornado import httpclient
+    from tornado.websocket import websocket_connect
+
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"token {token}"
+    req = httpclient.HTTPRequest(
+        _to_ws_url(base_url, "/lab/api/exec-ws"),
+        headers=headers,
+        connect_timeout=5.0,
+    )
+    ws = await websocket_connect(req, max_message_size=16 * 1024 * 1024)
+    streamed_any_out = False
+    streamed_any_err = False
+    last_out_nl = True
+    last_err_nl = True
+    try:
+        ws.write_message(
+            json.dumps(
+                {
+                    "node": node,
+                    "command": command,
+                    "cwd": cwd,
+                    "timeout": timeout,
+                }
+            ),
+            binary=False,
+        )
+        while True:
+            raw = await ws.read_message()
+            if raw is None:
+                return 1
+            msg = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            mtype = msg.get("type")
+            if mtype == "chunk":
+                data = str(msg.get("data") or "")
+                if not data:
+                    continue
+                if msg.get("stream") == "stderr":
+                    sys.stderr.write(data)
+                    sys.stderr.flush()
+                    streamed_any_err = True
+                    last_err_nl = data.endswith("\n")
+                else:
+                    sys.stdout.write(data)
+                    sys.stdout.flush()
+                    streamed_any_out = True
+                    last_out_nl = data.endswith("\n")
+            elif mtype == "done":
+                res = msg.get("result") or {}
+                if not streamed_any_out and res.get("stdout"):
+                    out_s = str(res["stdout"])
+                    sys.stdout.write(out_s)
+                    last_out_nl = out_s.endswith("\n")
+                    streamed_any_out = True
+                if not streamed_any_err and res.get("stderr"):
+                    err_s = str(res["stderr"])
+                    sys.stderr.write(err_s)
+                    last_err_nl = err_s.endswith("\n")
+                    streamed_any_err = True
+                if streamed_any_out and not last_out_nl:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                if streamed_any_err and not last_err_nl:
+                    sys.stderr.write("\n")
+                    sys.stderr.flush()
+                if res.get("timedOut"):
+                    print(f"[Timed out after {timeout}s]", file=sys.stderr)
+                    return 124
+                return int(res.get("returncode", 0 if res.get("ok") else 1))
+            elif mtype == "error":
+                print(f"Error: {msg.get('error', 'Remote execution failed')}", file=sys.stderr)
+                return 1
+    finally:
+        ws.close()
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -296,11 +403,23 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if not command:
         print("Error: command is required.", file=sys.stderr)
         return 1
+    node = args.node or "local"
+
+    if not getattr(args, "http", False):
+        try:
+            base_url, token = _discover_server()
+            return asyncio.run(
+                _run_via_ws(base_url, token, node, command, args.cwd, float(args.timeout))
+            )
+        except Exception:
+            # Fall back transparently to HTTP POST /lab/api/exec
+            pass
+
     res = _api_request(
         "POST",
         "/lab/api/exec",
         {
-            "node": args.node or "local",
+            "node": node,
             "command": command,
             "cwd": args.cwd,
             "timeout": args.timeout,
@@ -323,6 +442,386 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(f"[Timed out after {args.timeout}s]", file=sys.stderr)
         return 124
     return int(res.get("returncode", 0 if res.get("ok") else 1))
+
+
+async def _run_reverse_agent(
+    hub_url: str,
+    token: str,
+    node_id: str,
+    display_name: str,
+    ephemeral: bool,
+) -> int:
+    """Connect outbound WebSocket tunnel to Hub and serve local Rust PTY + streaming exec."""
+    from tornado import httpclient
+    from tornado.websocket import WebSocketClientConnection, websocket_connect
+
+    from .handlers.agent_workspace_handler import AgentWorkspaceStore
+    from .handlers.node_ws_tunnel import (
+        decode_mux_frame,
+        encode_mux_frame,
+        stream_local_command,
+    )
+    from .handlers.rust_pty_bridge import RustPtyDaemon, _find_rust_pty_binary
+
+    binary = _find_rust_pty_binary()
+    daemon: RustPtyDaemon | None = None
+    if binary is not None:
+        state_file = (
+            Path.home() / ".jupyter" / f"orbitterm-agent-{node_id}.json"
+            if not ephemeral
+            else None
+        )
+        daemon = RustPtyDaemon(binary, persistent=not ephemeral, state_file=state_file)
+        if daemon.start():
+            print(
+                f"[jlab agent] Rust PTY daemon active (pid={daemon.pid}, port={daemon.port})",
+                flush=True,
+            )
+        else:
+            daemon = None
+            print("[jlab agent] Warning: Rust PTY failed to start; exec-only mode", flush=True)
+    else:
+        print("[jlab agent] Warning: jupyterlab-pty-rs not found; exec-only mode", flush=True)
+
+    store = AgentWorkspaceStore()
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/bash")
+    query = urllib.parse.urlencode({"id": node_id, "name": display_name})
+    ws_url = _to_ws_url(hub_url, f"/lab/api/node-tunnel?{query}")
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"token {token}"
+
+    def _iso_now() -> str:
+        return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    def _next_term_id() -> str:
+        if daemon is None or not daemon.is_running:
+            return "1"
+        existing = {str(s.get("id") or "") for s in daemon.list_sessions()}
+        idx = 1
+        while str(idx) in existing:
+            idx += 1
+        return str(idx)
+
+    async def _handle_agent_rpc(
+        ws: WebSocketClientConnection,
+        msg: dict[str, Any],
+        push_hb: Any,
+    ) -> None:
+        req_id = str(msg.get("reqId") or "")
+        method = str(msg.get("method") or "")
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+
+        async def _send_chunk(stream: str, data: str) -> None:
+            ws.write_message(
+                json.dumps(
+                    {
+                        "type": "rpc_chunk",
+                        "reqId": req_id,
+                        "stream": stream,
+                        "data": data,
+                    }
+                ),
+                binary=False,
+            )
+
+        try:
+            result: dict[str, Any]
+            if method == "exec":
+                cmd = str(params.get("command") or "").strip()
+                if not cmd:
+                    raise ValueError("command is required")
+                cwd = str(params.get("cwd") or "").strip() or None
+                timeout = max(1.0, min(300.0, float(params.get("timeout", 60.0))))
+                result = await stream_local_command(cmd, cwd, timeout, _send_chunk)
+            elif method == "list_terminals":
+                if daemon is None or not daemon.is_running:
+                    result = {"terminals": []}
+                else:
+                    sessions = await asyncio.to_thread(daemon.list_sessions)
+                    result = {
+                        "terminals": [
+                            {"name": str(s.get("id")), "last_activity": _iso_now()}
+                            for s in sessions
+                            if s.get("id") and s.get("alive", True)
+                        ]
+                    }
+            elif method == "create_terminal":
+                if daemon is None or (not daemon.is_running and not daemon.start()):
+                    raise RuntimeError("Rust PTY daemon unavailable on agent")
+                sid = str(params.get("name") or "").strip() or await asyncio.to_thread(
+                    _next_term_id
+                )
+                cwd = str(params.get("cwd") or "").strip() or os.getcwd()
+                env = {
+                    "PROMPT_EOL_MARK": "",
+                    "JLAB_TERMINAL_NAME": sid,
+                }
+                await asyncio.to_thread(
+                    daemon.create_session,
+                    sid,
+                    cwd,
+                    shell,
+                    env,
+                    24,
+                    80,
+                )
+                result = {"terminal": {"name": sid, "last_activity": _iso_now()}}
+            elif method == "delete_terminal":
+                name = str(params.get("name") or "")
+                if daemon is not None and daemon.is_running and name:
+                    await asyncio.to_thread(daemon.delete_session, name)
+                result = {"ok": True}
+            elif method == "terminal_send":
+                name = str(params.get("name") or "")
+                text = str(params.get("text") or "")
+                enter = bool(params.get("enter", True))
+                payload = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
+                if daemon is None or not daemon.is_running:
+                    raise RuntimeError("Rust PTY daemon unavailable on agent")
+                pty_ws = await websocket_connect(daemon.ws_request(name))
+                try:
+                    pty_ws.write_message(b"\x00" + payload.encode("utf-8"), binary=True)
+                    await asyncio.sleep(0.05)
+                finally:
+                    pty_ws.close()
+                result = {"ok": True, "terminal": name}
+            elif method == "terminal_history":
+                name = str(params.get("name") or "")
+                plain = bool(params.get("plain", True))
+                max_chars = min(int(params.get("maxChars", 65536)), 1024 * 1024)
+                if daemon is None or not daemon.is_running:
+                    raise RuntimeError("Rust PTY daemon unavailable on agent")
+                raw = await asyncio.to_thread(
+                    daemon.get_history, name, max_chars, plain
+                )
+                result = {"name": name, "content": raw, "plain": plain}
+            else:
+                raise ValueError(f"Unknown RPC method: {method}")
+
+            ws.write_message(
+                json.dumps({"type": "rpc_res", "reqId": req_id, "ok": True, "result": result}),
+                binary=False,
+            )
+            if method in ("create_terminal", "delete_terminal"):
+                await push_hb()
+        except Exception as err:
+            try:
+                ws.write_message(
+                    json.dumps(
+                        {"type": "rpc_res", "reqId": req_id, "ok": False, "error": str(err)}
+                    ),
+                    binary=False,
+                )
+            except Exception:
+                pass
+
+    backoff = 1.0
+    try:
+        while True:
+            pty_upstreams: dict[str, tuple[WebSocketClientConnection, asyncio.Task[None]]] = {}
+            pty_pending: dict[str, list[bytes]] = {}
+            ws: WebSocketClientConnection | None = None
+            hb_task: asyncio.Task[None] | None = None
+            try:
+                req = httpclient.HTTPRequest(ws_url, headers=headers, connect_timeout=8.0)
+                ws = await websocket_connect(
+                    req,
+                    max_message_size=16 * 1024 * 1024,
+                    ping_interval=30,
+                    ping_timeout=25,
+                )
+                backoff = 1.0
+                print(
+                    f"[jlab agent] Connected outbound WS tunnel '{node_id}' ({display_name}) -> {hub_url}",
+                    flush=True,
+                )
+                active_ws = ws
+
+                async def _push_heartbeat() -> None:
+                    stats = await asyncio.to_thread(store.get_system_stats)
+                    terms: list[dict[str, Any]] = []
+                    telemetry: dict[str, dict[str, Any]] = {}
+                    if daemon is not None and daemon.is_running:
+                        sessions = await asyncio.to_thread(daemon.list_sessions)
+                        now_iso = _iso_now()
+                        for s in sessions:
+                            sid = str(s.get("id") or "")
+                            if not sid or not s.get("alive", True):
+                                continue
+                            terms.append({"name": sid, "last_activity": now_iso})
+                            telemetry[sid] = {
+                                "name": sid,
+                                "state": "idle",
+                                "summary": display_name,
+                                "cwd": str(s.get("cwd") or ""),
+                                "foreground": "",
+                            }
+                    active_ws.write_message(
+                        json.dumps(
+                            {
+                                "type": "heartbeat",
+                                "terminals": terms,
+                                "stats": stats,
+                                "telemetry": telemetry,
+                            }
+                        ),
+                        binary=False,
+                    )
+
+                async def _hb_loop() -> None:
+                    while True:
+                        await _push_heartbeat()
+                        await asyncio.sleep(4.0)
+
+                async def _open_pty(sid: str, term_name: str) -> None:
+                    if daemon is None or not daemon.is_running:
+                        active_ws.write_message(
+                            json.dumps({"type": "pty_closed", "streamId": sid}), binary=False
+                        )
+                        pty_pending.pop(sid, None)
+                        return
+                    try:
+                        pws = await websocket_connect(
+                            daemon.ws_request(term_name),
+                            max_message_size=16 * 1024 * 1024,
+                            ping_interval=30,
+                            ping_timeout=25,
+                        )
+                    except Exception:
+                        active_ws.write_message(
+                            json.dumps({"type": "pty_closed", "streamId": sid}), binary=False
+                        )
+                        pty_pending.pop(sid, None)
+                        return
+
+                    for queued in pty_pending.pop(sid, []):
+                        try:
+                            pws.write_message(queued, binary=True)
+                        except Exception:
+                            break
+
+                    async def _pump() -> None:
+                        try:
+                            while True:
+                                pkt = await pws.read_message()
+                                if pkt is None:
+                                    break
+                                data = pkt if isinstance(pkt, bytes) else pkt.encode("utf-8")
+                                active_ws.write_message(
+                                    encode_mux_frame(sid, data), binary=True
+                                )
+                        except Exception:
+                            pass
+                        finally:
+                            pty_upstreams.pop(sid, None)
+                            try:
+                                pws.close()
+                            except Exception:
+                                pass
+                            try:
+                                active_ws.write_message(
+                                    json.dumps({"type": "pty_closed", "streamId": sid}),
+                                    binary=False,
+                                )
+                            except Exception:
+                                pass
+
+                    pty_upstreams[sid] = (pws, asyncio.create_task(_pump()))
+
+                hb_task = asyncio.create_task(_hb_loop())
+
+                while True:
+                    raw = await active_ws.read_message()
+                    if raw is None:
+                        break
+                    if isinstance(raw, bytes):
+                        decoded = decode_mux_frame(raw)
+                        if decoded is not None:
+                            sid, payload = decoded
+                            entry = pty_upstreams.get(sid)
+                            if entry is not None:
+                                try:
+                                    entry[0].write_message(payload, binary=True)
+                                except Exception:
+                                    pass
+                            elif sid in pty_pending:
+                                pty_pending[sid].append(payload)
+                        continue
+                    try:
+                        msg = json.loads(raw)
+                    except Exception:
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
+                    mtype = msg.get("type")
+                    if mtype == "rpc_req":
+                        asyncio.create_task(_handle_agent_rpc(active_ws, msg, _push_heartbeat))
+                    elif mtype == "pty_open":
+                        sid = str(msg.get("streamId") or "")
+                        tname = str(msg.get("terminal") or "")
+                        if sid and tname:
+                            pty_pending[sid] = []
+                            asyncio.create_task(_open_pty(sid, tname))
+                    elif mtype == "pty_close":
+                        sid = str(msg.get("streamId") or "")
+                        pty_pending.pop(sid, None)
+                        entry = pty_upstreams.pop(sid, None)
+                        if entry is not None:
+                            if not entry[1].done():
+                                entry[1].cancel()
+                            try:
+                                entry[0].close()
+                            except Exception:
+                                pass
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                print(
+                    f"[jlab agent] Tunnel disconnected ({err}); reconnecting in {backoff:.0f}s...",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            finally:
+                if hb_task is not None and not hb_task.done():
+                    hb_task.cancel()
+                for sid, (pws, ptask) in list(pty_upstreams.items()):
+                    if not ptask.done():
+                        ptask.cancel()
+                    try:
+                        pws.close()
+                    except Exception:
+                        pass
+                pty_upstreams.clear()
+                pty_pending.clear()
+                if ws is not None:
+                    try:
+                        ws.close()
+                    except Exception:
+                        pass
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2.0, 20.0)
+    finally:
+        if daemon is not None and ephemeral:
+            daemon.stop()
+
+
+def _cmd_agent(args: argparse.Namespace) -> int:
+    node_id = (args.id or socket.gethostname().split(".")[0] or "node").strip()
+    display_name = (args.name or node_id).strip()
+    try:
+        return asyncio.run(
+            _run_reverse_agent(
+                hub_url=args.hub,
+                token=args.token or "",
+                node_id=node_id,
+                display_name=display_name,
+                ephemeral=bool(args.ephemeral),
+            )
+        )
+    except KeyboardInterrupt:
+        print("\n[jlab agent] Stopped.", flush=True)
+        return 0
 
 
 def _cmd_terms(args: argparse.Namespace) -> int:
@@ -445,12 +944,30 @@ def main(argv: list[str] | None = None) -> int:
     p_nodes.add_argument("--ray-port", type=int, default=8888, help="Suggested OrbitTerm port for Ray nodes")
     p_nodes.set_defaults(func=_cmd_nodes)
 
-    p_run = sub.add_parser("run", help="Run a shell command on a local or remote machine over HTTP (no SSH)")
+    p_run = sub.add_parser(
+        "run", help="Stream a shell command on a local or remote machine over WebSocket (HTTP fallback)"
+    )
     p_run.add_argument("--node", "-n", default="local", help="Target node ID (default: local)")
     p_run.add_argument("--cwd", default=None, help="Working directory on target machine")
     p_run.add_argument("--timeout", type=float, default=60.0, help="Command timeout in seconds")
+    p_run.add_argument("--http", action="store_true", help="Force HTTP instead of WebSocket streaming")
     p_run.add_argument("cmd", nargs=argparse.REMAINDER, help="Shell command to run")
     p_run.set_defaults(func=_cmd_run)
+
+    p_agent = sub.add_parser(
+        "agent",
+        help="Connect this NAT/firewalled machine outbound via Reverse WebSocket Tunnel to an OrbitTerm Hub",
+    )
+    p_agent.add_argument("--hub", required=True, help="OrbitTerm Hub URL (e.g. http://hub:8888)")
+    p_agent.add_argument("--token", default="", help="Hub auth token")
+    p_agent.add_argument("--id", default=None, help="Node ID to register on Hub (default: hostname)")
+    p_agent.add_argument("--name", default=None, help="Display name for this node")
+    p_agent.add_argument(
+        "--ephemeral",
+        action="store_true",
+        help="Stop local Rust PTY daemon when agent exits instead of keeping sessions alive",
+    )
+    p_agent.set_defaults(func=_cmd_agent)
 
     p_terms = sub.add_parser("terms", help="List running local and remote terminals")
     p_terms.add_argument("--node", "-n", default=None, help="Filter by node ID ('local' or remote node ID)")

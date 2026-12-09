@@ -2031,3 +2031,68 @@
   font-size: var(--jp-ui-font-size0);
   color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
 }
+
+.jp-OrbitNodesDialog-transport {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
+}
+
+.jp-OrbitNodesDialog-transport.jp-mod-ws-tunnel {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+.jp-OrbitNodesDialog-transport.jp-mod-ws-forward {
+  background-color: rgba(6, 182, 212, 0.16);
+  border-color: rgba(6, 182, 212, 0.45);
+  color: #22d3ee;
+}
+
+.jp-OrbitNodesDialog-transport.jp-mod-http {
+  background-color: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+}
+
+.jp-OrbitNodesDialog-transport.jp-mod-offline {
+  background-color: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+.jp-OrbitNodesDialog-tunnelBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitNodesDialog-tunnelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jp-OrbitNodesDialog-tunnelCmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  overflow-x: auto;
+  white-space: nowrap;
+}

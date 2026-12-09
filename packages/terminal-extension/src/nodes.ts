@@ -148,6 +148,48 @@ class RemoteMachinesDialogBody extends Widget {
     this._rayResults.className = 'jp-OrbitNodesDialog-rayResults';
     this.node.appendChild(this._rayResults);
 
+    // Reverse Outbound WebSocket Tunnel helper for NAT / firewalled machines
+    const tunnelDivider = document.createElement('hr');
+    tunnelDivider.className = 'jp-OrbitAlertDialog-divider';
+    this.node.appendChild(tunnelDivider);
+
+    const tunnelBox = document.createElement('div');
+    tunnelBox.className = 'jp-OrbitNodesDialog-tunnelBox';
+    const tunnelLabel = document.createElement('div');
+    tunnelLabel.className = 'jp-OrbitAlertDialog-sectionTitle';
+    tunnelLabel.textContent = trans.__(
+      'Reverse Outbound WS Tunnel (NAT / No Inbound Port)'
+    );
+    const hubOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://<hub-host>:8888';
+    const tunnelCmd = `jlab agent --hub ${hubOrigin} --token <hub-token> --id gpu02`;
+    const tunnelRow = document.createElement('div');
+    tunnelRow.className = 'jp-OrbitNodesDialog-tunnelRow';
+    const tunnelCode = document.createElement('code');
+    tunnelCode.className = 'jp-OrbitNodesDialog-tunnelCmd';
+    tunnelCode.textContent = tunnelCmd;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
+    copyBtn.textContent = trans.__('Copy');
+    copyBtn.addEventListener('click', () => {
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(tunnelCmd).then(() => {
+          copyBtn.textContent = trans.__('Copied');
+          window.setTimeout(() => {
+            copyBtn.textContent = trans.__('Copy');
+          }, 1500);
+        });
+      }
+    });
+    tunnelRow.appendChild(tunnelCode);
+    tunnelRow.appendChild(copyBtn);
+    tunnelBox.appendChild(tunnelLabel);
+    tunnelBox.appendChild(tunnelRow);
+    this.node.appendChild(tunnelBox);
+
     void this._refreshList();
   }
 
@@ -190,6 +232,18 @@ class RemoteMachinesDialogBody extends Widget {
         : 'jp-OrbitNodesDialog-dot jp-mod-offline';
       const nameSpan = document.createElement('span');
       nameSpan.textContent = `${node.name} (${node.id})`;
+      const transportPill = document.createElement('span');
+      const transport =
+        node.transport ?? (node.online ? 'http' : 'offline');
+      transportPill.className = `jp-OrbitNodesDialog-transport jp-mod-${transport}`;
+      transportPill.textContent =
+        transport === 'ws-tunnel'
+          ? this._trans.__('WS-TUNNEL')
+          : transport === 'ws-forward'
+            ? this._trans.__('WS')
+            : transport === 'http'
+              ? this._trans.__('HTTP')
+              : this._trans.__('OFFLINE');
       const metaSpan = document.createElement('span');
       metaSpan.className = 'jp-OrbitNodesDialog-cardMeta';
       metaSpan.textContent = node.online
@@ -197,6 +251,7 @@ class RemoteMachinesDialogBody extends Widget {
         : node.error || this._trans.__('Offline');
       titleLine.appendChild(dot);
       titleLine.appendChild(nameSpan);
+      titleLine.appendChild(transportPill);
       titleLine.appendChild(metaSpan);
       info.appendChild(titleLine);
 
@@ -237,7 +292,10 @@ class RemoteMachinesDialogBody extends Widget {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
-      delBtn.textContent = this._trans.__('Remove');
+      delBtn.textContent =
+        node.transport === 'ws-tunnel'
+          ? this._trans.__('Disconnect')
+          : this._trans.__('Remove');
       delBtn.addEventListener('click', () => {
         void deleteRemoteNode(this._settings, node.id).then(() => {
           this._callbacks.onNodesChanged();

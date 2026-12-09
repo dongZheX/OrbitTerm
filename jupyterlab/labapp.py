@@ -94,6 +94,15 @@ from .handlers.rust_pty_bridge import (
     attach_rust_pty,
     rust_pty_ws_path,
 )
+from .handlers.node_ws_tunnel import (
+    ExecStreamWebSocketHandler,
+    NodeControlWebSocketHandler,
+    ReverseNodeTunnelHandler,
+    exec_stream_ws_path,
+    get_node_ws_manager,
+    node_control_ws_path,
+    node_reverse_tunnel_path,
+)
 from .handlers.remote_nodes_handler import (
     DiscoverRayNodesHandler,
     RemoteExecHandler,
@@ -887,6 +896,10 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         if not rust_pty_active:
             enhance_terminal_manager(term_manager, self.serverapp)
         attach_remote_nodes(term_manager, self.serverapp, self.log)
+        ws_mgr = get_node_ws_manager(self.serverapp.web_app.settings)
+        from tornado.ioloop import IOLoop
+
+        IOLoop.current().add_callback(ws_mgr.start)
 
         # Set config for Jupyterlab
         page_config = self.serverapp.web_app.settings.setdefault("page_config_data", {})
@@ -977,6 +990,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((remote_nodes_path, RemoteNodesHandler))
         handlers.append((remote_exec_path, RemoteExecHandler))
         handlers.append((terminal_send_path, TerminalSendHandler))
+        handlers.append((node_control_ws_path, NodeControlWebSocketHandler))
+        handlers.append((node_reverse_tunnel_path, ReverseNodeTunnelHandler))
+        handlers.append((exec_stream_ws_path, ExecStreamWebSocketHandler))
         handlers.append((rust_pty_ws_path, RustPtyWebSocketHandler))
 
         errored = False
@@ -1131,9 +1147,10 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         super().initialize_handlers()
 
     async def stop_extension(self):
-        """Close active SSE streams promptly on server shutdown."""
+        """Close active SSE streams and remote WS channels promptly on server shutdown."""
         if self.serverapp is not None and getattr(self.serverapp, "web_app", None) is not None:
             close_agent_sse_streams(self.serverapp.web_app.settings)
+            get_node_ws_manager(self.serverapp.web_app.settings).stop()
         await super().stop_extension()
 
     def initialize(self, argv: Sequence[str] | None = None):

@@ -512,6 +512,11 @@ class TerminalStatusHandler(APIHandler):
             _collect_terminals_snapshot, store, snapshot, include_git
         )
         if self.get_query_argument("includeRemote", "1") != "0":
+            from .node_ws_tunnel import get_node_ws_manager
+
+            ws_telem = get_node_ws_manager(self.settings).collect_ws_telemetry()
+            if ws_telem:
+                result.update(ws_telem)
             remote_registry = self.settings.get("remote_node_registry")
             if remote_registry is not None:
                 try:
@@ -519,7 +524,8 @@ class TerminalStatusHandler(APIHandler):
                         remote_registry.collect_remote_telemetry_sync
                     )
                     if remote_telem:
-                        result.update(remote_telem)
+                        for k, v in remote_telem.items():
+                            result.setdefault(k, v)
                 except Exception:
                     pass
         store.prune_statuses(live_names)
@@ -853,7 +859,23 @@ class TerminalHistoryHandler(APIHandler):
 
         remote_parsed = parse_remote_terminal_name(name)
         if remote_parsed is not None:
+            from .node_ws_tunnel import get_node_ws_manager
+
             node_id, remote_name = remote_parsed
+            ws_ch = get_node_ws_manager(self.settings).get_channel(node_id)
+            if ws_ch is not None:
+                try:
+                    data = await ws_ch.rpc(
+                        "terminal_history",
+                        {"name": remote_name, "plain": plain, "maxChars": max_chars},
+                        timeout=6.0,
+                    )
+                    content = str(data.get("content") or "") if isinstance(data, dict) else ""
+                    self.finish(json.dumps({"name": name, "content": content, "plain": plain}))
+                    return
+                except Exception as err:
+                    if ws_ch.transport == "ws-tunnel":
+                        raise web.HTTPError(502, f"WS tunnel history error: {err}") from err
             registry = get_remote_node_registry(self.settings)
             node = registry.get_node(node_id)
             if node is None:
@@ -1022,6 +1044,11 @@ class AgentEventsSSEHandler(APIHandler):
         telemetry = await asyncio.to_thread(
             _collect_terminals_snapshot, store, snapshot, True
         )
+        from .node_ws_tunnel import get_node_ws_manager
+
+        ws_telem = get_node_ws_manager(self.settings).collect_ws_telemetry()
+        if ws_telem:
+            telemetry.update(ws_telem)
         remote_registry = self.settings.get("remote_node_registry")
         if remote_registry is not None:
             try:
@@ -1029,7 +1056,8 @@ class AgentEventsSSEHandler(APIHandler):
                     remote_registry.collect_remote_telemetry_sync
                 )
                 if remote_telem:
-                    telemetry.update(remote_telem)
+                    for k, v in remote_telem.items():
+                        telemetry.setdefault(k, v)
             except Exception:
                 pass
         store.prune_statuses(live_names)

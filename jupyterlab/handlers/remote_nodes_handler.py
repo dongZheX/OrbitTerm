@@ -372,15 +372,50 @@ def attach_remote_nodes(
     orig_terminate = term_manager.terminate
 
     def wrapped_list() -> list[dict[str, Any]]:
+        from .node_ws_tunnel import get_node_ws_manager
+
         local_models = list(orig_list())
-        remote_models = registry.list_remote_terminals_sync(force=False)
-        return local_models + remote_models
+        seen_names = {str(m.get("name") or "") for m in local_models}
+        combined = list(local_models)
+        ws_mgr = get_node_ws_manager(serverapp.web_app.settings)
+        ws_node_ids: set[str] = set()
+        for m in ws_mgr.list_ws_terminals():
+            nm = str(m.get("name") or "")
+            if nm and nm not in seen_names:
+                seen_names.add(nm)
+                combined.append(m)
+                parsed = parse_remote_terminal_name(nm)
+                if parsed:
+                    ws_node_ids.add(parsed[0])
+        for m in registry.list_remote_terminals_sync(force=False):
+            nm = str(m.get("name") or "")
+            parsed = parse_remote_terminal_name(nm)
+            if parsed and parsed[0] in ws_node_ids:
+                continue
+            if nm and nm not in seen_names:
+                seen_names.add(nm)
+                combined.append(m)
+        return combined
 
     def wrapped_get(name: str) -> dict[str, Any]:
+        from .node_ws_tunnel import get_node_ws_manager
+
         parsed = parse_remote_terminal_name(name)
         if parsed is None:
             return orig_get(name)
         node_id, remote_name = parsed
+        ws_mgr = get_node_ws_manager(serverapp.web_app.settings)
+        ch = ws_mgr.get_channel(node_id)
+        if ch is not None:
+            for item in ch.terminals:
+                if str(item.get("name") or "") == remote_name:
+                    return {
+                        "name": name,
+                        "last_activity": item.get("last_activity") or utcnow().isoformat(),
+                    }
+            # Reverse-tunneled terminals may just have been created before next heartbeat.
+            if ch.transport == "ws-tunnel":
+                return {"name": name, "last_activity": utcnow().isoformat()}
         node = registry.get_node(node_id)
         if node is None:
             raise web.HTTPError(404, f"Remote node not found: {node_id}")
@@ -438,11 +473,25 @@ def attach_remote_nodes(
             raise web.HTTPError(502, f"Failed to create remote terminal: {err}") from err
 
     async def wrapped_terminate(name: str, force: bool = False) -> None:
+        from .node_ws_tunnel import get_node_ws_manager
+
         parsed = parse_remote_terminal_name(name)
         if parsed is None:
             await orig_terminate(name, force=force)
             return
         node_id, remote_name = parsed
+        ws_mgr = get_node_ws_manager(serverapp.web_app.settings)
+        ch = ws_mgr.get_channel(node_id)
+        if ch is not None:
+            try:
+                await ch.rpc("delete_terminal", {"name": remote_name}, timeout=6.0)
+            except Exception as err:
+                logger.warning("WS remote terminate error for %s: %s", name, err)
+            ch.terminals = [
+                t for t in ch.terminals if str(t.get("name") or "") != remote_name
+            ]
+            registry.invalidate_cache(node_id)
+            return
         node = registry.get_node(node_id)
         if node is None:
             return
@@ -548,34 +597,79 @@ class RemoteNodesHandler(APIHandler):
 
     @web.authenticated
     async def get(self) -> None:
+        from .node_ws_tunnel import get_node_ws_manager
+
         registry = get_remote_node_registry(self.settings)
+        ws_mgr = get_node_ws_manager(self.settings)
+        ws_mgr.ensure_forward_connections()
         nodes = registry.list_nodes()
-        probed = await asyncio.gather(
-            *(asyncio.to_thread(registry.probe_node_sync, node) for node in nodes),
-            return_exceptions=True,
-        )
+
         result: list[dict[str, Any]] = []
-        for node, status in zip(nodes, probed):
-            st = (
-                status
-                if isinstance(status, dict)
-                else {"online": False, "latencyMs": 0, "terminalCount": 0, "stats": None, "error": str(status)}
+        seen_ids: set[str] = set()
+        http_probe_nodes: list[dict[str, Any]] = []
+        for node in nodes:
+            seen_ids.add(node["id"])
+            ch = ws_mgr.get_channel(node["id"])
+            if ch is not None:
+                result.append(
+                    {
+                        "id": node["id"],
+                        "name": node["name"],
+                        "url": node["url"],
+                        "enabled": node["enabled"],
+                        "color": node["color"],
+                        "hasToken": bool(node.get("token")),
+                        "online": True,
+                        "transport": ch.transport,
+                        "latencyMs": ch.latency_ms,
+                        "terminalCount": len(ch.terminals),
+                        "stats": ch.stats,
+                        "error": None,
+                    }
+                )
+            else:
+                http_probe_nodes.append(node)
+
+        if http_probe_nodes:
+            probed = await asyncio.gather(
+                *(asyncio.to_thread(registry.probe_node_sync, node) for node in http_probe_nodes),
+                return_exceptions=True,
             )
-            result.append(
-                {
-                    "id": node["id"],
-                    "name": node["name"],
-                    "url": node["url"],
-                    "enabled": node["enabled"],
-                    "color": node["color"],
-                    "hasToken": bool(node.get("token")),
-                    **st,
-                }
-            )
+            for node, status in zip(http_probe_nodes, probed):
+                st = (
+                    status
+                    if isinstance(status, dict)
+                    else {
+                        "online": False,
+                        "latencyMs": 0,
+                        "terminalCount": 0,
+                        "stats": None,
+                        "error": str(status),
+                    }
+                )
+                result.append(
+                    {
+                        "id": node["id"],
+                        "name": node["name"],
+                        "url": node["url"],
+                        "enabled": node["enabled"],
+                        "color": node["color"],
+                        "hasToken": bool(node.get("token")),
+                        "transport": "http" if st.get("online") else "offline",
+                        **st,
+                    }
+                )
+
+        # Include dynamically connected Reverse Outbound WebSocket Tunnel nodes
+        for rev in ws_mgr.list_reverse_nodes():
+            if rev["id"] not in seen_ids:
+                result.append(rev)
         self.finish(json.dumps({"nodes": result}))
 
     @web.authenticated
     async def post(self) -> None:
+        from .node_ws_tunnel import get_node_ws_manager
+
         registry = get_remote_node_registry(self.settings)
         body = self.get_json_body() or {}
         try:
@@ -584,6 +678,7 @@ class RemoteNodesHandler(APIHandler):
             self.set_status(400)
             self.finish(json.dumps({"ok": False, "error": str(err)}))
             return
+        get_node_ws_manager(self.settings).ensure_forward_connections()
         status = await asyncio.to_thread(registry.probe_node_sync, saved)
         self.finish(
             json.dumps(
@@ -596,6 +691,7 @@ class RemoteNodesHandler(APIHandler):
                         "enabled": saved["enabled"],
                         "color": saved["color"],
                         "hasToken": bool(saved.get("token")),
+                        "transport": "ws-forward" if status.get("online") else "offline",
                         **status,
                     },
                 }
@@ -608,8 +704,17 @@ class RemoteNodeItemHandler(APIHandler):
 
     @web.authenticated
     async def delete(self, node_id: str) -> None:
+        from .node_ws_tunnel import get_node_ws_manager
+
         registry = get_remote_node_registry(self.settings)
+        ws_mgr = get_node_ws_manager(self.settings)
+        ch = ws_mgr.get_channel(node_id)
+        if ch is not None and ch.transport == "ws-tunnel":
+            ch.close()
+            self.finish(json.dumps({"ok": True, "id": node_id}))
+            return
         removed = registry.delete_node(node_id)
+        ws_mgr.ensure_forward_connections()
         if not removed:
             self.set_status(404)
             self.finish(json.dumps({"ok": False, "error": f"Node not found: {node_id}"}))
@@ -647,18 +752,53 @@ class RemoteNodeTerminalsHandler(APIHandler):
 
     @web.authenticated
     async def post(self, node_id: str) -> None:
+        from .node_ws_tunnel import get_node_ws_manager
+
         registry = get_remote_node_registry(self.settings)
-        node = registry.get_node(node_id)
-        if node is None:
-            self.set_status(404)
-            self.finish(json.dumps({"error": f"Node not found: {node_id}"}))
-            return
+        ws_mgr = get_node_ws_manager(self.settings)
         body = self.get_json_body() or {}
         payload: dict[str, Any] = {}
         if body.get("cwd"):
             payload["cwd"] = str(body["cwd"])
         if body.get("name"):
             payload["name"] = str(body["name"])
+
+        ch = ws_mgr.get_channel(node_id)
+        if ch is not None:
+            try:
+                rpc_res = await ch.rpc("create_terminal", payload, timeout=8.0)
+                created = rpc_res.get("terminal") if isinstance(rpc_res, dict) else {}
+                rname = str((created or {}).get("name") or "")
+                if not rname:
+                    raise RuntimeError("Remote WS node returned empty terminal name")
+                last_act = (created or {}).get("last_activity") or utcnow().isoformat()
+                if not any(str(t.get("name") or "") == rname for t in ch.terminals):
+                    ch.terminals.append({"name": rname, "last_activity": last_act})
+                composite = make_remote_terminal_name(node_id, rname)
+                self.finish(
+                    json.dumps(
+                        {
+                            "name": composite,
+                            "nodeId": node_id,
+                            "nodeName": ch.name,
+                            "remoteName": rname,
+                            "transport": ch.transport,
+                            "last_activity": last_act,
+                        }
+                    )
+                )
+                return
+            except Exception as err:
+                if ch.transport == "ws-tunnel":
+                    self.set_status(502)
+                    self.finish(json.dumps({"error": f"WS tunnel error: {err}"}))
+                    return
+
+        node = registry.get_node(node_id)
+        if node is None:
+            self.set_status(404)
+            self.finish(json.dumps({"error": f"Node not found: {node_id}"}))
+            return
         try:
             created = await asyncio.to_thread(
                 registry.request_json,
@@ -717,6 +857,29 @@ class RemoteExecHandler(APIHandler):
             self.finish(json.dumps(res))
             return
 
+        from .node_ws_tunnel import get_node_ws_manager
+
+        ws_mgr = get_node_ws_manager(self.settings)
+        ch = ws_mgr.get_channel(node_id)
+        if ch is not None:
+            try:
+                res = await ch.rpc(
+                    "exec",
+                    {"command": command, "cwd": cwd, "timeout": timeout},
+                    timeout=timeout + 5.0,
+                )
+                if isinstance(res, dict):
+                    res["node"] = node_id
+                    res["nodeName"] = ch.name
+                    res["transport"] = ch.transport
+                self.finish(json.dumps(res))
+                return
+            except Exception as err:
+                if ch.transport == "ws-tunnel":
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
+                    return
+
         registry = get_remote_node_registry(self.settings)
         node = registry.get_node(node_id)
         if node is None:
@@ -756,7 +919,24 @@ class TerminalSendHandler(APIHandler):
 
         parsed = parse_remote_terminal_name(name)
         if parsed is not None:
+            from .node_ws_tunnel import get_node_ws_manager
+
             node_id, remote_name = parsed
+            ch = get_node_ws_manager(self.settings).get_channel(node_id)
+            if ch is not None:
+                try:
+                    res = await ch.rpc(
+                        "terminal_send",
+                        {"name": remote_name, "text": text, "enter": press_enter},
+                        timeout=6.0,
+                    )
+                    self.finish(json.dumps(res))
+                    return
+                except Exception as err:
+                    if ch.transport == "ws-tunnel":
+                        self.set_status(502)
+                        self.finish(json.dumps({"ok": False, "error": str(err)}))
+                        return
             registry = get_remote_node_registry(self.settings)
             node = registry.get_node(node_id)
             if node is None:
