@@ -1,189 +1,154 @@
-**[Installation](#installation)** |
-**[Documentation](https://jupyterlab.readthedocs.io)** |
-**[Contributing](#contributing)** |
-**[License](#license)** |
-**[Team](#team)** |
-**[Getting help](#getting-help)** |
+<div align="center">
 
-# [JupyterLab](https://jupyterlab.readthedocs.io)
+# OrbitTerm
 
-[![PyPI version](https://badge.fury.io/py/jupyterlab.svg)](https://badge.fury.io/py/jupyterlab)
-[![PyPI Downloads](https://static.pepy.tech/personalized-badge/jupyterlab?period=monthly&units=INTERNATIONAL_SYSTEM&left_color=GRAY&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/jupyterlab)
-[![Build Status](https://github.com/jupyterlab/jupyterlab/workflows/Linux%20Tests/badge.svg)](https://github.com/jupyterlab/jupyterlab/actions?query=branch%3Amain+workflow%3A%22Linux+Tests%22)
-[![Build Status](https://github.com/jupyterlab/jupyterlab/workflows/Windows%20Tests/badge.svg)](https://github.com/jupyterlab/jupyterlab/actions?query=branch%3Amain+workflow%3A%22Windows+Tests%22)
-[![Documentation Status](https://readthedocs.org/projects/jupyterlab/badge/?version=stable)](http://jupyterlab.readthedocs.io/en/stable/)
-[![Crowdin](https://badges.crowdin.net/jupyterlab/localized.svg)](https://crowdin.com/project/jupyterlab)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/8675/badge)](https://www.bestpractices.dev/projects/8675)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jupyterlab/jupyterlab/badge)](https://scorecard.dev/viewer/?uri=github.com/jupyterlab/jupyterlab)
-[![GitHub](https://img.shields.io/badge/issue_tracking-github-blue.svg)](https://github.com/jupyterlab/jupyterlab/issues)
-[![Discourse](https://img.shields.io/badge/help_forum-discourse-blue.svg)](https://discourse.jupyter.org/c/jupyterlab)
-[![Zulip](https://img.shields.io/badge/social_chat-zulip-blue.svg)](https://jupyter.zulipchat.com/#narrow/channel/469762-jupyterlab)
+**A high-speed, Rust-powered multi-agent terminal workspace — built on top of JupyterLab.**
 
-[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/jupyterlab/jupyterlab-demo/HEAD?urlpath=lab/tree/demo)
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-An extensible environment for interactive and reproducible computing, based on the
-Jupyter Notebook and Architecture.
+[![Release](https://img.shields.io/badge/release-v4.7.0rc0--agentic.5-6366f1?style=flat-square)](https://github.com/dongZheX/jupyterlab/releases/tag/v4.7.0rc0-agentic.5)
+[![PTY Engine](https://img.shields.io/badge/PTY-Rust%20Binary%20WS-f97316?style=flat-square)](#-rust-pty-engine-benchmark)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%20ARM64%20%7C%20Linux%20x86__64-10b981?style=flat-square)](#-quick-install)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue?style=flat-square)](LICENSE)
 
-[JupyterLab](http://jupyterlab.readthedocs.io/en/stable/) is the next-generation user interface for [Project Jupyter](https://jupyter.org) offering
-all the familiar building blocks of the classic Jupyter Notebook (notebook,
-terminal, text editor, file browser, rich outputs, etc.) in a flexible and
-powerful user interface.
+<br />
 
-JupyterLab can be extended using [npm](https://www.npmjs.com/) packages
-that use our public APIs. The _prebuilt_ extensions can be distributed
-via [PyPI](https://pypi.org/search/?q=jupyterlab&o=-created&c=Framework+%3A%3A+Jupyter),
-conda, and other package managers. The _source_ extensions can be installed
-directly from npm (search for [jupyterlab-extension](https://www.npmjs.com/search?q=keywords:jupyterlab-extension)) but require an additional build step.
-You can also find JupyterLab extensions exploring GitHub topic [jupyterlab-extension](https://github.com/topics/jupyterlab-extension).
-To learn more about extensions, see the [user documentation](https://jupyterlab.readthedocs.io/en/latest/user/extensions.html).
+<img src="docs/showcase/01-hero-workspace.png" alt="OrbitTerm Multi-Agent Split Workspace" width="100%" />
 
-Read the current JupyterLab documentation on [ReadTheDocs](http://jupyterlab.readthedocs.io/en/stable/).
-
-> [!IMPORTANT]
-> JupyterLab 3 reached its end of maintenance date on May 15, 2024. Fixes for critical issues were backported until December 31, 2024. If you are still running JupyterLab 3, we strongly encourage you to **upgrade to JupyterLab 4 as soon as possible.** For more information, see [JupyterLab 3 end of maintenance](https://blog.jupyter.org/jupyterlab-3-end-of-maintenance-879778927db2) on the Jupyter Blog.
+</div>
 
 ---
 
-## Getting started
+## Why OrbitTerm?
 
-### Installation
+> **Built by a longtime JupyterLab devotee.**
+>
+> I have used JupyterLab for years — it is the only web IDE I truly feel at home in for remote servers, file browsing, notebooks, and rich previews. Yet once my daily workflow shifted to running **multiple AI coding agents** (`Claude Code`, `agy`, `Codex`, `Gemini CLI`) in parallel, stock JupyterLab had too many painful rough edges:
+>
+> - Web terminals lagged and flickered violently under fast full-screen TUIs (`terminado` + JSON WebSockets).
+> - Restarting `jupyter lab` killed every running shell/agent and wiped your session layout.
+> - Six open terminals all showed the exact same green dot — you couldn't tell which agent was working, which was stuck waiting for `y` approval, or which had finished.
+> - Pasting screenshots into a remote server terminal failed with `ssh -X` / `xclip` errors.
+> - Flat terminal tabs, Jupyter news popups, and unused sidebars got in the way.
+>
+> Instead of abandoning JupyterLab, **OrbitTerm** re-engineers the terminal engine, persistence layer, and multi-agent UX directly on top of **JupyterLab** — keeping everything JupyterLab users love while making it feel like a native desktop cockpit.
 
-If you use [conda](https://docs.conda.io/en/latest/), [mamba](https://mamba.readthedocs.io/en/latest/), or [pip](https://docs.python.org/3/installing/index.html), you can install JupyterLab with one of the following commands.
+---
 
-- If you use conda:
-  ```shell
-  conda install -c conda-forge jupyterlab
-  ```
-- If you use mamba:
-  ```shell
-  mamba install -c conda-forge jupyterlab
-  ```
-- If you use pip:
-  ```shell
-  pip install jupyterlab
-  ```
-  If installing using `pip install --user`, you must add the user-level `bin` directory to your `PATH` environment variable in order to launch `jupyter lab`. If you are using a Unix derivative (e.g., FreeBSD, GNU/Linux, macOS), you can do this by running `export PATH="$HOME/.local/bin:$PATH"`.
+## Key Features
 
-For more detailed instructions, consult the [installation guide](http://jupyterlab.readthedocs.io/en/latest/getting_started/installation.html). Project installation instructions from the git sources are available in the [contributor documentation](CONTRIBUTING.md).
+### 1. Native Rust PTY Engine (`jupyterlab-pty-rs`)
+- **Zero-copy binary WebSockets (`/lab/api/pty-ws/<name>`)**: Streams raw UTF-8 `Uint8Array` frames directly into `xterm.write(Uint8Array)` with zero `JSON.parse` and zero UTF-16 string allocation on the hot path.
+- **DEC Mode 2026 Synchronized Output Coalescer**: Batches `\x1b[?2026h`…`\x1b[?2026l` full-screen TUI redraws into atomic frames so `agy`, `Claude Code`, and `Codex` never tear or flash, while keeping idle keystroke latency at **0 ms**.
+- **1 MiB UTF-8-safe Ring Buffer**: Reloading your browser or switching devices restores terminal scrollback cleanly without garbled multibyte characters.
+- **Pre-bundled & Graceful Fallback**: Ships pre-compiled `darwin-arm64` and zero-dependency static-PIE `linux-x86_64` binaries inside the wheel, with automatic fallback to enhanced `terminado` on other architectures.
 
-#### Installing with Previous Versions of Jupyter Notebook
+### 2. Zero-Loss Persistence Across JupyterLab Restarts
+- **Detached Rust PTY Daemon**: `jupyterlab-pty-rs` runs independently of the Python server (`~/.jupyter/jupyterlab-pty-rs.json`, mode `0600`). Stopping or upgrading `jupyter lab` detaches cleanly instead of killing sessions — running `claude-code`, `agy`, `codex`, and dev servers stay alive uninterrupted.
+- **Global Server-Side Spaces & Groups**: Terminal groups, colors, pinned favorites, and custom titles persist server-side (`/lab/api/terminal-workspace`) across restarts, multiple tabs (`/lab/workspaces/auto-*`), browsers, and ports.
+- **Smart Reconnect & 25s WS Keepalive**: 1.5s debounce prevents transient `"Reconnecting…"` banner flashes; 25s native WebSocket `Ping` keeps idle panes alive behind reverse proxies; 404 detection replaces infinite retry loops with a one-click **Restart Shell** button.
 
-When using a version of Jupyter Notebook earlier than 5.3, the following command must be run after installing JupyterLab to enable the JupyterLab server extension:
+### 3. Multi-Agent Semantic State Machine & Attention Routing
+- **4-State Indicators**: Automatic process + viewport classification for **`agy`**, **`Claude Code`**, **`Codex`**, and **`Gemini CLI`** — **Running** (pulse), **Waiting for Approval** (amber highlight + sidebar badge + toast), **Done** (green), and **Error** (red).
+- **One-Key Attention Jump (`⌥⌘A`)**: Jump straight to the next agent pane waiting for your input.
+- **Minimize vs. True Shutdown**: Clicking `×` on a pane header hides/minimizes it while keeping the agent running in the background; clicking `×` in the left sidebar terminates the backend process.
 
+### 4. Native Git Worktrees, Visual Diff & Rich Artifacts
+- **One-Click Git Worktrees**: Spin up parallel agents in isolated branches and directories without stomping on each other's files.
+- **Live Branch & Diff Pill + Visual Diff Panel**: Every pane header shows its live Git branch and diff stats; click it to open an interactive side-by-side **Visual Git Diff** right next to your terminal.
+- **Built-in `jlab` CLI**: Let agents push outputs straight into adjacent split panes (`jlab open report.html`, `jlab diff`, `jlab status waiting "Need review"`, `jlab notify`).
+
+<div align="center">
+<img src="docs/showcase/03-visual-git-diff.png" alt="OrbitTerm Split Terminal and Visual Git Diff" width="100%" />
+<em>Split view: Claude Code waiting for permission on the left, live Visual Git Diff on the right.</em>
+</div>
+
+### 5. Distraction-Free UI, HTTP Image Paste & Mobile Cockpit
+- **Minimal Terminal Launcher**: Strips away legacy notebook/console/contextual-help clutter in favor of 4 crisp terminal actions (**New Terminal**, **Git Worktree**, **Workspace Recipe**, **Terminal Spaces**), hides unused Table of Contents & Extension Manager sidebars, and disables Jupyter news popups.
+- **SSH-Free Image Paste**: Press `Cmd+V` / `Ctrl+V` (macOS), drag & drop, or click the pane-bar image button to upload screenshots directly over HTTP — no `ssh -X` or `xclip` required.
+- **Full Mobile Support**: Slide-over drawer sidebar, `visualViewport` soft-keyboard handling, and a 15-key bottom accessory bar (`Esc`, `Tab`, `Ctrl`, `^C`, arrows, `/`, `-`, `|`, `Img`, `A-`, `A+`, `Fit/Lock`).
+- **Hardware Status Strip**: Live CPU, RAM, GPU VRAM, and active/waiting agent counts in the bottom status bar.
+
+<div align="center">
+<table>
+  <tr>
+    <td width="68%" align="center">
+      <img src="docs/showcase/02-minimal-launcher.png" alt="Minimal Terminal Launcher" width="100%" />
+      <br /><em>Minimal Terminal-Only Launcher</em>
+    </td>
+    <td width="32%" align="center">
+      <img src="docs/showcase/04-mobile-workspace.png" alt="Mobile Terminal Cockpit" width="100%" />
+      <br /><em>Mobile Viewport + 15-Key Accessory Bar</em>
+    </td>
+  </tr>
+</table>
+</div>
+
+---
+
+## Rust PTY Engine Benchmark
+
+Measured end-to-end in headless Chromium (Playwright) against the same JupyterLab frontend:
+
+| Metric | Stock `terminado` (JSON) | **OrbitTerm Rust PTY (Binary)** | Improvement |
+| --- | --- | --- | --- |
+| New terminal open latency | `311 ms` | **`150 ms`** | **2.07× faster** |
+| 4.5 MB ANSI burst throughput | `313 ms` (`16.05 MB/s`) | **`216 ms` (`20.85 MB/s`)** | **1.45× faster** |
+| WebSocket frames (4.5 MB burst) | `4,787` text frames | **`82` binary frames** | **58× fewer frames** |
+| Wire bandwidth (4.5 MB burst) | `5.02 MB` | **`4.50 MB`** | **-10.4% overhead** |
+| 120× DEC Mode 2026 TUI redraws | `262` fragmented frames | **`12` atomic frames** (`121 ms`) | **21.8× coalesced, zero tearing** |
+| Max main-thread rAF delta | `9 ms` | **`9 ms`** | **Locked 60 FPS** |
+| Scrollback ring buffer | `512 KB` | **`1 MiB` (UTF-8 safe)** | **2× capacity** |
+
+---
+
+## Quick Install
+
+Pre-built wheel includes **macOS Apple Silicon (`darwin-arm64`)** and **Linux (`x86_64`)** native Rust PTY binaries out of the box.
+
+### Fresh Installation (Recommended: `uv`)
 ```bash
-jupyter serverextension enable --py jupyterlab --sys-prefix
+uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
+uv pip install https://github.com/dongZheX/jupyterlab/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
+jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
-### Running
-
-Start up JupyterLab using:
-
+### Upgrade an Existing Environment
 ```bash
-jupyter lab
+uv pip install --force-reinstall --no-deps https://github.com/dongZheX/jupyterlab/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
+```
+*(Or replace `uv pip` with standard `pip`.)*
+
+When starting `jupyter lab`, look for either log line confirming the persistent Rust PTY engine is active:
+```text
+Persistent Rust PTY daemon started (jupyterlab-pty-rs pid=... port=...)
+Reattached to persistent Rust PTY daemon (pid=... port=..., N session(s))
 ```
 
-JupyterLab will open automatically in the browser. See the [documentation](http://jupyterlab.readthedocs.io/en/latest/getting_started/starting.html) for additional details.
+---
 
-If you encounter an error like "Command 'jupyter' not found", please make sure `PATH` environment variable is set correctly. Alternatively, you can start up JupyterLab using `~/.local/bin/jupyter lab` without changing the `PATH` environment variable.
+## Essential Shortcuts & `jlab` CLI
 
-### Prerequisites and Supported Browsers
+| Shortcut | Action |
+| --- | --- |
+| `⌥⌘A` | Jump to next Agent waiting for attention |
+| `⌘K` | Global Command Palette (files, terminals, spaces, actions) |
+| `⌘D` / `⌘⇧D` | Split terminal pane right / down |
+| `⌘⇧↵` | Zoom / unzoom active terminal pane |
+| `⌥⌘N` | Flash pane numbers (`1–9`) to jump instantly |
 
-The latest versions of the following browsers are currently _known to work_:
-
-- Firefox
-- Chrome
-- Safari
-
-See our [documentation](http://jupyterlab.readthedocs.io/en/latest/getting_started/installation.html) for additional details.
+```bash
+# Run from inside any OrbitTerm pane:
+jlab open report.html                         # Open artifact in an adjacent split pane
+jlab diff                                     # Open interactive Visual Git Diff
+jlab status waiting "Need approval on PR"     # Push explicit status to sidebar & badge
+jlab notify "Training run finished"           # Trigger browser notification
+```
 
 ---
 
-## Getting help
+## License, Attribution & Trademark Notice
 
-We encourage you to ask questions on the [Discourse forum](https://discourse.jupyter.org/c/jupyterlab). A question answered there can become a useful resource for others.
-
-### Bug report
-
-To report a bug please read the [guidelines](https://jupyterlab.readthedocs.io/en/latest/getting_started/issue.html) and then open a [Github issue](https://github.com/jupyterlab/jupyterlab/issues/new?labels=bug%2C+status%3ANeeds+Triage&template=bug_report.md). To keep resolved issues self-contained, the [lock bot](https://github.com/apps/lock) will lock closed issues as resolved after a period of inactivity. If a related discussion is still needed after an issue is locked, please open a new issue and reference the old issue.
-
-### Feature request
-
-We also welcome suggestions for new features as they help make the project more useful for everyone. To request a feature please use the [feature request template](https://github.com/jupyterlab/jupyterlab/issues/new?labels=enhancement%2C+status%3ANeeds+Triage&template=feature_request.md).
-
----
-
-## Development
-
-### Extending JupyterLab
-
-To start developing an extension for JupyterLab, see the [developer documentation](https://jupyterlab.readthedocs.io/en/latest/extension/extension_dev.html) and the [API docs](https://jupyterlab.readthedocs.io/en/latest/api/).
-
-### Contributing
-
-To contribute code or documentation to JupyterLab itself, please read the [contributor documentation](https://jupyterlab.readthedocs.io/en/latest/developer/contributing.html).
-
-JupyterLab follows the Jupyter [Community Guides](https://jupyter.readthedocs.io/en/latest/community/content-community.html).
-
-### License
-
-JupyterLab uses a shared copyright model that enables all contributors to maintain the
-copyright on their contributions. All code is licensed under the terms of the revised [BSD license](https://github.com/jupyterlab/jupyterlab/blob/main/LICENSE).
-
-### Team
-
-JupyterLab is part of [Project Jupyter](https://jupyter.org/) and is developed by an open community. The maintenance team is assisted by a much larger group of contributors to JupyterLab and Project Jupyter as a whole. JupyterLab falls under the [Jupyter Frontends Council](https://jupyterlab-team-compass.readthedocs.io/en/latest/index.html).
-
-The team of maintainers includes:
-
-- decision-making contributors listed on the [council team members](https://jupyterlab-team-compass.readthedocs.io/en/latest/team.html) page
-- code contributors listed on the [contributors graph](https://github.com/jupyterlab/jupyterlab/graphs/contributors) page
-
-<details>
-
-<summary>Archival list of maintainers</summary>
-
-Prior to transition to the new governance model with the JupyterLab and then Frontends council, these people contributed to and maintained JupyterLab:
-
-- Mehmet Bektas, Netflix (general development, extensions).
-- Alex Bozarth, IBM (general development, extensions).
-- Eric Charles, Datalayer, (general development, extensions).
-- Frédéric Collonval, WebScIT (general development, extensions).
-- Martha Cryan, Mito (general development, extensions).
-- Afshin Darian, QuantStack (co-creator, application/high-level architecture,
-  prolific contributions throughout the code base).
-- Vidar T. Fauske, JPMorgan Chase (general development, extensions).
-- Brian Granger, AWS (co-creator, strategy, vision, management, UI/UX design,
-  architecture).
-- Jason Grout, Databricks (co-creator, vision, general development).
-- Michał Krassowski, Quansight (general development, extensions).
-- Max Klein, JPMorgan Chase (UI Package, build system, general development, extensions).
-- Gonzalo Peña-Castellanos, QuanSight (general development, i18n, extensions).
-- Fernando Perez, UC Berkeley (co-creator, vision).
-- Steven Silvester, MongoDB (co-creator, release management, packaging,
-  prolific contributions throughout the code base).
-- Jeremy Tuloup, QuantStack (general development, extensions)
-- Chris Colbert, Project Jupyter (co-creator, application/low-level architecture,
-  technical leadership, vision, PhosphorJS)
-- Jessica Forde, Project Jupyter (demo, documentation)
-- Tim George, Cal Poly (UI/UX design, strategy, management, user needs analysis).
-- Cameron Oelsen, Cal Poly (UI/UX design).
-- Isabela Presedo-Floyd, QuanSight Labs (design/UX).
-- Ian Rose, Quansight/City of LA (general core development, extensions).
-- Andrew Schlaepfer, Bloomberg (general development, extensions).
-- Saul Shanabrook, Quansight (general development, extensions)
-
-</details>
-
----
-
-### Weekly Dev Meeting
-
-We have video conference meetings every week where we discuss what we have been working on and get feedback from one another.
-
-Anyone is welcome to attend, if they would like to discuss a topic or just listen in.
-
-- When: Wednesdays 9:00 AM Pacific Time (USA)
-- Where: [`jovyan` Zoom](https://zoom.us/j/95228013874?pwd=Ep7HIk8t9JP6VToxt1Wj4P7K5PshC0.1)
-- What: [Meeting notes](https://hackmd.io/Y7fBMQPSQ1C08SDGI-fwtg?both)
-
-> Notes are archived on [GitHub Jupyter Frontends team compass](https://github.com/jupyterlab/frontends-team-compass/issues).
+- **OrbitTerm** is built on and forked from [**JupyterLab**](https://github.com/jupyterlab/jupyterlab) under the **BSD 3-Clause License** (see [LICENSE](LICENSE)).
+- Original copyright: `Copyright (c) 2015-2026 Project Jupyter Contributors`.
+- **Trademark Notice**: `Jupyter` and `JupyterLab` are registered trademarks of LF Charities / NumFOCUS (Project Jupyter). OrbitTerm is an independent community-maintained derivative created out of admiration for JupyterLab and is **not affiliated with, sponsored by, or endorsed by Project Jupyter**.
