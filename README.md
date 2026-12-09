@@ -2,83 +2,112 @@
 
 # OrbitTerm
 
-**A high-speed, Rust-powered multi-agent terminal workspace — built on top of JupyterLab.**
+### I refused to quit JupyterLab. So I gave it a Rust heart and turned it into a Multi-Agent Cockpit.
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**Same `jupyter lab` command. Zero muscle-memory tax. 58× fewer WebSocket frames. Sessions survive restarts.**
 
-[![Release](https://img.shields.io/badge/release-v4.7.0rc0--agentic.5-6366f1?style=flat-square)](https://github.com/dongZheX/jupyterlab/releases/tag/v4.7.0rc0-agentic.5)
-[![PTY Engine](https://img.shields.io/badge/PTY-Rust%20Binary%20WS-f97316?style=flat-square)](#-rust-pty-engine-benchmark)
-[![Platforms](https://img.shields.io/badge/platforms-macOS%20ARM64%20%7C%20Linux%20x86__64-10b981?style=flat-square)](#-quick-install)
-[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue?style=flat-square)](LICENSE)
+[English](README.md) · [简体中文](README.zh-CN.md)
+
+[![Release](https://img.shields.io/badge/release-v4.7.0rc0--agentic.5-6366f1?style=for-the-badge)](https://github.com/dongZheX/jupyterlab/releases/tag/v4.7.0rc0-agentic.5)
+[![Rust PTY](https://img.shields.io/badge/PTY_Engine-Rust_Binary_WS-f97316?style=for-the-badge)](#-the-numbers-rust-pty-vs-stock-terminado)
+[![Platforms](https://img.shields.io/badge/macOS_ARM64_%7C_Linux_x86__64-Pre--bundled-10b981?style=for-the-badge)](#-30-second-install-still-just-jupyter-lab)
+[![License](https://img.shields.io/badge/BSD--3--Clause-Built_on_JupyterLab-3b82f6?style=for-the-badge)](LICENSE)
 
 <br />
 
 <img src="docs/showcase/01-hero-workspace.png" alt="OrbitTerm Multi-Agent Split Workspace" width="100%" />
 
+<sub><em>Left: <code>claude-code</code> waiting for approval (amber highlight + <code>⌥⌘A</code> jump). Right: <code>agy</code> streaming over binary Rust PTY. Bottom: live CPU/RAM/GPU & agent counters.</em></sub>
+
 </div>
 
 ---
 
-## Why OrbitTerm?
+## The Confession
 
-> **Built by a longtime JupyterLab devotee.**
+> **I am a stubborn JupyterLab devotee.**
 >
-> I have used JupyterLab for years — it is the only web IDE I truly feel at home in for remote servers, file browsing, notebooks, and rich previews. Yet once my daily workflow shifted to running **multiple AI coding agents** (`Claude Code`, `agy`, `Codex`, `Gemini CLI`) in parallel, stock JupyterLab had too many painful rough edges:
+> Remote GPU boxes, single-port forwarding, instant file browsing, Markdown/HTML/Notebook previews — **JupyterLab is the only workspace I actually feel at home in.**
 >
-> - Web terminals lagged and flickered violently under fast full-screen TUIs (`terminado` + JSON WebSockets).
-> - Restarting `jupyter lab` killed every running shell/agent and wiped your session layout.
-> - Six open terminals all showed the exact same green dot — you couldn't tell which agent was working, which was stuck waiting for `y` approval, or which had finished.
-> - Pasting screenshots into a remote server terminal failed with `ssh -X` / `xclip` errors.
-> - Flat terminal tabs, Jupyter news popups, and unused sidebars got in the way.
+> Then AI coding agents (`Claude Code`, `agy`, `Codex`, `Gemini CLI`) took over my terminal, and stock JupyterLab started hurting everywhere:
+> - Running `agy` or `Claude Code` in `terminado` felt like watching a strobe light through molasses.
+> - One `Ctrl+C` restart of `jupyter lab` nuked all 6 running agents and wiped my terminal groups.
+> - Six terminals all showed the exact same green dot — good luck guessing which agent was blocked waiting for you to press `y`.
+> - Trying to paste a bug screenshot into a remote server terminal greeted me with `Can't read your clipboard over SSH: install xclip`.
 >
-> Instead of abandoning JupyterLab, **OrbitTerm** re-engineers the terminal engine, persistence layer, and multi-agent UX directly on top of **JupyterLab** — keeping everything JupyterLab users love while making it feel like a native desktop cockpit.
+> So instead of abandoning JupyterLab, **I kept the exact `jupyter lab` workflow I love and rebuilt the engine underneath it in Rust.**
 
 ---
 
-## Key Features
+## Stock JupyterLab vs. OrbitTerm
 
-### 1. Native Rust PTY Engine (`jupyterlab-pty-rs`)
-- **Zero-copy binary WebSockets (`/lab/api/pty-ws/<name>`)**: Streams raw UTF-8 `Uint8Array` frames directly into `xterm.write(Uint8Array)` with zero `JSON.parse` and zero UTF-16 string allocation on the hot path.
-- **DEC Mode 2026 Synchronized Output Coalescer**: Batches `\x1b[?2026h`…`\x1b[?2026l` full-screen TUI redraws into atomic frames so `agy`, `Claude Code`, and `Codex` never tear or flash, while keeping idle keystroke latency at **0 ms**.
-- **1 MiB UTF-8-safe Ring Buffer**: Reloading your browser or switching devices restores terminal scrollback cleanly without garbled multibyte characters.
-- **Pre-bundled & Graceful Fallback**: Ships pre-compiled `darwin-arm64` and zero-dependency static-PIE `linux-x86_64` binaries inside the wheel, with automatic fallback to enhanced `terminado` on other architectures.
+| Everyday Pain Point | Stock JupyterLab | **OrbitTerm** |
+| --- | --- | --- |
+| **CLI habit** | `jupyter lab` | **Still `jupyter lab`** — 100% drop-in replacement |
+| **PTY backend** | Python `terminado` + JSON text WS | **Native Rust PTY daemon** (`jupyterlab-pty-rs`) + raw binary `Uint8Array` WS |
+| **Full-screen TUI (`agy` / Claude)** | Flickering, tearing, Mac Space-switch flash | **DEC Mode 2026 atomic coalescing** · locked **60 FPS** · 0 ms idle keystroke |
+| **Restarting `jupyter lab`** | Kills every shell & agent 💀 | **Zero-loss survival** — detached Rust daemon keeps `claude-code` / `agy` alive |
+| **Sidebar groups & spaces** | Flat ungrouped tabs | **Arc-style Spaces** persisted server-side across tabs, ports & restarts |
+| **6 parallel AI agents** | 6 identical green dots | **4-state semantic radar** (`Running` / `Waiting Approval` / `Done` / `Error`) + **`⌥⌘A`** jump |
+| **Closing a pane (`×`)** | Kills the backend process | **Canvas `×` minimizes** (agent keeps running); **Sidebar `×` kills** |
+| **Pasting screenshots remotely** | `ssh -X` / `xclip` error | **`Cmd+V` / `Ctrl+V` / drag & drop / button** direct HTTP upload |
+| **Code review across agents** | `git diff` wall of text | **One-click Git Worktrees** + **Side-by-side Visual Git Diff** |
+| **Phone / iPad rescue** | Unusable | **Mobile drawer** + **15-key terminal accessory bar** |
 
-### 2. Zero-Loss Persistence Across JupyterLab Restarts
-- **Detached Rust PTY Daemon**: `jupyterlab-pty-rs` runs independently of the Python server (`~/.jupyter/jupyterlab-pty-rs.json`, mode `0600`). Stopping or upgrading `jupyter lab` detaches cleanly instead of killing sessions — running `claude-code`, `agy`, `codex`, and dev servers stay alive uninterrupted.
-- **Global Server-Side Spaces & Groups**: Terminal groups, colors, pinned favorites, and custom titles persist server-side (`/lab/api/terminal-workspace`) across restarts, multiple tabs (`/lab/workspaces/auto-*`), browsers, and ports.
-- **Smart Reconnect & 25s WS Keepalive**: 1.5s debounce prevents transient `"Reconnecting…"` banner flashes; 25s native WebSocket `Ping` keeps idle panes alive behind reverse proxies; 404 detection replaces infinite retry loops with a one-click **Restart Shell** button.
+---
 
-### 3. Multi-Agent Semantic State Machine & Attention Routing
-- **4-State Indicators**: Automatic process + viewport classification for **`agy`**, **`Claude Code`**, **`Codex`**, and **`Gemini CLI`** — **Running** (pulse), **Waiting for Approval** (amber highlight + sidebar badge + toast), **Done** (green), and **Error** (red).
-- **One-Key Attention Jump (`⌥⌘A`)**: Jump straight to the next agent pane waiting for your input.
-- **Minimize vs. True Shutdown**: Clicking `×` on a pane header hides/minimizes it while keeping the agent running in the background; clicking `×` in the left sidebar terminates the backend process.
+## Architecture: How It Stays Stupidly Fast
 
-### 4. Native Git Worktrees, Visual Diff & Rich Artifacts
-- **One-Click Git Worktrees**: Spin up parallel agents in isolated branches and directories without stomping on each other's files.
-- **Live Branch & Diff Pill + Visual Diff Panel**: Every pane header shows its live Git branch and diff stats; click it to open an interactive side-by-side **Visual Git Diff** right next to your terminal.
-- **Built-in `jlab` CLI**: Let agents push outputs straight into adjacent split panes (`jlab open report.html`, `jlab diff`, `jlab status waiting "Need review"`, `jlab notify`).
+```text
+Browser (xterm.js)                           JupyterLab Server (Single Port :8888)              Detached Rust Daemon (Survives Restarts!)
+┌───────────────────────────┐               ┌────────────────────────────────────┐             ┌────────────────────────────────────────────┐
+│ Uint8Array fast-path      │ ◀── Binary ──▶│ Tornado Zero-Copy Binary WS Proxy  │ ◀── Local ─▶│ jupyterlab-pty-rs (macOS ARM64 / Linux x64)│
+│ Zero JSON.parse           │   /lab/api/   │ 25s Native WS Ping Keepalive       │  Loopback   │ • DEC Mode 2026 Atomic Frame Coalescer     │
+│ Zero UTF-16 string alloc  │   pty-ws/<id> │ Detach-on-Ctrl+C (never kills PTY) │  X-PTY-Tok  │ • 0 ms idle echo / 8 ms burst batcher      │
+│ 256 KiB/frame UI guard    │               │ /lab/api/terminal-workspace (JSON) │             │ • 1 MiB UTF-8-safe Ring Buffer             │
+└───────────────────────────┘               └────────────────────────────────────┘             └────────────────────┬───────────────────────┘
+                                                                                                                    ▼
+                                                                                                claude-code · agy · codex · zsh (always alive)
+```
 
-<div align="center">
+---
+
+## The Numbers: Rust PTY vs. Stock `terminado`
+
+Apples-to-apples A/B benchmark in real headless Chromium (Playwright) on the exact same frontend:
+
+| Benchmark | Stock `terminado` (JSON) | **OrbitTerm Rust PTY (Binary)** | Speedup |
+| --- | --- | --- | --- |
+| **Open new terminal** | `311 ms` | **`150 ms`** | **2.07× faster** |
+| **4.5 MB ANSI flood** | `313 ms` (`16.05 MB/s`) | **`216 ms` (`20.85 MB/s`)** | **1.45× faster** |
+| **WebSocket frames (4.5 MB)** | `4,787` text frames | **`82` binary frames** | **58× fewer frames** |
+| **Wire traffic (4.5 MB)** | `5.02 MB` | **`4.50 MB`** | **-10.4% bandwidth** |
+| **120× DEC Mode 2026 TUI redraws** | `262` torn fragments | **`12` atomic frames** (`121 ms`) | **21.8× coalesced** |
+| **Main-thread max frame delta** | `9 ms` | **`9 ms`** | **Locked 60 FPS** |
+| **Reload scrollback buffer** | `512 KB` | **`1 MiB` (UTF-8 safe)** | **2× capacity** |
+
+---
+
+## Visual Tour
+
+### Split Terminal + Live Visual Git Diff
+Work in isolated **Git Worktrees**, inspect live `+added -deleted` counts in every pane header, and click once to review agent changes side by side — without ever leaving your browser tab.
+
 <img src="docs/showcase/03-visual-git-diff.png" alt="OrbitTerm Split Terminal and Visual Git Diff" width="100%" />
-<em>Split view: Claude Code waiting for permission on the left, live Visual Git Diff on the right.</em>
-</div>
 
-### 5. Distraction-Free UI, HTTP Image Paste & Mobile Cockpit
-- **Minimal Terminal Launcher**: Strips away legacy notebook/console/contextual-help clutter in favor of 4 crisp terminal actions (**New Terminal**, **Git Worktree**, **Workspace Recipe**, **Terminal Spaces**), hides unused Table of Contents & Extension Manager sidebars, and disables Jupyter news popups.
-- **SSH-Free Image Paste**: Press `Cmd+V` / `Ctrl+V` (macOS), drag & drop, or click the pane-bar image button to upload screenshots directly over HTTP — no `ssh -X` or `xclip` required.
-- **Full Mobile Support**: Slide-over drawer sidebar, `visualViewport` soft-keyboard handling, and a 15-key bottom accessory bar (`Esc`, `Tab`, `Ctrl`, `^C`, arrows, `/`, `-`, `|`, `Img`, `A-`, `A+`, `Fit/Lock`).
-- **Hardware Status Strip**: Live CPU, RAM, GPU VRAM, and active/waiting agent counts in the bottom status bar.
+### Minimal Terminal Launcher & Mobile Cockpit
+Stripped away legacy notebooks/consoles/TOC/Extension Manager/news popups so you land straight in a clean 4-card terminal launcher — and can approve a stuck agent from your phone with a 15-key touch bar.
 
 <div align="center">
 <table>
   <tr>
     <td width="68%" align="center">
       <img src="docs/showcase/02-minimal-launcher.png" alt="Minimal Terminal Launcher" width="100%" />
-      <br /><em>Minimal Terminal-Only Launcher</em>
+      <br /><sub><em>Minimal Terminal-Only Launcher</em></sub>
     </td>
     <td width="32%" align="center">
       <img src="docs/showcase/04-mobile-workspace.png" alt="Mobile Terminal Cockpit" width="100%" />
-      <br /><em>Mobile Viewport + 15-Key Accessory Bar</em>
+      <br /><sub><em>Mobile Cockpit + 15-Key Accessory Bar</em></sub>
     </td>
   </tr>
 </table>
@@ -86,40 +115,25 @@
 
 ---
 
-## Rust PTY Engine Benchmark
+## 30-Second Install (Still Just `jupyter lab`!)
 
-Measured end-to-end in headless Chromium (Playwright) against the same JupyterLab frontend:
+The single `.whl` ships pre-compiled **macOS Apple Silicon (`darwin-arm64`)** and **zero-dependency static Linux (`x86_64`)** Rust PTY binaries — no Rust toolchain required.
 
-| Metric | Stock `terminado` (JSON) | **OrbitTerm Rust PTY (Binary)** | Improvement |
-| --- | --- | --- | --- |
-| New terminal open latency | `311 ms` | **`150 ms`** | **2.07× faster** |
-| 4.5 MB ANSI burst throughput | `313 ms` (`16.05 MB/s`) | **`216 ms` (`20.85 MB/s`)** | **1.45× faster** |
-| WebSocket frames (4.5 MB burst) | `4,787` text frames | **`82` binary frames** | **58× fewer frames** |
-| Wire bandwidth (4.5 MB burst) | `5.02 MB` | **`4.50 MB`** | **-10.4% overhead** |
-| 120× DEC Mode 2026 TUI redraws | `262` fragmented frames | **`12` atomic frames** (`121 ms`) | **21.8× coalesced, zero tearing** |
-| Max main-thread rAF delta | `9 ms` | **`9 ms`** | **Locked 60 FPS** |
-| Scrollback ring buffer | `512 KB` | **`1 MiB` (UTF-8 safe)** | **2× capacity** |
-
----
-
-## Quick Install
-
-Pre-built wheel includes **macOS Apple Silicon (`darwin-arm64`)** and **Linux (`x86_64`)** native Rust PTY binaries out of the box.
-
-### Fresh Installation (Recommended: `uv`)
+### Fresh Install (Recommended: `uv`)
 ```bash
 uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
 uv pip install https://github.com/dongZheX/jupyterlab/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
-### Upgrade an Existing Environment
+### Drop-in Upgrade on an Existing JupyterLab Setup
 ```bash
 uv pip install --force-reinstall --no-deps https://github.com/dongZheX/jupyterlab/releases/download/v4.7.0rc0-agentic.5/jupyterlab-4.7.0rc0-py3-none-any.whl
+jupyter lab
 ```
-*(Or replace `uv pip` with standard `pip`.)*
+*(No `uv`? Just swap `uv pip` for `pip`.)*
 
-When starting `jupyter lab`, look for either log line confirming the persistent Rust PTY engine is active:
+You know the persistent Rust PTY engine is live when startup prints:
 ```text
 Persistent Rust PTY daemon started (jupyterlab-pty-rs pid=... port=...)
 Reattached to persistent Rust PTY daemon (pid=... port=..., N session(s))
@@ -127,28 +141,28 @@ Reattached to persistent Rust PTY daemon (pid=... port=..., N session(s))
 
 ---
 
-## Essential Shortcuts & `jlab` CLI
+## Power-User Cheat Sheet
 
 | Shortcut | Action |
 | --- | --- |
-| `⌥⌘A` | Jump to next Agent waiting for attention |
-| `⌘K` | Global Command Palette (files, terminals, spaces, actions) |
-| `⌘D` / `⌘⇧D` | Split terminal pane right / down |
-| `⌘⇧↵` | Zoom / unzoom active terminal pane |
-| `⌥⌘N` | Flash pane numbers (`1–9`) to jump instantly |
+| **`⌥⌘A`** | Jump straight to the next Agent waiting for approval / errored |
+| **`⌘K`** | Global Command Palette (files, terminals, spaces, actions) |
+| **`⌘D` / `⌘⇧D`** | Split active terminal right / down |
+| **`⌘⇧↵`** | Zoom / unzoom active pane |
+| **`⌥⌘N`** | Flash pane numbers (`1–9`) to jump instantly |
 
+**Agent-to-UI CLI (`jlab`)** — call from inside any OrbitTerm shell:
 ```bash
-# Run from inside any OrbitTerm pane:
-jlab open report.html                         # Open artifact in an adjacent split pane
-jlab diff                                     # Open interactive Visual Git Diff
-jlab status waiting "Need approval on PR"     # Push explicit status to sidebar & badge
-jlab notify "Training run finished"           # Trigger browser notification
+jlab open report.html                         # Pop an HTML/Markdown/Notebook/Plot into an adjacent pane
+jlab diff                                     # Pop the Visual Git Diff panel right beside your agent
+jlab status waiting "Approve prod migration"  # Push explicit status + summary to sidebar & badge
+jlab notify "Benchmark complete"              # Fire a browser toast/notification
 ```
 
 ---
 
-## License, Attribution & Trademark Notice
+## Built on JupyterLab · License & Trademark Notice
 
-- **OrbitTerm** is built on and forked from [**JupyterLab**](https://github.com/jupyterlab/jupyterlab) under the **BSD 3-Clause License** (see [LICENSE](LICENSE)).
+- **OrbitTerm** is proudly built on and forked from [**JupyterLab**](https://github.com/jupyterlab/jupyterlab) under the **BSD 3-Clause License** (see [LICENSE](LICENSE)).
 - Original copyright: `Copyright (c) 2015-2026 Project Jupyter Contributors`.
-- **Trademark Notice**: `Jupyter` and `JupyterLab` are registered trademarks of LF Charities / NumFOCUS (Project Jupyter). OrbitTerm is an independent community-maintained derivative created out of admiration for JupyterLab and is **not affiliated with, sponsored by, or endorsed by Project Jupyter**.
+- **Trademark Notice**: `Jupyter` and `JupyterLab` are registered trademarks of LF Charities / NumFOCUS (Project Jupyter). OrbitTerm preserves the `jupyter lab` CLI habit for drop-in ergonomics, but is an independent community fork **not affiliated with, sponsored by, or endorsed by Project Jupyter**.
