@@ -13,6 +13,7 @@ Supports TWO zero-SSH WebSocket transports over one unified multiplexed protocol
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import logging
 import os
@@ -20,7 +21,7 @@ import secrets
 import signal
 import time
 import urllib.parse
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Any
 
 from jupyter_core.utils import ensure_async
@@ -29,7 +30,12 @@ from jupyter_server.auth.utils import warn_disabled_authorization
 from jupyter_server.base.handlers import JupyterHandler
 from jupyter_server.base.websocket import WebSocketMixin
 from tornado import httpclient, web
-from tornado.websocket import WebSocketClientConnection, WebSocketHandler, websocket_connect
+from tornado.websocket import (
+    WebSocketClientConnection,
+    WebSocketClosedError,
+    WebSocketHandler,
+    websocket_connect,
+)
 
 from .agent_workspace_handler import _collect_terminals_snapshot, _get_store
 from .remote_nodes_handler import (
@@ -47,6 +53,9 @@ node_reverse_tunnel_path = r"/lab/api/node-tunnel"
 exec_stream_ws_path = r"/lab/api/exec-ws"
 
 _WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+WS_CLOSE_DISCONNECTED_BY_HUB = 4008
+WS_CLOSE_NODE_ID_CONFLICT = 4009
+_TUNNEL_STALE_SECONDS = 25.0
 
 
 def encode_mux_frame(stream_id: str, payload: bytes) -> bytes:
@@ -113,11 +122,21 @@ async def stream_local_command(
         nonlocal out_bytes, err_bytes
         if stream is None:
             return
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while True:
             chunk = await stream.read(4096)
             if not chunk:
+                tail = decoder.decode(b"", final=True)
+                if tail:
+                    if kind == "stdout" and out_bytes < _MAX_EXEC_OUTPUT_BYTES:
+                        out_parts.append(tail)
+                    elif kind != "stdout" and err_bytes < _MAX_EXEC_OUTPUT_BYTES:
+                        err_parts.append(tail)
+                    on_chunk(kind, tail)
                 break
-            text = chunk.decode("utf-8", errors="replace")
+            text = decoder.decode(chunk, final=False)
+            if not text:
+                continue
             if kind == "stdout":
                 if out_bytes < _MAX_EXEC_OUTPUT_BYTES:
                     out_parts.append(text)
@@ -128,6 +147,17 @@ async def stream_local_command(
                     err_bytes += len(chunk)
             on_chunk(kind, text)
 
+    def _kill_proc_group() -> None:
+        if proc.returncode is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
     timed_out = False
     drain_tasks = [
         asyncio.create_task(_drain(proc.stdout, "stdout")),
@@ -137,17 +167,23 @@ async def stream_local_command(
         await asyncio.wait_for(asyncio.gather(*drain_tasks, proc.wait()), timeout=timeout)
     except TimeoutError:
         timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        _kill_proc_group()
         for t in drain_tasks:
             t.cancel()
         await asyncio.gather(*drain_tasks, return_exceptions=True)
         await proc.wait()
+    except BaseException:
+        _kill_proc_group()
+        for t in drain_tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*drain_tasks, return_exceptions=True)
+        if proc.returncode is None:
+            try:
+                await proc.wait()
+            except Exception:
+                pass
+        raise
 
     duration_ms = int((time.monotonic() - started) * 1000)
     return {
@@ -236,6 +272,22 @@ async def _handle_local_rpc(
             raw = raw[-max_chars:]
         return {"name": name, "content": raw, "plain": plain}
 
+    if method == "terminal_status":
+        name = str(params.get("name") or "").strip()
+        state = str(params.get("state") or "").strip()
+        if not name or not state:
+            raise ValueError("name and state are required")
+        summary = params.get("summary")
+        source = str(params.get("source") or "hub")
+        store = _get_store(settings)
+        entry = store.set_status(
+            name,
+            state,
+            summary=str(summary) if summary is not None else None,
+            source=source,
+        )
+        return {"ok": True, "entry": entry}
+
     raise ValueError(f"Unknown RPC method: {method}")
 
 
@@ -250,7 +302,7 @@ class HubNodeChannel:
         url: str,
         send_text: Callable[[str], None],
         send_binary: Callable[[bytes], None],
-        close_fn: Callable[[], None],
+        close_fn: Callable[[int, str], None],
     ) -> None:
         self.node_id = node_id
         self.name = name
@@ -370,17 +422,30 @@ class HubNodeChannel:
             res = await asyncio.wait_for(fut, timeout=timeout)
             self.latency_ms = int((time.monotonic() - started) * 1000)
             return res
+        except (asyncio.CancelledError, TimeoutError):
+            if not self.closed:
+                try:
+                    self._send_text(json.dumps({"type": "rpc_cancel", "reqId": req_id}))
+                except Exception:
+                    pass
+            raise
         finally:
             self._pending_rpc.pop(req_id, None)
 
     def open_pty_stream(
         self, remote_terminal: str, on_frame: Callable[[bytes | None], None]
     ) -> str:
+        if self.closed:
+            raise ConnectionError(f"Node '{self.node_id}' WS channel is closed")
         sid = secrets.token_hex(6)
         self._pty_streams[sid] = on_frame
-        self._send_text(
-            json.dumps({"type": "pty_open", "streamId": sid, "terminal": remote_terminal})
-        )
+        try:
+            self._send_text(
+                json.dumps({"type": "pty_open", "streamId": sid, "terminal": remote_terminal})
+            )
+        except Exception:
+            self._pty_streams.pop(sid, None)
+            raise
         return sid
 
     def send_pty_frame(self, stream_id: str, payload: bytes) -> None:
@@ -395,10 +460,10 @@ class HubNodeChannel:
             except Exception:
                 pass
 
-    def close(self) -> None:
+    def close(self, code: int = 1000, reason: str = "") -> None:
         self.mark_closed()
         try:
-            self._close_fn()
+            self._close_fn(code, reason)
         except Exception:
             pass
 
@@ -496,16 +561,24 @@ class NodeWsManager:
                 merged[cname] = copied
         return merged
 
-    def register_reverse_channel(self, channel: HubNodeChannel) -> None:
-        old = self._channels.get(channel.node_id)
-        if old is not None and old is not channel:
-            old.close()
+    def register_reverse_channel(self, channel: HubNodeChannel) -> str | None:
+        """Register a reverse tunnel channel; returns an error reason if node_id collides."""
+        registry = get_remote_node_registry(self.settings)
+        configured = registry.get_node(channel.node_id)
+        if configured is not None and configured.get("enabled", True):
+            return f"Node ID '{channel.node_id}' is already configured as a forward node"
+        existing = self._channels.get(channel.node_id)
+        if existing is not None and existing is not channel and not existing.closed:
+            if (time.monotonic() - existing.last_seen) <= _TUNNEL_STALE_SECONDS:
+                return f"Node ID '{channel.node_id}' is already connected"
+            existing.close(code=1001, reason="Replaced by new connection")
         self._channels[channel.node_id] = channel
         self.log.info(
             "Remote node '%s' (%s) connected via Reverse WebSocket Tunnel",
             channel.node_id,
             channel.name,
         )
+        return None
 
     def unregister_channel(self, channel: HubNodeChannel) -> None:
         channel.mark_closed()
@@ -541,6 +614,22 @@ class NodeWsManager:
     async def _reconcile_loop(self) -> None:
         try:
             while not self._stopped:
+                # Sweep dead/zombie reverse tunnels whose NAT dropped silently without FIN/RST.
+                now = time.monotonic()
+                for nid, ch in list(self._channels.items()):
+                    if (
+                        ch.transport == "ws-tunnel"
+                        and not ch.closed
+                        and (now - ch.last_seen) > _TUNNEL_STALE_SECONDS
+                    ):
+                        self.log.warning(
+                            "Closing stale Reverse WS Tunnel '%s' (idle %.1fs)",
+                            nid,
+                            now - ch.last_seen,
+                        )
+                        ch.close(code=1001, reason="Heartbeat timeout")
+                        self.unregister_channel(ch)
+
                 self.ensure_forward_connections()
                 # Refresh HTTP-only fallback nodes off the event loop so wrapped_list() stays 0 ms.
                 registry = get_remote_node_registry(self.settings)
@@ -568,6 +657,10 @@ class NodeWsManager:
             latest = registry.get_node(nid)
             if latest is None or not latest.get("enabled", True):
                 return
+            existing = self._channels.get(nid)
+            if existing is not None and existing.transport == "ws-tunnel" and not existing.closed:
+                await asyncio.sleep(5.0)
+                continue
             base = latest["url"].rstrip("/")
             ws_base = (
                 "wss://" + base[len("https://") :]
@@ -603,9 +696,16 @@ class NodeWsManager:
                     url=latest["url"],
                     send_text=lambda s, w=active_ws: w.write_message(s, binary=False),
                     send_binary=lambda b, w=active_ws: w.write_message(b, binary=True),
-                    close_fn=lambda w=active_ws: w.close(),
+                    close_fn=lambda code, reason, w=active_ws: w.close(code=code, reason=reason),
                 )
                 channel.latency_ms = connect_ms
+                cur = self._channels.get(nid)
+                if cur is not None and cur.transport == "ws-tunnel" and not cur.closed:
+                    active_ws.close(code=1000)
+                    await asyncio.sleep(5.0)
+                    continue
+                if cur is not None and cur is not channel:
+                    cur.close(code=1001, reason="Replaced")
                 self._channels[nid] = channel
                 while not self._stopped:
                     msg = await active_ws.read_message()
@@ -651,6 +751,11 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         self._closed = False
         self._hb_task: asyncio.Task[None] | None = None
         self._pty_upstreams: dict[str, tuple[WebSocketClientConnection, asyncio.Task[None]]] = {}
+        self._pty_pending: dict[str, list[bytes]] = {}
+        self._pty_open_tasks: dict[str, asyncio.Task[None]] = {}
+        self._rpc_tasks: dict[str, asyncio.Task[None]] = {}
+        self._last_hb_payload: str = ""
+        self._last_hb_sent_at: float = 0.0
 
     def get_compression_options(self) -> dict[str, Any] | None:
         return None
@@ -670,10 +775,11 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
             await ensure_async(resp)  # type: ignore[arg-type]
 
     def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        super().open(*args, **kwargs)
         _set_ws_nodelay(self)
         self._hb_task = asyncio.create_task(self._heartbeat_loop())
 
-    async def _push_heartbeat(self) -> None:
+    async def _push_heartbeat(self, force: bool = False) -> None:
         if self._closed or self.ws_connection is None:
             return
         store = _get_store(self.settings)
@@ -699,25 +805,33 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         ]
         if self._closed or self.ws_connection is None:
             return
-        self.write_message(
-            json.dumps(
-                {
-                    "type": "heartbeat",
-                    "terminals": term_models,
-                    "stats": stats,
-                    "telemetry": telemetry,
-                }
-            ),
-            binary=False,
+        payload = json.dumps(
+            {
+                "type": "heartbeat",
+                "terminals": term_models,
+                "stats": stats,
+                "telemetry": telemetry,
+            }
         )
+        now = time.monotonic()
+        if not force and payload == self._last_hb_payload and (now - self._last_hb_sent_at) < 12.0:
+            return
+        try:
+            self.write_message(payload, binary=False)
+            self._last_hb_payload = payload
+            self._last_hb_sent_at = now
+        except WebSocketClosedError:
+            self._closed = True
 
     async def _heartbeat_loop(self) -> None:
         try:
             while not self._closed:
                 try:
                     await self._push_heartbeat()
-                except Exception:
+                except WebSocketClosedError:
                     break
+                except Exception:
+                    pass
                 await asyncio.sleep(4.0)
         except asyncio.CancelledError:
             pass
@@ -735,6 +849,8 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
                         entry[0].write_message(payload, binary=True)
                     except Exception:
                         pass
+                elif sid in self._pty_pending and len(self._pty_pending[sid]) < 128:
+                    self._pty_pending[sid].append(payload)
             return
         try:
             msg = json.loads(message)
@@ -744,12 +860,23 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
             return
         mtype = msg.get("type")
         if mtype == "rpc_req":
-            asyncio.create_task(self._dispatch_rpc(msg))
+            req_id = str(msg.get("reqId") or "")
+            task = asyncio.create_task(self._dispatch_rpc(msg))
+            if req_id:
+                self._rpc_tasks[req_id] = task
+        elif mtype == "rpc_cancel":
+            req_id = str(msg.get("reqId") or "")
+            rtask = self._rpc_tasks.pop(req_id, None)
+            if rtask is not None and not rtask.done():
+                rtask.cancel()
         elif mtype == "pty_open":
             sid = str(msg.get("streamId") or "")
             term_name = str(msg.get("terminal") or "")
             if sid and term_name:
-                asyncio.create_task(self._open_local_pty(sid, term_name))
+                self._pty_pending[sid] = []
+                self._pty_open_tasks[sid] = asyncio.create_task(
+                    self._open_local_pty(sid, term_name)
+                )
         elif mtype == "pty_close":
             sid = str(msg.get("streamId") or "")
             self._close_local_pty(sid)
@@ -760,38 +887,56 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
         def _send_chunk(stream: str, data: str) -> None:
-            if not self._closed and self.ws_connection is not None:
-                self.write_message(
-                    json.dumps(
-                        {
-                            "type": "rpc_chunk",
-                            "reqId": req_id,
-                            "stream": stream,
-                            "data": data,
-                        }
-                    ),
-                    binary=False,
-                )
+            if self._closed or self.ws_connection is None:
+                raise WebSocketClosedError()
+            self.write_message(
+                json.dumps(
+                    {
+                        "type": "rpc_chunk",
+                        "reqId": req_id,
+                        "stream": stream,
+                        "data": data,
+                    }
+                ),
+                binary=False,
+            )
 
+        succeeded = False
         try:
             result = await _handle_local_rpc(self.settings, method, params, _send_chunk)
+            succeeded = True
             if not self._closed and self.ws_connection is not None:
                 self.write_message(
                     json.dumps({"type": "rpc_res", "reqId": req_id, "ok": True, "result": result}),
                     binary=False,
                 )
-            if method in ("create_terminal", "delete_terminal"):
-                await self._push_heartbeat()
+        except asyncio.CancelledError:
+            raise
+        except WebSocketClosedError:
+            self._closed = True
         except Exception as err:
             if not self._closed and self.ws_connection is not None:
-                self.write_message(
-                    json.dumps({"type": "rpc_res", "reqId": req_id, "ok": False, "error": str(err)}),
-                    binary=False,
-                )
+                try:
+                    self.write_message(
+                        json.dumps({"type": "rpc_res", "reqId": req_id, "ok": False, "error": str(err)}),
+                        binary=False,
+                    )
+                except WebSocketClosedError:
+                    self._closed = True
+        finally:
+            self._rpc_tasks.pop(req_id, None)
+
+        if succeeded and method in ("create_terminal", "delete_terminal", "terminal_status"):
+            try:
+                await self._push_heartbeat(force=True)
+            except Exception:
+                pass
 
     async def _open_local_pty(self, sid: str, term_name: str) -> None:
         daemon = self.settings.get("rust_pty_daemon")
         if daemon is None or not daemon.is_running:
+            self._pty_pending.pop(sid, None)
+            self._pty_open_tasks.pop(sid, None)
             self._notify_pty_closed(sid)
             return
         try:
@@ -802,9 +947,29 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
                 ping_timeout=25,
             )
             _set_ws_nodelay(ws)
+        except asyncio.CancelledError:
+            self._pty_pending.pop(sid, None)
+            self._pty_open_tasks.pop(sid, None)
+            raise
         except Exception:
+            self._pty_pending.pop(sid, None)
+            self._pty_open_tasks.pop(sid, None)
             self._notify_pty_closed(sid)
             return
+
+        self._pty_open_tasks.pop(sid, None)
+        if self._closed or sid not in self._pty_pending:
+            try:
+                ws.close()
+            except Exception:
+                pass
+            return
+
+        for queued in self._pty_pending.pop(sid, []):
+            try:
+                ws.write_message(queued, binary=True)
+            except Exception:
+                break
 
         async def _pump() -> None:
             try:
@@ -830,6 +995,10 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         self._pty_upstreams[sid] = (ws, task)
 
     def _close_local_pty(self, sid: str) -> None:
+        self._pty_pending.pop(sid, None)
+        open_task = self._pty_open_tasks.pop(sid, None)
+        if open_task is not None and not open_task.done():
+            open_task.cancel()
         entry = self._pty_upstreams.pop(sid, None)
         if entry is not None:
             ws, task = entry
@@ -851,8 +1020,14 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         self._closed = True
         if self._hb_task and not self._hb_task.done():
             self._hb_task.cancel()
-        for sid in list(self._pty_upstreams.keys()):
+        for task in list(self._rpc_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._rpc_tasks.clear()
+        for sid in list(self._pty_open_tasks.keys()) + list(self._pty_upstreams.keys()):
             self._close_local_pty(sid)
+        self._pty_pending.clear()
+        super().on_close()
 
 
 class ReverseNodeTunnelHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
@@ -882,6 +1057,7 @@ class ReverseNodeTunnelHandler(WebSocketMixin, JupyterHandler, WebSocketHandler)
             await ensure_async(resp)  # type: ignore[arg-type]
 
     def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        super().open(*args, **kwargs)
         _set_ws_nodelay(self)
         raw_id = self.get_query_argument("id", "")
         nid = sanitize_node_id(raw_id) or f"node_{secrets.token_hex(3)}"
@@ -894,10 +1070,14 @@ class ReverseNodeTunnelHandler(WebSocketMixin, JupyterHandler, WebSocketHandler)
             url=f"ws-tunnel://{remote_ip}",
             send_text=lambda s: self.write_message(s, binary=False),
             send_binary=lambda b: self.write_message(b, binary=True),
-            close_fn=lambda: self.close(code=1000),
+            close_fn=lambda code, reason: self.close(code=code, reason=reason),
         )
+        conflict = get_node_ws_manager(self.settings).register_reverse_channel(channel)
+        if conflict is not None:
+            self.log.warning("Rejected Reverse WS Tunnel '%s': %s", nid, conflict)
+            self.close(code=WS_CLOSE_NODE_ID_CONFLICT, reason=conflict[:120])
+            return
         self._channel = channel
-        get_node_ws_manager(self.settings).register_reverse_channel(channel)
 
     def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
         if self._closed or self._channel is None:
@@ -912,6 +1092,7 @@ class ReverseNodeTunnelHandler(WebSocketMixin, JupyterHandler, WebSocketHandler)
         if self._channel is not None:
             get_node_ws_manager(self.settings).unregister_channel(self._channel)
             self._channel = None
+        super().on_close()
 
 
 class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
@@ -921,6 +1102,7 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
 
     def initialize(self) -> None:
         self._closed = False
+        self._exec_task: asyncio.Task[None] | None = None
 
     async def get(self, *args: Any, **kwargs: Any) -> None:
         user = self.current_user
@@ -937,10 +1119,11 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
             await ensure_async(resp)  # type: ignore[arg-type]
 
     def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        super().open(*args, **kwargs)
         _set_ws_nodelay(self)
 
     def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
-        if self._closed:
+        if self._closed or self._exec_task is not None:
             return
         try:
             raw = message.decode("utf-8") if isinstance(message, bytes) else message
@@ -948,22 +1131,22 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
         except Exception:
             return
         if isinstance(req, dict):
-            asyncio.create_task(self._run_exec(req))
+            self._exec_task = asyncio.create_task(self._run_exec(req))
 
     async def _run_exec(self, req: dict[str, Any]) -> None:
-        command = str(req.get("command") or "").strip()
-        node_id = str(req.get("node") or "local").strip() or "local"
-        cwd = str(req.get("cwd") or "").strip() or None
-        timeout = max(1.0, min(300.0, float(req.get("timeout", 60.0))))
-
         def _send_chunk(stream: str, data: str) -> None:
-            if not self._closed and self.ws_connection is not None:
-                self.write_message(
-                    json.dumps({"type": "chunk", "stream": stream, "data": data}),
-                    binary=False,
-                )
+            if self._closed or self.ws_connection is None:
+                raise WebSocketClosedError()
+            self.write_message(
+                json.dumps({"type": "chunk", "stream": stream, "data": data}),
+                binary=False,
+            )
 
         try:
+            command = str(req.get("command") or "").strip()
+            node_id = str(req.get("node") or "local").strip() or "local"
+            cwd = str(req.get("cwd") or "").strip() or None
+            timeout = max(1.0, min(300.0, float(req.get("timeout", 60.0))))
             if not command:
                 raise ValueError("command is required")
 
@@ -1008,12 +1191,22 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
             if not self._closed and self.ws_connection is not None:
                 self.write_message(json.dumps({"type": "done", "result": res}), binary=False)
                 self.close(code=1000)
+        except asyncio.CancelledError:
+            raise
+        except WebSocketClosedError:
+            self._closed = True
         except Exception as err:
             if not self._closed and self.ws_connection is not None:
-                self.write_message(
-                    json.dumps({"type": "error", "error": str(err)}), binary=False
-                )
-                self.close(code=1011)
+                try:
+                    self.write_message(
+                        json.dumps({"type": "error", "error": str(err)}), binary=False
+                    )
+                    self.close(code=1011)
+                except WebSocketClosedError:
+                    self._closed = True
 
     def on_close(self) -> None:
         self._closed = True
+        if self._exec_task is not None and not self._exec_task.done():
+            self._exec_task.cancel()
+        super().on_close()

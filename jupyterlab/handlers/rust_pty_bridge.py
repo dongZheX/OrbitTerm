@@ -644,6 +644,9 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         self._remote_json_mode: bool = False
         self._tunnel_channel: Any = None
         self._tunnel_sid: str | None = None
+        self._tunnel_out_queue: asyncio.Queue[bytes | None] | None = None
+        self._tunnel_writer_task: asyncio.Task[None] | None = None
+        self._upstream_clean_exit: bool = False
 
     def get_compression_options(self) -> dict[str, Any] | None:
         # Avoid permessage-deflate CPU overhead on local/LAN PTY bursts.
@@ -693,6 +696,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
             parse_remote_terminal_name,
         )
 
+        super().open(name, *args, **kwargs)
         self._term_name = name
         try:
             self.set_nodelay(True)
@@ -703,25 +707,52 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
             node_id, remote_name = remote_parsed
             ws_ch = get_node_ws_manager(self.settings).get_channel(node_id)
             if ws_ch is not None and ws_ch.transport == "ws-tunnel":
-                # Reverse Outbound WebSocket Tunnel: multiplex raw 60 FPS binary PTY frames!
+                # Reverse Outbound WebSocket Tunnel: multiplex 60 FPS binary PTY frames with bounded backpressure!
                 self._tunnel_channel = ws_ch
+                out_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=256)
+                self._tunnel_out_queue = out_q
 
                 def _on_tunnel_frame(pkt: bytes | None) -> None:
                     if self._closed or self.ws_connection is None:
                         return
-                    if pkt is None:
+                    try:
+                        out_q.put_nowait(pkt)
+                    except asyncio.QueueFull:
+                        # Slow browser client: close so it can reconnect cleanly without OOM.
+                        self._closed = True
                         try:
-                            self.close(code=1000)
+                            self.close(code=1011, reason="Slow consumer")
                         except Exception:
                             pass
-                        return
+
+                async def _tunnel_writer() -> None:
+                    clean_exit = False
                     try:
-                        self.write_message(pkt, binary=True)
-                        self._touch_activity()
+                        while not self._closed:
+                            pkt = await out_q.get()
+                            if pkt is None:
+                                break
+                            if self._closed or self.ws_connection is None:
+                                break
+                            if pkt and pkt[0] == 3:
+                                clean_exit = True
+                            await self.write_message(pkt, binary=True)
+                            self._touch_activity()
                     except Exception:
                         pass
+                    finally:
+                        if not self._closed:
+                            try:
+                                self.close(code=1000 if clean_exit else 1011)
+                            except Exception:
+                                pass
 
-                self._tunnel_sid = ws_ch.open_pty_stream(remote_name, _on_tunnel_frame)
+                try:
+                    self._tunnel_sid = ws_ch.open_pty_stream(remote_name, _on_tunnel_frame)
+                except Exception:
+                    self.close(code=1011, reason="Reverse tunnel closed")
+                    return
+                self._tunnel_writer_task = asyncio.create_task(_tunnel_writer())
                 for frame in self._pending_in:
                     ws_ch.send_pty_frame(self._tunnel_sid, frame)
                 self._pending_in.clear()
@@ -845,11 +876,14 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                                 b"\x00" + str(parsed[1]).encode("utf-8"), binary=True
                             )
                         elif isinstance(parsed, list) and parsed and parsed[0] == "disconnect":
+                            self._upstream_clean_exit = True
                             await self.write_message(b"\x03\x00\x00\x00\x00", binary=True)
                             break
                     except Exception:
                         pass
                 elif isinstance(msg, bytes):
+                    if msg and msg[0] == 3:
+                        self._upstream_clean_exit = True
                     await self.write_message(msg, binary=True)
                 else:
                     await self.write_message(msg, binary=False)
@@ -859,7 +893,7 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         finally:
             if not self._closed:
                 try:
-                    self.close(code=1000)
+                    self.close(code=1000 if self._upstream_clean_exit else 1011)
                 except Exception:
                     pass
 
@@ -903,9 +937,14 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         if self._pump_task is not None and not self._pump_task.done():
             self._pump_task.cancel()
             self._pump_task = None
+        if self._tunnel_writer_task is not None and not self._tunnel_writer_task.done():
+            self._tunnel_writer_task.cancel()
+            self._tunnel_writer_task = None
+        self._tunnel_out_queue = None
         if self._ping_task is not None and not self._ping_task.done():
             self._ping_task.cancel()
             self._ping_task = None
+        super().on_close()
 
     def _touch_activity(self) -> None:
         now = time.monotonic()

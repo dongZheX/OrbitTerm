@@ -15,7 +15,7 @@ import {
 } from './agentapi';
 
 export interface IRemoteMachinesCallbacks {
-  onOpenRemoteTerminal: (node: IRemoteNodeInfo) => Promise<void>;
+  onOpenRemoteTerminal: (node: IRemoteNodeInfo) => Promise<boolean>;
   onNodesChanged: () => void;
 }
 
@@ -160,9 +160,11 @@ class RemoteMachinesDialogBody extends Widget {
     tunnelLabel.textContent = trans.__(
       'Reverse Outbound WS Tunnel (NAT / No Inbound Port)'
     );
-    const hubOrigin =
-      typeof window !== 'undefined' && window.location?.origin
-        ? window.location.origin
+    const rawBaseUrl = (this._settings.baseUrl || '').replace(/\/+$/, '');
+    const hubOrigin = rawBaseUrl.startsWith('http')
+      ? rawBaseUrl
+      : typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${rawBaseUrl}`
         : 'http://<hub-host>:8888';
     const tunnelCmd = `jlab agent --hub ${hubOrigin} --token <hub-token> --id gpu02`;
     const tunnelRow = document.createElement('div');
@@ -174,14 +176,37 @@ class RemoteMachinesDialogBody extends Widget {
     copyBtn.type = 'button';
     copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
     copyBtn.textContent = trans.__('Copy');
+    const markCopied = (): void => {
+      copyBtn.textContent = trans.__('Copied');
+      window.setTimeout(() => {
+        copyBtn.textContent = trans.__('Copy');
+      }, 1500);
+    };
     copyBtn.addEventListener('click', () => {
+      const fallbackCopy = (): void => {
+        const ta = document.createElement('textarea');
+        ta.value = tunnelCmd;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          if (document.execCommand('copy')) {
+            markCopied();
+          }
+        } catch {
+          // Ignore copy errors in restricted contexts.
+        } finally {
+          ta.remove();
+        }
+      };
       if (navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(tunnelCmd).then(() => {
-          copyBtn.textContent = trans.__('Copied');
-          window.setTimeout(() => {
-            copyBtn.textContent = trans.__('Copy');
-          }, 1500);
-        });
+        void navigator.clipboard
+          .writeText(tunnelCmd)
+          .then(markCopied)
+          .catch(fallbackCopy);
+      } else {
+        fallbackCopy();
       }
     });
     tunnelRow.appendChild(tunnelCode);
@@ -281,8 +306,10 @@ class RemoteMachinesDialogBody extends Widget {
         openBtn.disabled = true;
         void this._callbacks
           .onOpenRemoteTerminal(node)
-          .then(() => {
-            this._closeDialog();
+          .then(opened => {
+            if (opened) {
+              this._closeDialog();
+            }
           })
           .finally(() => {
             openBtn.disabled = false;
@@ -297,10 +324,23 @@ class RemoteMachinesDialogBody extends Widget {
           ? this._trans.__('Disconnect')
           : this._trans.__('Remove');
       delBtn.addEventListener('click', () => {
-        void deleteRemoteNode(this._settings, node.id).then(() => {
-          this._callbacks.onNodesChanged();
-          void this._refreshList();
-        });
+        delBtn.disabled = true;
+        void deleteRemoteNode(this._settings, node.id)
+          .then(() => {
+            this._callbacks.onNodesChanged();
+            return this._refreshList();
+          })
+          .catch(err => {
+            this._setStatus(
+              err instanceof Error
+                ? err.message
+                : this._trans.__('Failed to remove node.'),
+              true
+            );
+          })
+          .finally(() => {
+            delBtn.disabled = false;
+          });
       });
 
       btns.appendChild(openBtn);

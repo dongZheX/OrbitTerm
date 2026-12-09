@@ -780,7 +780,7 @@ function activate(
         const n = new window.Notification(`${title}`, { body });
         n.onclick = () => {
           window.focus();
-          tabTitleAlerts?.clearAlert(name);
+          clearPaneAlertLatch(name);
           void openOrCreateTerminalWidget(name, 'tab-after');
         };
       } catch {
@@ -907,6 +907,7 @@ function activate(
           await serviceManager.terminals.refreshRunning();
           await openOrCreateTerminalWidget(created.name, 'tab-after');
           notifySidebar();
+          return true;
         } catch (err) {
           Notification.error(
             err instanceof Error
@@ -914,6 +915,7 @@ function activate(
               : trans.__('Failed to open remote terminal.'),
             { autoClose: 5000 }
           );
+          return false;
         }
       },
       onNodesChanged: () => {
@@ -967,8 +969,17 @@ function activate(
   };
 
   const openGitDiffForTerminal = async (name?: string): Promise<void> => {
-    const { VisualDiffWidget } = await import('./diffviewer');
     const targetName = name ?? tracker.currentWidget?.content.session.name;
+    if (targetName && parseRemoteTerminalName(targetName)) {
+      Notification.info(
+        trans.__(
+          'Visual Git Diff is currently only available for local Hub terminals. Run `git diff` in the remote terminal.'
+        ),
+        { autoClose: 4000 }
+      );
+      return;
+    }
+    const { VisualDiffWidget } = await import('./diffviewer');
     const cwd =
       (targetName ? serverTelemetry.get(targetName)?.cwd : null) ?? '';
     const diffWidget = new VisualDiffWidget(
@@ -2352,6 +2363,10 @@ function activate(
         continue;
       }
       const st = v.hook.state;
+      if (st === 'running') {
+        clearPaneAlertLatch(k);
+        continue;
+      }
       const shouldNotify =
         st === 'needs_attention' ||
         st === 'error' ||
@@ -2689,6 +2704,11 @@ function activate(
       prevWidgetAgentState = change.state;
       // Ignore startup / history-replay transitions while a terminal is booting.
       if (Date.now() - widgetCreatedAt < 4000) {
+        notifySidebar();
+        return;
+      }
+      if (change.state === 'running') {
+        clearPaneAlertLatch(name);
         notifySidebar();
         return;
       }

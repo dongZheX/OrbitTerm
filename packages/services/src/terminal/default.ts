@@ -330,7 +330,10 @@ export class TerminalConnection implements Terminal.ITerminalConnection {
 
     const name = this._name;
     const settings = this.serverSettings;
-    this._useRustPty = PageConfig.getOption('rustPtyAvailable') === 'true';
+    const isRemoteComposite =
+      name.startsWith('n__') && name.indexOf('__', 3) > 3;
+    this._useRustPty =
+      PageConfig.getOption('rustPtyAvailable') === 'true' || isRemoteComposite;
 
     let url = this._useRustPty
       ? URLExt.join(

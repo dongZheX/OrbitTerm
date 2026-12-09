@@ -11,6 +11,7 @@ so they pass natively through `/api/terminals/(\w+)` and `/lab/api/pty-ws/<name>
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from jupyter_server._tz import utcnow
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler
 from tornado import httpclient, web
 from tornado.websocket import websocket_connect
@@ -51,7 +53,7 @@ def parse_remote_terminal_name(name: str) -> tuple[str, str] | None:
     if "__" not in rest:
         return None
     node_id, remote_name = rest.split("__", 1)
-    if not node_id or not remote_name or not _NODE_ID_RE.match(node_id):
+    if not node_id or not remote_name or "__" in node_id or not _NODE_ID_RE.match(node_id):
         return None
     return node_id, remote_name
 
@@ -62,8 +64,22 @@ def make_remote_terminal_name(node_id: str, remote_name: str) -> str:
 
 
 def sanitize_node_id(raw: str) -> str:
-    cleaned = re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower())
+    # Collapse repeated underscores so `__` never collides with composite terminal delimiters.
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
     return cleaned[:24]
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject HTTP 3xx redirects so Authorization headers can never be exfiltrated."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"Redirect blocked ({code} -> {newurl})", headers, fp
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
 def _nodes_file_path() -> Path:
@@ -81,6 +97,20 @@ def _validate_http_url(raw_url: str) -> str:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Node URL must start with http:// or https://")
+    if parsed.username or parsed.password:
+        raise ValueError("Node URL must not embed credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Node URL must not include query parameters or fragments")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("Node URL must include a valid hostname")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local:
+            raise ValueError("Link-local metadata addresses are not allowed")
+    except ValueError as err:
+        if "Link-local" in str(err):
+            raise
     return url
 
 
@@ -88,7 +118,7 @@ def _sanitize_node_entry(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     nid = sanitize_node_id(str(raw.get("id") or raw.get("name") or ""))
-    if not nid or not _NODE_ID_RE.match(nid):
+    if not nid or "__" in nid or not _NODE_ID_RE.match(nid):
         return None
     try:
         url = _validate_http_url(str(raw.get("url") or ""))
@@ -116,37 +146,78 @@ class RemoteNodeRegistry:
         self._lock = threading.RLock()
         self._terminals_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._health_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._telemetry_cache: tuple[float, dict[str, dict[str, Any]]] = (0.0, {})
+        self._nodes_cache_path: Path | None = None
+        self._nodes_cache_mtime_ns: int = -1
+        self._nodes_cache: list[dict[str, Any]] = []
 
     def list_nodes(self) -> list[dict[str, Any]]:
         path = _nodes_file_path()
         with _NODES_LOCK:
             try:
-                if path.is_file():
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                    raw_nodes = data.get("nodes") if isinstance(data, dict) else []
-                    out: list[dict[str, Any]] = []
-                    seen: set[str] = set()
-                    for item in raw_nodes or []:
-                        entry = _sanitize_node_entry(item)
-                        if entry and entry["id"] not in seen:
-                            seen.add(entry["id"])
-                            out.append(entry)
-                    return out
+                if not path.is_file():
+                    self._nodes_cache_path = path
+                    self._nodes_cache_mtime_ns = -1
+                    self._nodes_cache = []
+                    return []
+                mtime_ns = path.stat().st_mtime_ns
+                if self._nodes_cache_path == path and self._nodes_cache_mtime_ns == mtime_ns:
+                    return [dict(n) for n in self._nodes_cache]
+                data = json.loads(path.read_text(encoding="utf-8"))
+                raw_nodes = data.get("nodes") if isinstance(data, dict) else []
+                out: list[dict[str, Any]] = []
+                seen: set[str] = set()
+                for item in raw_nodes or []:
+                    entry = _sanitize_node_entry(item)
+                    if entry and entry["id"] not in seen:
+                        seen.add(entry["id"])
+                        out.append(entry)
+                self._nodes_cache_path = path
+                self._nodes_cache_mtime_ns = mtime_ns
+                self._nodes_cache = out
+                return [dict(n) for n in out]
             except Exception:
-                pass
-        return []
+                return []
 
     def _write_nodes(self, nodes: list[dict[str, Any]]) -> None:
         path = _nodes_file_path()
         with _NODES_LOCK:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"nodes": nodes}, indent=2), encoding="utf-8")
+            payload = json.dumps({"nodes": nodes}, indent=2)
+            # Atomic 0o600 creation avoids any TOCTOU window exposing plaintext tokens.
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
             os.replace(tmp, path)
+            try:
+                self._nodes_cache_path = path
+                self._nodes_cache_mtime_ns = path.stat().st_mtime_ns
+                self._nodes_cache = [dict(n) for n in nodes]
+            except OSError:
+                self._nodes_cache_mtime_ns = -1
+
+    def add_cached_terminal(self, node_id: str, remote_name: str, last_activity: str) -> None:
+        with self._lock:
+            cached = self._terminals_cache.get(node_id)
+            items = list(cached[1]) if cached else []
+            if not any(str(t.get("name") or "") == remote_name for t in items):
+                items.append({"name": remote_name, "last_activity": last_activity})
+            self._terminals_cache[node_id] = (time.monotonic(), items)
+
+    def remove_cached_terminal(self, node_id: str, remote_name: str) -> None:
+        with self._lock:
+            cached = self._terminals_cache.get(node_id)
+            if cached:
+                items = [t for t in cached[1] if str(t.get("name") or "") != remote_name]
+                self._terminals_cache[node_id] = (time.monotonic(), items)
 
     def get_node(self, node_id: str) -> dict[str, Any] | None:
         for node in self.list_nodes():
@@ -210,7 +281,7 @@ class RemoteNodeRegistry:
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             if not raw:
                 return {}
@@ -269,6 +340,7 @@ class RemoteNodeRegistry:
                 "error": f"HTTP {err.code}: {err.reason}",
             }
             with self._lock:
+                self._terminals_cache.pop(node["id"], None)
                 self._health_cache[node["id"]] = (time.monotonic(), result)
             return result
         except Exception as exc:
@@ -280,6 +352,7 @@ class RemoteNodeRegistry:
                 "error": str(exc),
             }
             with self._lock:
+                self._terminals_cache.pop(node["id"], None)
                 self._health_cache[node["id"]] = (time.monotonic(), result)
             return result
 
@@ -331,9 +404,9 @@ class RemoteNodeRegistry:
                     with self._lock:
                         self._terminals_cache[nid] = (time.monotonic(), term_list)
                 except Exception:
-                    term_list = cached[1] if cached else []
+                    term_list = []
                     with self._lock:
-                        self._terminals_cache[nid] = (time.monotonic(), term_list)
+                        self._terminals_cache.pop(nid, None)
             for item in term_list:
                 rname = str(item.get("name") or "").strip()
                 if not rname or parse_remote_terminal_name(rname) is not None:
@@ -355,6 +428,14 @@ class RemoteNodeRegistry:
         nodes = [n for n in self.list_nodes() if n.get("enabled", True) and n["id"] not in skip]
         if not nodes:
             return {}
+        now = time.monotonic()
+        with self._lock:
+            if (now - self._telemetry_cache[0]) < _REMOTE_CACHE_TTL:
+                return {
+                    k: v
+                    for k, v in self._telemetry_cache[1].items()
+                    if (v.get("nodeId") not in skip)
+                }
         merged: dict[str, dict[str, Any]] = {}
         for node in nodes:
             nid = node["id"]
@@ -377,6 +458,8 @@ class RemoteNodeRegistry:
                     merged[cname] = copied
             except Exception:
                 continue
+        with self._lock:
+            self._telemetry_cache = (time.monotonic(), merged)
         return merged
 
 
@@ -445,27 +528,13 @@ def attach_remote_nodes(
             # Reverse-tunneled terminals may just have been created before next heartbeat.
             if ch.transport == "ws-tunnel":
                 return {"name": name, "last_activity": utcnow().isoformat()}
+        for item in registry.list_cached_remote_terminals():
+            if str(item.get("name") or "") == name:
+                return item
         node = registry.get_node(node_id)
         if node is None:
             raise web.HTTPError(404, f"Remote node not found: {node_id}")
-        try:
-            model = registry.request_json(
-                node,
-                "GET",
-                f"/api/terminals/{urllib.parse.quote(remote_name, safe='')}",
-                timeout=3.0,
-            )
-            return {
-                "name": name,
-                "last_activity": (
-                    model.get("last_activity") if isinstance(model, dict) else None
-                )
-                or utcnow().isoformat(),
-            }
-        except urllib.error.HTTPError as err:
-            raise web.HTTPError(err.code, f"Remote terminal error: {err.reason}") from err
-        except Exception as err:
-            raise web.HTTPError(502, f"Remote node unreachable: {err}") from err
+        raise web.HTTPError(404, f"Remote terminal not found: {name}")
 
     def wrapped_create(**kwargs: Any) -> dict[str, Any]:
         target_node = kwargs.pop("node", None)
@@ -519,7 +588,7 @@ def attach_remote_nodes(
             ch.terminals = [
                 t for t in ch.terminals if str(t.get("name") or "") != remote_name
             ]
-            registry.invalidate_cache(node_id)
+            registry.remove_cached_terminal(node_id, remote_name)
             return
         node = registry.get_node(node_id)
         if node is None:
@@ -539,7 +608,7 @@ def attach_remote_nodes(
         except Exception as err:
             logger.warning("Remote terminate error for %s: %s", name, err)
         finally:
-            registry.invalidate_cache(node_id)
+            registry.remove_cached_terminal(node_id, remote_name)
 
     term_manager.list = wrapped_list
     term_manager.get = wrapped_get
@@ -626,7 +695,10 @@ async def _send_input_to_local_terminal(
 class RemoteNodesHandler(APIHandler):
     """List or register remote OrbitTerm HTTP/WS nodes."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         from .node_ws_tunnel import get_node_ws_manager
 
@@ -640,6 +712,24 @@ class RemoteNodesHandler(APIHandler):
         http_probe_nodes: list[dict[str, Any]] = []
         for node in nodes:
             seen_ids.add(node["id"])
+            if not node.get("enabled", True):
+                result.append(
+                    {
+                        "id": node["id"],
+                        "name": node["name"],
+                        "url": node["url"],
+                        "enabled": False,
+                        "color": node["color"],
+                        "hasToken": bool(node.get("token")),
+                        "online": False,
+                        "transport": "offline",
+                        "latencyMs": 0,
+                        "terminalCount": 0,
+                        "stats": None,
+                        "error": "Disabled",
+                    }
+                )
+                continue
             ch = ws_mgr.get_channel(node["id"])
             if ch is not None:
                 result.append(
@@ -662,8 +752,14 @@ class RemoteNodesHandler(APIHandler):
                 http_probe_nodes.append(node)
 
         if http_probe_nodes:
+            sem = asyncio.Semaphore(8)
+
+            async def _bounded_probe(n: dict[str, Any]) -> Any:
+                async with sem:
+                    return await asyncio.to_thread(registry.probe_node_sync, n)
+
             probed = await asyncio.gather(
-                *(asyncio.to_thread(registry.probe_node_sync, node) for node in http_probe_nodes),
+                *(_bounded_probe(node) for node in http_probe_nodes),
                 return_exceptions=True,
             )
             for node, status in zip(http_probe_nodes, probed):
@@ -698,6 +794,7 @@ class RemoteNodesHandler(APIHandler):
         self.finish(json.dumps({"nodes": result}))
 
     @web.authenticated
+    @authorized
     async def post(self) -> None:
         from .node_ws_tunnel import get_node_ws_manager
 
@@ -738,17 +835,21 @@ class RemoteNodesHandler(APIHandler):
 
 
 class RemoteNodeItemHandler(APIHandler):
-    """Delete a registered remote node."""
+    """Delete a registered remote node or disconnect an active reverse WS tunnel."""
+
+    auth_resource = "terminals"
 
     @web.authenticated
+    @authorized
     async def delete(self, node_id: str) -> None:
-        from .node_ws_tunnel import get_node_ws_manager
+        from .node_ws_tunnel import WS_CLOSE_DISCONNECTED_BY_HUB, get_node_ws_manager
 
         registry = get_remote_node_registry(self.settings)
         ws_mgr = get_node_ws_manager(self.settings)
         ch = ws_mgr.get_channel(node_id)
         if ch is not None and ch.transport == "ws-tunnel":
-            ch.close()
+            ch.close(code=WS_CLOSE_DISCONNECTED_BY_HUB, reason="Disconnected by Hub")
+            ws_mgr.unregister_channel(ch)
             self.finish(json.dumps({"ok": True, "id": node_id}))
             return
         removed = registry.delete_node(node_id)
@@ -763,7 +864,10 @@ class RemoteNodeItemHandler(APIHandler):
 class RemoteNodeTestHandler(APIHandler):
     """Test connectivity and token auth for a candidate remote OrbitTerm URL."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def post(self) -> None:
         registry = get_remote_node_registry(self.settings)
         body = self.get_json_body() or {}
@@ -788,7 +892,10 @@ class RemoteNodeTestHandler(APIHandler):
 class RemoteNodeTerminalsHandler(APIHandler):
     """Create a new terminal on a specific remote node."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def post(self, node_id: str) -> None:
         from .node_ws_tunnel import get_node_ws_manager
 
@@ -827,10 +934,10 @@ class RemoteNodeTerminalsHandler(APIHandler):
                 )
                 return
             except Exception as err:
-                if ch.transport == "ws-tunnel":
-                    self.set_status(502)
-                    self.finish(json.dumps({"error": f"WS tunnel error: {err}"}))
-                    return
+                # Never fall back to HTTP after dispatching create_terminal over an active WS channel.
+                self.set_status(502)
+                self.finish(json.dumps({"error": f"Remote WS error: {err}"}))
+                return
 
         node = registry.get_node(node_id)
         if node is None:
@@ -855,7 +962,8 @@ class RemoteNodeTerminalsHandler(APIHandler):
             self.set_status(502)
             self.finish(json.dumps({"error": "Remote node returned empty terminal name"}))
             return
-        registry.invalidate_cache(node_id)
+        last_act = created.get("last_activity") or utcnow().isoformat()
+        registry.add_cached_terminal(node_id, rname, last_act)
         composite = make_remote_terminal_name(node_id, rname)
         self.finish(
             json.dumps(
@@ -864,16 +972,19 @@ class RemoteNodeTerminalsHandler(APIHandler):
                     "nodeId": node_id,
                     "nodeName": node["name"],
                     "remoteName": rname,
-                    "last_activity": created.get("last_activity") or utcnow().isoformat(),
+                    "last_activity": last_act,
                 }
             )
         )
 
 
 class RemoteExecHandler(APIHandler):
-    """Execute a shell command locally or on a registered remote OrbitTerm node over HTTP."""
+    """Execute a shell command locally or on a registered remote OrbitTerm node over WS/HTTP."""
+
+    auth_resource = "terminals"
 
     @web.authenticated
+    @authorized
     async def post(self) -> None:
         body = self.get_json_body() or {}
         command = str(body.get("command") or "").strip()
@@ -913,10 +1024,10 @@ class RemoteExecHandler(APIHandler):
                 self.finish(json.dumps(res))
                 return
             except Exception as err:
-                if ch.transport == "ws-tunnel":
-                    self.set_status(502)
-                    self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
-                    return
+                # Never re-run a non-idempotent command via HTTP after dispatching on an active WS.
+                self.set_status(502)
+                self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
+                return
 
         registry = get_remote_node_registry(self.settings)
         node = registry.get_node(node_id)
@@ -945,7 +1056,10 @@ class RemoteExecHandler(APIHandler):
 class TerminalSendHandler(APIHandler):
     """Inject text/command directly into a live local or remote terminal session."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def post(self, name: str) -> None:
         body = self.get_json_body() or {}
         text = str(body.get("text") or "")
@@ -971,10 +1085,9 @@ class TerminalSendHandler(APIHandler):
                     self.finish(json.dumps(res))
                     return
                 except Exception as err:
-                    if ch.transport == "ws-tunnel":
-                        self.set_status(502)
-                        self.finish(json.dumps({"ok": False, "error": str(err)}))
-                        return
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+                    return
             registry = get_remote_node_registry(self.settings)
             node = registry.get_node(node_id)
             if node is None:
@@ -1008,7 +1121,10 @@ class TerminalSendHandler(APIHandler):
 class DiscoverRayNodesHandler(APIHandler):
     """Discover alive worker/head node IPs from a Ray Dashboard HTTP API."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def post(self) -> None:
         body = self.get_json_body() or {}
         dashboard_url = str(body.get("dashboardUrl") or "http://127.0.0.1:8265").strip().rstrip("/")
@@ -1023,7 +1139,7 @@ class DiscoverRayNodesHandler(APIHandler):
         def _fetch_ray() -> dict[str, Any]:
             url = f"{dashboard_url}/nodes?view=summary"
             req = urllib.request.Request(url, headers={"Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=3.0) as resp:
+            with _NO_REDIRECT_OPENER.open(req, timeout=3.0) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
             summary = (data.get("data") or {}).get("summary") or []
             discovered: list[dict[str, Any]] = []

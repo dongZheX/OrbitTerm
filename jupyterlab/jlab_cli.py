@@ -313,6 +313,10 @@ def _to_ws_url(base_url: str, path: str) -> str:
     return f"{ws_base}{path}"
 
 
+class _WsConnectFailed(Exception):
+    """Raised only when WebSocket handshake fails BEFORE the command is sent."""
+
+
 async def _run_via_ws(
     base_url: str,
     token: str,
@@ -332,7 +336,10 @@ async def _run_via_ws(
         headers=headers,
         connect_timeout=5.0,
     )
-    ws = await websocket_connect(req, max_message_size=16 * 1024 * 1024)
+    try:
+        ws = await websocket_connect(req, max_message_size=16 * 1024 * 1024)
+    except Exception as err:
+        raise _WsConnectFailed(str(err)) from err
     try:
         stream = getattr(ws, "stream", None)
         if stream is not None and hasattr(stream, "set_nodelay"):
@@ -358,6 +365,7 @@ async def _run_via_ws(
         while True:
             raw = await ws.read_message()
             if raw is None:
+                print("Error: WebSocket closed before command completed.", file=sys.stderr)
                 return 1
             msg = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
             mtype = msg.get("type")
@@ -417,9 +425,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             return asyncio.run(
                 _run_via_ws(base_url, token, node, command, args.cwd, float(args.timeout))
             )
-        except Exception:
-            # Fall back transparently to HTTP POST /lab/api/exec
+        except _WsConnectFailed:
+            # Only fall back to HTTP if WS handshake failed before the command was dispatched.
             pass
+        except KeyboardInterrupt:
+            return 130
 
     res = _api_request(
         "POST",
@@ -459,13 +469,19 @@ async def _run_reverse_agent(
 ) -> int:
     """Connect outbound WebSocket tunnel to Hub and serve local Rust PTY + streaming exec."""
     from tornado import httpclient
-    from tornado.websocket import WebSocketClientConnection, websocket_connect
+    from tornado.websocket import (
+        WebSocketClientConnection,
+        WebSocketClosedError,
+        websocket_connect,
+    )
 
     from .handlers.agent_workspace_handler import (
         AgentWorkspaceStore,
         _collect_terminals_snapshot,
     )
     from .handlers.node_ws_tunnel import (
+        WS_CLOSE_DISCONNECTED_BY_HUB,
+        WS_CLOSE_NODE_ID_CONFLICT,
         _set_ws_nodelay,
         decode_mux_frame,
         encode_mux_frame,
@@ -513,10 +529,13 @@ async def _run_reverse_agent(
             idx += 1
         return str(idx)
 
+    create_lock = asyncio.Lock()
+
     async def _handle_agent_rpc(
         ws: WebSocketClientConnection,
         msg: dict[str, Any],
         push_hb: Any,
+        rpc_tasks: dict[str, asyncio.Task[None]],
     ) -> None:
         req_id = str(msg.get("reqId") or "")
         method = str(msg.get("method") or "")
@@ -535,6 +554,7 @@ async def _run_reverse_agent(
                 binary=False,
             )
 
+        succeeded = False
         try:
             result: dict[str, Any]
             if method == "exec":
@@ -557,26 +577,31 @@ async def _run_reverse_agent(
                         ]
                     }
             elif method == "create_terminal":
-                if daemon is None or (not daemon.is_running and not daemon.start()):
-                    raise RuntimeError("Rust PTY daemon unavailable on agent")
-                sid = str(params.get("name") or "").strip() or await asyncio.to_thread(
-                    _next_term_id
-                )
-                cwd = str(params.get("cwd") or "").strip() or os.getcwd()
-                env = {
-                    "PROMPT_EOL_MARK": "",
-                    "JLAB_TERMINAL_NAME": sid,
-                }
-                await asyncio.to_thread(
-                    daemon.create_session,
-                    sid,
-                    cwd,
-                    shell,
-                    env,
-                    24,
-                    80,
-                )
-                result = {"terminal": {"name": sid, "last_activity": _iso_now()}}
+                async with create_lock:
+                    if daemon is None:
+                        raise RuntimeError("Rust PTY daemon unavailable on agent")
+                    if not daemon.is_running:
+                        started = await asyncio.to_thread(daemon.start)
+                        if not started:
+                            raise RuntimeError("Rust PTY daemon unavailable on agent")
+                    sid = str(params.get("name") or "").strip() or await asyncio.to_thread(
+                        _next_term_id
+                    )
+                    cwd = str(params.get("cwd") or "").strip() or os.getcwd()
+                    env = {
+                        "PROMPT_EOL_MARK": "",
+                        "JLAB_TERMINAL_NAME": sid,
+                    }
+                    await asyncio.to_thread(
+                        daemon.create_session,
+                        sid,
+                        cwd,
+                        shell,
+                        env,
+                        24,
+                        80,
+                    )
+                    result = {"terminal": {"name": sid, "last_activity": _iso_now()}}
             elif method == "delete_terminal":
                 name = str(params.get("name") or "")
                 if daemon is not None and daemon.is_running and name:
@@ -606,15 +631,32 @@ async def _run_reverse_agent(
                     daemon.get_history, name, max_chars, plain
                 )
                 result = {"name": name, "content": raw, "plain": plain}
+            elif method == "terminal_status":
+                name = str(params.get("name") or "").strip()
+                state = str(params.get("state") or "").strip()
+                if not name or not state:
+                    raise ValueError("name and state are required")
+                summary = params.get("summary")
+                source = str(params.get("source") or "hub")
+                entry = store.set_status(
+                    name,
+                    state,
+                    summary=str(summary) if summary is not None else None,
+                    source=source,
+                )
+                result = {"ok": True, "entry": entry}
             else:
                 raise ValueError(f"Unknown RPC method: {method}")
 
+            succeeded = True
             ws.write_message(
                 json.dumps({"type": "rpc_res", "reqId": req_id, "ok": True, "result": result}),
                 binary=False,
             )
-            if method in ("create_terminal", "delete_terminal"):
-                await push_hb()
+        except asyncio.CancelledError:
+            raise
+        except WebSocketClosedError:
+            pass
         except Exception as err:
             try:
                 ws.write_message(
@@ -625,14 +667,28 @@ async def _run_reverse_agent(
                 )
             except Exception:
                 pass
+        finally:
+            rpc_tasks.pop(req_id, None)
+
+        if succeeded and method in ("create_terminal", "delete_terminal", "terminal_status"):
+            try:
+                await push_hb(force=True)
+            except Exception:
+                pass
 
     backoff = 1.0
     try:
         while True:
             pty_upstreams: dict[str, tuple[WebSocketClientConnection, asyncio.Task[None]]] = {}
             pty_pending: dict[str, list[bytes]] = {}
+            pty_open_tasks: dict[str, asyncio.Task[None]] = {}
+            rpc_tasks: dict[str, asyncio.Task[None]] = {}
             ws: WebSocketClientConnection | None = None
             hb_task: asyncio.Task[None] | None = None
+            last_hb_payload = ""
+            last_hb_sent_at = 0.0
+            stop_code: int | None = None
+            stop_reason = ""
             try:
                 req = httpclient.HTTPRequest(ws_url, headers=headers, connect_timeout=8.0)
                 ws = await websocket_connect(
@@ -649,7 +705,8 @@ async def _run_reverse_agent(
                 )
                 active_ws = ws
 
-                async def _push_heartbeat() -> None:
+                async def _push_heartbeat(force: bool = False) -> None:
+                    nonlocal last_hb_payload, last_hb_sent_at
                     stats = await asyncio.to_thread(store.get_system_stats)
                     terms: list[dict[str, Any]] = []
                     telemetry: dict[str, dict[str, Any]] = {}
@@ -657,42 +714,74 @@ async def _run_reverse_agent(
                         sessions = await asyncio.to_thread(daemon.list_sessions)
                         now_iso = _iso_now()
                         snapshot: list[tuple[str, Any]] = []
+                        dead_sids: list[str] = []
                         for s in sessions:
                             sid = str(s.get("id") or "")
-                            if not sid or not s.get("alive", True):
+                            if not sid:
+                                continue
+                            if not s.get("alive", True):
+                                dead_sids.append(sid)
                                 continue
                             terms.append({"name": sid, "last_activity": now_iso})
                             pid = s.get("pid")
                             snapshot.append(
                                 (sid, RustPtyHandle(sid, pid if isinstance(pid, int) else None))
                             )
+                        for dead_sid in dead_sids:
+                            try:
+                                await asyncio.to_thread(daemon.delete_session, dead_sid)
+                            except Exception:
+                                pass
                         if snapshot:
                             telemetry = await asyncio.to_thread(
                                 _collect_terminals_snapshot, store, snapshot, True
                             )
-                    active_ws.write_message(
-                        json.dumps(
-                            {
-                                "type": "heartbeat",
-                                "terminals": terms,
-                                "stats": stats,
-                                "telemetry": telemetry,
-                            }
-                        ),
-                        binary=False,
+                    payload = json.dumps(
+                        {
+                            "type": "heartbeat",
+                            "terminals": terms,
+                            "stats": stats,
+                            "telemetry": telemetry,
+                        }
                     )
+                    now_mono = asyncio.get_running_loop().time()
+                    if (
+                        not force
+                        and payload == last_hb_payload
+                        and (now_mono - last_hb_sent_at) < 12.0
+                    ):
+                        return
+                    active_ws.write_message(payload, binary=False)
+                    last_hb_payload = payload
+                    last_hb_sent_at = now_mono
 
                 async def _hb_loop() -> None:
-                    while True:
-                        await _push_heartbeat()
-                        await asyncio.sleep(4.0)
+                    try:
+                        while True:
+                            try:
+                                await _push_heartbeat()
+                            except WebSocketClosedError:
+                                break
+                            except Exception:
+                                pass
+                            await asyncio.sleep(4.0)
+                    except asyncio.CancelledError:
+                        pass
+
+                def _notify_closed(sid: str) -> None:
+                    try:
+                        active_ws.write_message(
+                            json.dumps({"type": "pty_closed", "streamId": sid}),
+                            binary=False,
+                        )
+                    except Exception:
+                        pass
 
                 async def _open_pty(sid: str, term_name: str) -> None:
                     if daemon is None or not daemon.is_running:
-                        active_ws.write_message(
-                            json.dumps({"type": "pty_closed", "streamId": sid}), binary=False
-                        )
                         pty_pending.pop(sid, None)
+                        pty_open_tasks.pop(sid, None)
+                        _notify_closed(sid)
                         return
                     try:
                         pws = await websocket_connect(
@@ -702,11 +791,22 @@ async def _run_reverse_agent(
                             ping_timeout=25,
                         )
                         _set_ws_nodelay(pws)
-                    except Exception:
-                        active_ws.write_message(
-                            json.dumps({"type": "pty_closed", "streamId": sid}), binary=False
-                        )
+                    except asyncio.CancelledError:
                         pty_pending.pop(sid, None)
+                        pty_open_tasks.pop(sid, None)
+                        raise
+                    except Exception:
+                        pty_pending.pop(sid, None)
+                        pty_open_tasks.pop(sid, None)
+                        _notify_closed(sid)
+                        return
+
+                    pty_open_tasks.pop(sid, None)
+                    if sid not in pty_pending:
+                        try:
+                            pws.close()
+                        except Exception:
+                            pass
                         return
 
                     for queued in pty_pending.pop(sid, []):
@@ -733,13 +833,7 @@ async def _run_reverse_agent(
                                 pws.close()
                             except Exception:
                                 pass
-                            try:
-                                active_ws.write_message(
-                                    json.dumps({"type": "pty_closed", "streamId": sid}),
-                                    binary=False,
-                                )
-                            except Exception:
-                                pass
+                            _notify_closed(sid)
 
                     pty_upstreams[sid] = (pws, asyncio.create_task(_pump()))
 
@@ -748,6 +842,8 @@ async def _run_reverse_agent(
                 while True:
                     raw = await active_ws.read_message()
                     if raw is None:
+                        stop_code = getattr(active_ws, "close_code", None)
+                        stop_reason = str(getattr(active_ws, "close_reason", "") or "")
                         break
                     if isinstance(raw, bytes):
                         decoded = decode_mux_frame(raw)
@@ -759,7 +855,7 @@ async def _run_reverse_agent(
                                     entry[0].write_message(payload, binary=True)
                                 except Exception:
                                     pass
-                            elif sid in pty_pending:
+                            elif sid in pty_pending and len(pty_pending[sid]) < 128:
                                 pty_pending[sid].append(payload)
                         continue
                     try:
@@ -770,16 +866,29 @@ async def _run_reverse_agent(
                         continue
                     mtype = msg.get("type")
                     if mtype == "rpc_req":
-                        asyncio.create_task(_handle_agent_rpc(active_ws, msg, _push_heartbeat))
+                        req_id = str(msg.get("reqId") or "")
+                        rtask = asyncio.create_task(
+                            _handle_agent_rpc(active_ws, msg, _push_heartbeat, rpc_tasks)
+                        )
+                        if req_id:
+                            rpc_tasks[req_id] = rtask
+                    elif mtype == "rpc_cancel":
+                        req_id = str(msg.get("reqId") or "")
+                        rtask = rpc_tasks.pop(req_id, None)
+                        if rtask is not None and not rtask.done():
+                            rtask.cancel()
                     elif mtype == "pty_open":
                         sid = str(msg.get("streamId") or "")
                         tname = str(msg.get("terminal") or "")
                         if sid and tname:
                             pty_pending[sid] = []
-                            asyncio.create_task(_open_pty(sid, tname))
+                            pty_open_tasks[sid] = asyncio.create_task(_open_pty(sid, tname))
                     elif mtype == "pty_close":
                         sid = str(msg.get("streamId") or "")
                         pty_pending.pop(sid, None)
+                        otask = pty_open_tasks.pop(sid, None)
+                        if otask is not None and not otask.done():
+                            otask.cancel()
                         entry = pty_upstreams.pop(sid, None)
                         if entry is not None:
                             if not entry[1].done():
@@ -799,6 +908,14 @@ async def _run_reverse_agent(
             finally:
                 if hb_task is not None and not hb_task.done():
                     hb_task.cancel()
+                for rtask in list(rpc_tasks.values()):
+                    if not rtask.done():
+                        rtask.cancel()
+                rpc_tasks.clear()
+                for otask in list(pty_open_tasks.values()):
+                    if not otask.done():
+                        otask.cancel()
+                pty_open_tasks.clear()
                 for sid, (pws, ptask) in list(pty_upstreams.items()):
                     if not ptask.done():
                         ptask.cancel()
@@ -813,6 +930,21 @@ async def _run_reverse_agent(
                         ws.close()
                     except Exception:
                         pass
+
+            if stop_code == WS_CLOSE_NODE_ID_CONFLICT:
+                print(
+                    f"[jlab agent] Rejected by Hub (4009): {stop_reason or 'node ID already in use'}. "
+                    "Pass a unique --id to connect.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return 2
+            if stop_code == WS_CLOSE_DISCONNECTED_BY_HUB:
+                print(
+                    f"[jlab agent] Disconnected by Hub (4008): {stop_reason or 'disconnected'}.",
+                    flush=True,
+                )
+                return 0
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2.0, 20.0)
     finally:
@@ -1009,6 +1141,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
+    except KeyboardInterrupt:
+        return 130
     except Exception as err:
         print(f"jlab error: {err}", file=sys.stderr)
         return 1

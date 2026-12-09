@@ -17,6 +17,7 @@ import base64
 import collections
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler
 from tornado import web
 
@@ -499,7 +501,10 @@ def _resolve_root_dir(handler: APIHandler) -> str:
 class TerminalStatusHandler(APIHandler):
     """Get or update semantic Agent status, live cwd, foreground process, and git stats."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         store = _get_store(self.settings)
         term_manager = self.settings.get("terminal_manager")
@@ -518,6 +523,7 @@ class TerminalStatusHandler(APIHandler):
             ws_telem = ws_mgr.collect_ws_telemetry()
             if ws_telem:
                 result.update(ws_telem)
+                live_names.update(ws_telem.keys())
             remote_registry = self.settings.get("remote_node_registry")
             if remote_registry is not None:
                 try:
@@ -528,6 +534,7 @@ class TerminalStatusHandler(APIHandler):
                     if remote_telem:
                         for k, v in remote_telem.items():
                             result.setdefault(k, v)
+                            live_names.add(k)
                 except Exception:
                     pass
         store.prune_statuses(live_names)
@@ -535,7 +542,13 @@ class TerminalStatusHandler(APIHandler):
         self.finish(json.dumps({"terminals": result}))
 
     @web.authenticated
-    def post(self) -> None:
+    @authorized
+    async def post(self) -> None:
+        from .remote_nodes_handler import (
+            get_remote_node_registry,
+            parse_remote_terminal_name,
+        )
+
         body = self.get_json_body() or {}
         terminal = str(body.get("terminal") or "").strip()
         state = str(body.get("state") or "").strip()
@@ -553,13 +566,56 @@ class TerminalStatusHandler(APIHandler):
             )
         except ValueError as err:
             raise web.HTTPError(400, str(err)) from err
+
+        parsed = parse_remote_terminal_name(terminal)
+        if parsed is not None:
+            from .node_ws_tunnel import get_node_ws_manager
+
+            node_id, remote_name = parsed
+            ch = get_node_ws_manager(self.settings).get_channel(node_id)
+            if ch is not None:
+                try:
+                    await ch.rpc(
+                        "terminal_status",
+                        {
+                            "name": remote_name,
+                            "state": state,
+                            "summary": str(summary) if summary is not None else None,
+                            "source": source,
+                        },
+                        timeout=4.0,
+                    )
+                except Exception:
+                    pass
+            else:
+                node = get_remote_node_registry(self.settings).get_node(node_id)
+                if node is not None:
+                    try:
+                        await asyncio.to_thread(
+                            get_remote_node_registry(self.settings).request_json,
+                            node,
+                            "POST",
+                            "/lab/api/terminal-status",
+                            {
+                                "terminal": remote_name,
+                                "state": state,
+                                "summary": str(summary) if summary is not None else None,
+                                "source": source,
+                            },
+                            4.0,
+                        )
+                    except Exception:
+                        pass
         self.finish(json.dumps(entry))
 
 
 class SystemStatsHandler(APIHandler):
     """Return lightweight cached CPU / RAM / GPU telemetry."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         store = _get_store(self.settings)
         stats = await asyncio.to_thread(store.get_system_stats)
@@ -569,38 +625,45 @@ class SystemStatsHandler(APIHandler):
 class GitWorktreeHandler(APIHandler):
     """List, create, or delete isolated git worktrees for parallel Agent execution."""
 
-    @web.authenticated
-    def get(self) -> None:
-        cwd = self.get_query_argument("cwd", "") or _resolve_root_dir(self)
-        top = _run_git(cwd, ["rev-parse", "--show-toplevel"])
-        if top.returncode != 0:
-            self.finish(json.dumps({"isRepo": False, "worktrees": []}))
-            return
-        repo_root = top.stdout.strip()
-        res = _run_git(repo_root, ["worktree", "list", "--porcelain"])
-        worktrees: list[dict[str, Any]] = []
-        current: dict[str, Any] = {}
-        for line in res.stdout.splitlines():
-            if not line.strip():
-                if current:
-                    worktrees.append(current)
-                    current = {}
-                continue
-            if line.startswith("worktree "):
-                current["path"] = line[len("worktree ") :].strip()
-            elif line.startswith("HEAD "):
-                current["head"] = line[len("HEAD ") :].strip()
-            elif line.startswith("branch "):
-                ref = line[len("branch ") :].strip()
-                current["branch"] = ref.removeprefix("refs/heads/")
-            elif line == "detached":
-                current["branch"] = "HEAD (detached)"
-        if current:
-            worktrees.append(current)
-        self.finish(json.dumps({"isRepo": True, "repoRoot": repo_root, "worktrees": worktrees}))
+    auth_resource = "terminals"
 
     @web.authenticated
-    def post(self) -> None:
+    @authorized
+    async def get(self) -> None:
+        cwd = self.get_query_argument("cwd", "") or _resolve_root_dir(self)
+
+        def _list_wt() -> dict[str, Any]:
+            top = _run_git(cwd, ["rev-parse", "--show-toplevel"])
+            if top.returncode != 0:
+                return {"isRepo": False, "worktrees": []}
+            repo_root = top.stdout.strip()
+            res = _run_git(repo_root, ["worktree", "list", "--porcelain"])
+            worktrees: list[dict[str, Any]] = []
+            current: dict[str, Any] = {}
+            for line in res.stdout.splitlines():
+                if not line.strip():
+                    if current:
+                        worktrees.append(current)
+                        current = {}
+                    continue
+                if line.startswith("worktree "):
+                    current["path"] = line[len("worktree ") :].strip()
+                elif line.startswith("HEAD "):
+                    current["head"] = line[len("HEAD ") :].strip()
+                elif line.startswith("branch "):
+                    ref = line[len("branch ") :].strip()
+                    current["branch"] = ref.removeprefix("refs/heads/")
+                elif line == "detached":
+                    current["branch"] = "HEAD (detached)"
+            if current:
+                worktrees.append(current)
+            return {"isRepo": True, "repoRoot": repo_root, "worktrees": worktrees}
+
+        self.finish(json.dumps(await asyncio.to_thread(_list_wt)))
+
+    @web.authenticated
+    @authorized
+    async def post(self) -> None:
         body = self.get_json_body() or {}
         cwd = str(body.get("cwd") or _resolve_root_dir(self))
         branch = str(body.get("branch") or "").strip()
@@ -609,60 +672,60 @@ class GitWorktreeHandler(APIHandler):
         if not branch or not _SAFE_BRANCH_RE.match(branch) or ".." in branch:
             raise web.HTTPError(400, "Invalid branch name.")
 
-        top = _run_git(cwd, ["rev-parse", "--show-toplevel"])
-        if top.returncode != 0:
-            raise web.HTTPError(400, "Current directory is not inside a git repository.")
-        repo_root = Path(top.stdout.strip()).resolve()
+        def _create_wt() -> dict[str, Any]:
+            top = _run_git(cwd, ["rev-parse", "--show-toplevel"])
+            if top.returncode != 0:
+                raise web.HTTPError(400, "Current directory is not inside a git repository.")
+            repo_root = Path(top.stdout.strip()).resolve()
 
-        # Place worktrees inside `<repoRoot>/.worktrees/<slug>` and exclude it locally.
-        worktrees_parent = repo_root / ".worktrees"
-        worktrees_parent.mkdir(parents=True, exist_ok=True)
-        exclude_file = repo_root / ".git" / "info" / "exclude"
-        if exclude_file.is_file():
-            try:
-                content = exclude_file.read_text(encoding="utf-8")
-                if ".worktrees/" not in content:
-                    with exclude_file.open("a", encoding="utf-8") as fh:
-                        if content and not content.endswith("\n"):
-                            fh.write("\n")
-                        fh.write(".worktrees/\n")
-            except OSError:
-                pass
+            # Place worktrees inside `<repoRoot>/.worktrees/<slug>` and exclude it locally.
+            worktrees_parent = repo_root / ".worktrees"
+            worktrees_parent.mkdir(parents=True, exist_ok=True)
+            exclude_file = repo_root / ".git" / "info" / "exclude"
+            if exclude_file.is_file():
+                try:
+                    content = exclude_file.read_text(encoding="utf-8")
+                    if ".worktrees/" not in content:
+                        with exclude_file.open("a", encoding="utf-8") as fh:
+                            if content and not content.endswith("\n"):
+                                fh.write("\n")
+                            fh.write(".worktrees/\n")
+                except OSError:
+                    pass
 
-        slug = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-") or "agent"
-        target_dir = worktrees_parent / slug
-        suffix = 2
-        while target_dir.exists():
-            target_dir = worktrees_parent / f"{slug}-{suffix}"
-            suffix += 1
+            slug = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-") or "agent"
+            target_dir = worktrees_parent / slug
+            suffix = 2
+            while target_dir.exists():
+                target_dir = worktrees_parent / f"{slug}-{suffix}"
+                suffix += 1
 
-        # Reuse existing branch if it already exists, otherwise create a new branch.
-        branch_exists = (
-            _run_git(str(repo_root), ["show-ref", "--verify", f"refs/heads/{branch}"]).returncode
-            == 0
-        )
-        cmd = (
-            ["worktree", "add", str(target_dir), branch]
-            if branch_exists
-            else ["worktree", "add", "-b", branch, str(target_dir), base_ref]
-        )
-        res = _run_git(str(repo_root), cmd, timeout=15.0)
-        if res.returncode != 0:
-            raise web.HTTPError(400, res.stderr.strip() or "Failed to create git worktree.")
-
-        _get_store(self.settings).invalidate_git_cache()
-        self.finish(
-            json.dumps(
-                {
-                    "path": str(target_dir),
-                    "branch": branch,
-                    "repoRoot": str(repo_root),
-                }
+            # Reuse existing branch if it already exists, otherwise create a new branch.
+            branch_exists = (
+                _run_git(str(repo_root), ["show-ref", "--verify", f"refs/heads/{branch}"]).returncode
+                == 0
             )
-        )
+            cmd = (
+                ["worktree", "add", str(target_dir), branch]
+                if branch_exists
+                else ["worktree", "add", "-b", branch, str(target_dir), base_ref]
+            )
+            res = _run_git(str(repo_root), cmd, timeout=15.0)
+            if res.returncode != 0:
+                raise web.HTTPError(400, res.stderr.strip() or "Failed to create git worktree.")
+            return {
+                "path": str(target_dir),
+                "branch": branch,
+                "repoRoot": str(repo_root),
+            }
+
+        payload = await asyncio.to_thread(_create_wt)
+        _get_store(self.settings).invalidate_git_cache()
+        self.finish(json.dumps(payload))
 
     @web.authenticated
-    def delete(self) -> None:
+    @authorized
+    async def delete(self) -> None:
         body = self.get_json_body() or {}
         wt_path = str(body.get("path") or "").strip()
         delete_branch = bool(body.get("deleteBranch", False))
@@ -670,36 +733,46 @@ class GitWorktreeHandler(APIHandler):
         if not wt_path or not os.path.isdir(wt_path):
             raise web.HTTPError(400, "Worktree path does not exist.")
 
-        info = _probe_git_info(wt_path)
-        if not info.get("isRepo") or not info.get("isWorktree"):
-            raise web.HTTPError(400, "Refusing to remove main repository or non-worktree path.")
+        def _delete_wt() -> dict[str, Any]:
+            info = _probe_git_info(wt_path)
+            if not info.get("isRepo") or not info.get("isWorktree"):
+                raise web.HTTPError(
+                    400, "Refusing to remove main repository or non-worktree path."
+                )
 
-        branch = info.get("branch")
-        common = _run_git(wt_path, ["rev-parse", "--git-common-dir"])
-        main_repo = str(Path(os.path.realpath(os.path.join(wt_path, common.stdout.strip()))).parent)
+            branch = info.get("branch")
+            common = _run_git(wt_path, ["rev-parse", "--git-common-dir"])
+            main_repo = str(
+                Path(os.path.realpath(os.path.join(wt_path, common.stdout.strip()))).parent
+            )
 
-        cmd = ["worktree", "remove"]
-        if force:
-            cmd.append("--force")
-        cmd.append(wt_path)
-        res = _run_git(main_repo, cmd, timeout=15.0)
-        if res.returncode != 0:
-            raise web.HTTPError(400, res.stderr.strip() or "Failed to remove worktree.")
+            cmd = ["worktree", "remove"]
+            if force:
+                cmd.append("--force")
+            cmd.append(wt_path)
+            res = _run_git(main_repo, cmd, timeout=15.0)
+            if res.returncode != 0:
+                raise web.HTTPError(400, res.stderr.strip() or "Failed to remove worktree.")
 
-        branch_deleted = False
-        if delete_branch and isinstance(branch, str) and branch and branch != "HEAD":
-            flag = "-D" if force else "-d"
-            b_res = _run_git(main_repo, ["branch", flag, branch])
-            branch_deleted = b_res.returncode == 0
+            branch_deleted = False
+            if delete_branch and isinstance(branch, str) and branch and branch != "HEAD":
+                flag = "-D" if force else "-d"
+                b_res = _run_git(main_repo, ["branch", flag, branch])
+                branch_deleted = b_res.returncode == 0
+            return {"removed": wt_path, "branchDeleted": branch_deleted}
 
+        payload = await asyncio.to_thread(_delete_wt)
         _get_store(self.settings).invalidate_git_cache()
-        self.finish(json.dumps({"removed": wt_path, "branchDeleted": branch_deleted}))
+        self.finish(json.dumps(payload))
 
 
 class GitDiffHandler(APIHandler):
     """Return structured per-file unified diff for the Visual Diff panel."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         cwd = self.get_query_argument("cwd", "") or _resolve_root_dir(self)
         payload = await asyncio.to_thread(_collect_git_diff, cwd)
@@ -784,7 +857,10 @@ def _collect_git_diff(cwd: str) -> dict[str, Any]:
 class UiActionHandler(APIHandler):
     """Bridge `jlab open` / `jlab diff` CLI commands directly to the active browser UI."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     def get(self) -> None:
         try:
             since = int(self.get_query_argument("since", "0"))
@@ -803,6 +879,7 @@ class UiActionHandler(APIHandler):
         )
 
     @web.authenticated
+    @authorized
     def post(self) -> None:
         body = self.get_json_body() or {}
         action_type = str(body.get("type") or "").strip()
@@ -846,7 +923,10 @@ class UiActionHandler(APIHandler):
 class TerminalHistoryHandler(APIHandler):
     """Return buffered scrollback for a running terminal session."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self, name: str) -> None:
         from .remote_nodes_handler import (
             get_remote_node_registry,
@@ -929,6 +1009,8 @@ class TerminalHistoryHandler(APIHandler):
 class TerminalWorkspaceStateHandler(APIHandler):
     """Persist terminal Spaces/groups globally across browser tabs, ports, and restarts."""
 
+    auth_resource = "terminals"
+
     def _state_file(self) -> Path:
         ws_dir = self.settings.get("lab_workspaces_dir")
         if isinstance(ws_dir, str) and ws_dir.strip():
@@ -938,6 +1020,7 @@ class TerminalWorkspaceStateHandler(APIHandler):
         return base / "terminal-workspace.json"
 
     @web.authenticated
+    @authorized
     def get(self) -> None:
         path = self._state_file()
         if not path.is_file():
@@ -950,6 +1033,7 @@ class TerminalWorkspaceStateHandler(APIHandler):
         self.finish(json.dumps({"state": data}))
 
     @web.authenticated
+    @authorized
     def put(self) -> None:
         body = self.get_json_body()
         if not isinstance(body, dict):
@@ -1004,6 +1088,8 @@ def _collect_terminals_snapshot(
 class AgentEventsSSEHandler(APIHandler):
     """Unified Server-Sent Events stream for instant UI actions, telemetry, and hardware stats."""
 
+    auth_resource = "terminals"
+
     def initialize(self) -> None:
         self._closed = False
         self._queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] | None = None
@@ -1052,6 +1138,7 @@ class AgentEventsSSEHandler(APIHandler):
         ws_telem = ws_mgr.collect_ws_telemetry()
         if ws_telem:
             telemetry.update(ws_telem)
+            live_names.update(ws_telem.keys())
         remote_registry = self.settings.get("remote_node_registry")
         if remote_registry is not None:
             try:
@@ -1062,6 +1149,7 @@ class AgentEventsSSEHandler(APIHandler):
                 if remote_telem:
                     for k, v in remote_telem.items():
                         telemetry.setdefault(k, v)
+                        live_names.add(k)
             except Exception:
                 pass
         store.prune_statuses(live_names)
@@ -1072,6 +1160,7 @@ class AgentEventsSSEHandler(APIHandler):
         return ok, telemetry_json
 
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         # Disable response compression transforms so SSE chunks flush immediately.
         self._transforms = []
@@ -1244,11 +1333,17 @@ def _save_alert_config(raw: Any) -> dict[str, Any]:
     with _ALERT_CONFIG_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        payload = json.dumps(cfg, indent=2)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         os.replace(tmp, path)
     return cfg
 
@@ -1375,6 +1470,12 @@ def _dispatch_webhook_sync(
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return {"ok": False, "provider": provider, "error": "Webhook URL must start with http:// or https://"}
+    host = (parsed.hostname or "").strip().lower()
+    try:
+        if host and ipaddress.ip_address(host).is_link_local:
+            return {"ok": False, "provider": provider, "error": "Link-local metadata addresses are not allowed"}
+    except ValueError:
+        pass
     payload = _build_webhook_payload(
         provider=provider,
         url=url,
@@ -1419,12 +1520,16 @@ def _dispatch_webhook_sync(
 class AlertConfigHandler(APIHandler):
     """Read or update OrbitTerm window alert & webhook preferences."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def get(self) -> None:
         cfg = await asyncio.to_thread(_load_alert_config)
         self.finish(json.dumps(cfg))
 
     @web.authenticated
+    @authorized
     async def put(self) -> None:
         body = self.get_json_body() or {}
         cfg = await asyncio.to_thread(_save_alert_config, body)
@@ -1434,7 +1539,10 @@ class AlertConfigHandler(APIHandler):
 class AlertWebhookHandler(APIHandler):
     """Forward a terminal window alert to Feishu / WeCom / Slack / custom Webhook."""
 
+    auth_resource = "terminals"
+
     @web.authenticated
+    @authorized
     async def post(self) -> None:
         body = self.get_json_body() or {}
         event = str(body.get("event") or "notify")
