@@ -47,28 +47,61 @@ function buildAgentPrompt(url: string, mode: 'rw' | 'ro'): string {
   ].join('\n');
 }
 
-function copyText(text: string, onSuccess: () => void): void {
-  const fallback = (): void => {
+function copyTextInContainer(
+  container: HTMLElement,
+  text: string,
+  onSuccess: () => void,
+  onFail?: () => void
+): void {
+  // Mount fallback textarea INSIDE the dialog container so JupyterLab Dialog's
+  // focus trap (`_evtFocus`) does not steal focus before execCommand('copy').
+  const fallbackSync = (): boolean => {
     const ta = document.createElement('textarea');
     ta.value = text;
+    ta.setAttribute('readonly', 'true');
     ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
     ta.style.opacity = '0';
-    document.body.appendChild(ta);
+    container.appendChild(ta);
+    ta.focus({ preventScroll: true });
     ta.select();
+    ta.setSelectionRange(0, text.length);
+    let copied: boolean;
     try {
-      if (document.execCommand('copy')) {
-        onSuccess();
-      }
+      copied = document.execCommand('copy');
     } catch {
-      // Ignore copy errors in restricted contexts.
+      copied = false;
     } finally {
       ta.remove();
     }
+    return copied;
   };
-  if (navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text).then(onSuccess).catch(fallback);
+
+  if (
+    typeof window !== 'undefined' &&
+    window.isSecureContext &&
+    navigator.clipboard?.writeText
+  ) {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        onSuccess();
+      })
+      .catch(() => {
+        if (fallbackSync()) {
+          onSuccess();
+        } else {
+          onFail?.();
+        }
+      });
+    return;
+  }
+
+  if (fallbackSync()) {
+    onSuccess();
   } else {
-    fallback();
+    onFail?.();
   }
 }
 
@@ -194,9 +227,14 @@ class ShareTerminalDialogBody extends Widget {
     this._latestBox.textContent = '';
     const row = document.createElement('div');
     row.className = 'jp-OrbitNodesDialog-tunnelRow';
-    const code = document.createElement('code');
-    code.className = 'jp-OrbitNodesDialog-tunnelCmd';
-    code.textContent = url;
+    const urlInput = document.createElement('input');
+    urlInput.type = 'text';
+    urlInput.readOnly = true;
+    urlInput.value = url;
+    urlInput.className = 'jp-OrbitNodesDialog-tunnelCmd';
+    urlInput.addEventListener('click', () => {
+      urlInput.select();
+    });
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn jp-mod-primary';
@@ -207,26 +245,45 @@ class ShareTerminalDialogBody extends Widget {
         copyBtn.textContent = this._trans.__('Copy Link');
       }, 1600);
     };
+    const onCopyFail = (): void => {
+      urlInput.focus();
+      urlInput.select();
+      this._setStatus(
+        this._trans.__('Selected URL — press ⌘C / Ctrl+C to copy.'),
+        false
+      );
+    };
     copyBtn.addEventListener('click', () => {
-      copyText(url, flashCopied);
+      copyTextInContainer(this.node, url, flashCopied, onCopyFail);
     });
     const agentBtn = document.createElement('button');
     agentBtn.type = 'button';
     agentBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
     agentBtn.textContent = this._trans.__('Copy Agent Prompt');
     agentBtn.addEventListener('click', () => {
-      copyText(buildAgentPrompt(url, mode), () => {
-        agentBtn.textContent = this._trans.__('Copied ✓');
-        window.setTimeout(() => {
-          agentBtn.textContent = this._trans.__('Copy Agent Prompt');
-        }, 1600);
-      });
+      copyTextInContainer(
+        this.node,
+        buildAgentPrompt(url, mode),
+        () => {
+          agentBtn.textContent = this._trans.__('Copied ✓');
+          window.setTimeout(() => {
+            agentBtn.textContent = this._trans.__('Copy Agent Prompt');
+          }, 1600);
+        },
+        () => {
+          this._setStatus(
+            this._trans.__('Clipboard blocked by browser — please copy manually.'),
+            true
+          );
+        }
+      );
     });
-    row.appendChild(code);
+    row.appendChild(urlInput);
     row.appendChild(copyBtn);
     row.appendChild(agentBtn);
     this._latestBox.appendChild(row);
-    copyText(url, flashCopied);
+    // Select URL immediately and attempt auto-copy inside the dialog container.
+    copyTextInContainer(this.node, url, flashCopied);
   }
 
   private _renderList(shares: ITerminalShareInfo[]): void {
@@ -291,12 +348,23 @@ class ShareTerminalDialogBody extends Widget {
       copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
       copyBtn.textContent = this._trans.__('Copy');
       copyBtn.addEventListener('click', () => {
-        copyText(url, () => {
-          copyBtn.textContent = this._trans.__('Copied');
-          window.setTimeout(() => {
-            copyBtn.textContent = this._trans.__('Copy');
-          }, 1400);
-        });
+        copyTextInContainer(
+          this.node,
+          url,
+          () => {
+            copyBtn.textContent = this._trans.__('Copied');
+            window.setTimeout(() => {
+              copyBtn.textContent = this._trans.__('Copy');
+            }, 1400);
+          },
+          () => {
+            this._showLatestUrl(url, share.mode);
+            this._setStatus(
+              this._trans.__('Selected URL above — press ⌘C / Ctrl+C to copy.'),
+              false
+            );
+          }
+        );
       });
 
       const agentBtn = document.createElement('button');
@@ -307,7 +375,7 @@ class ShareTerminalDialogBody extends Widget {
         'Copy ready-to-paste Agent Protocol (STAP v1) instructions for agy / Claude / Codex'
       );
       agentBtn.addEventListener('click', () => {
-        copyText(buildAgentPrompt(url, share.mode), () => {
+        copyTextInContainer(this.node, buildAgentPrompt(url, share.mode), () => {
           agentBtn.textContent = this._trans.__('Copied');
           window.setTimeout(() => {
             agentBtn.textContent = this._trans.__('Agent');

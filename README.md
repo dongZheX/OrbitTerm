@@ -8,7 +8,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![Release](https://img.shields.io/badge/release-v0.6.0--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.6.0-orbitterm)
+[![Release](https://img.shields.io/badge/release-v0.6.1--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.6.1-orbitterm)
 [![Rust PTY](https://img.shields.io/badge/PTY_Engine-Rust_Binary_WS-f97316?style=for-the-badge)](#-the-numbers-rust-pty-vs-stock-terminado)
 [![Platforms](https://img.shields.io/badge/macOS_ARM64_%7C_Linux_x86__64-Pre--bundled-10b981?style=for-the-badge)](#-30-second-install-still-just-jupyter-lab)
 [![License](https://img.shields.io/badge/BSD--3--Clause-Built_on_JupyterLab-3b82f6?style=for-the-badge)](LICENSE)
@@ -122,13 +122,13 @@ The single `.whl` ships pre-compiled **macOS Apple Silicon (`darwin-arm64`)** an
 ### Fresh Install (Recommended: `uv`)
 ```bash
 uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
 ### Drop-in Upgrade on an Existing JupyterLab Setup
 ```bash
-uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab
 ```
 *(No `uv`? Just swap `uv pip` for `pip`.)*

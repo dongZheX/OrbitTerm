@@ -186,10 +186,15 @@ class RemoteMachinesDialogBody extends Widget {
       const fallbackCopy = (): void => {
         const ta = document.createElement('textarea');
         ta.value = tunnelCmd;
+        ta.setAttribute('readonly', 'true');
         ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
         ta.style.opacity = '0';
-        document.body.appendChild(ta);
+        this.node.appendChild(ta);
+        ta.focus({ preventScroll: true });
         ta.select();
+        ta.setSelectionRange(0, tunnelCmd.length);
         try {
           if (document.execCommand('copy')) {
             markCopied();
@@ -200,7 +205,11 @@ class RemoteMachinesDialogBody extends Widget {
           ta.remove();
         }
       };
-      if (navigator.clipboard?.writeText) {
+      if (
+        typeof window !== 'undefined' &&
+        window.isSecureContext &&
+        navigator.clipboard?.writeText
+      ) {
         void navigator.clipboard
           .writeText(tunnelCmd)
           .then(markCopied)
