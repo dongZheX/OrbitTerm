@@ -70,6 +70,9 @@ def _nodes_file_path() -> Path:
     override = os.environ.get("ORBITTERM_NODES_FILE")
     if override:
         return Path(override).expanduser()
+    cfg_dir = os.environ.get("JUPYTER_CONFIG_DIR")
+    if cfg_dir:
+        return Path(cfg_dir).expanduser() / "orbitterm_nodes.json"
     return Path.home() / ".jupyter" / "orbitterm_nodes.json"
 
 
@@ -280,9 +283,37 @@ class RemoteNodeRegistry:
                 self._health_cache[node["id"]] = (time.monotonic(), result)
             return result
 
-    def list_remote_terminals_sync(self, force: bool = False) -> list[dict[str, Any]]:
-        """Return composite terminal models across all enabled remote nodes."""
-        nodes = [n for n in self.list_nodes() if n.get("enabled", True)]
+    def list_cached_remote_terminals(
+        self, skip_node_ids: set[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Non-blocking snapshot of cached HTTP-only remote terminals (0 ms event-loop safe)."""
+        skip = skip_node_ids or set()
+        nodes = [n for n in self.list_nodes() if n.get("enabled", True) and n["id"] not in skip]
+        if not nodes:
+            return []
+        models: list[dict[str, Any]] = []
+        with self._lock:
+            cache_copy = {nid: entry[1] for nid, entry in self._terminals_cache.items()}
+        for node in nodes:
+            nid = node["id"]
+            for item in cache_copy.get(nid, []):
+                rname = str(item.get("name") or "").strip()
+                if not rname or parse_remote_terminal_name(rname) is not None:
+                    continue
+                models.append(
+                    {
+                        "name": make_remote_terminal_name(nid, rname),
+                        "last_activity": item.get("last_activity") or utcnow().isoformat(),
+                    }
+                )
+        return models
+
+    def list_remote_terminals_sync(
+        self, force: bool = False, skip_node_ids: set[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Return composite terminal models across enabled HTTP-only remote nodes."""
+        skip = skip_node_ids or set()
+        nodes = [n for n in self.list_nodes() if n.get("enabled", True) and n["id"] not in skip]
         if not nodes:
             return []
         now = time.monotonic()
@@ -316,9 +347,12 @@ class RemoteNodeRegistry:
                 )
         return models
 
-    def collect_remote_telemetry_sync(self) -> dict[str, dict[str, Any]]:
-        """Collect semantic Agent/Git/CWD telemetry from enabled remote OrbitTerm nodes."""
-        nodes = [n for n in self.list_nodes() if n.get("enabled", True)]
+    def collect_remote_telemetry_sync(
+        self, skip_node_ids: set[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Collect semantic Agent/Git/CWD telemetry from enabled HTTP-only remote nodes."""
+        skip = skip_node_ids or set()
+        nodes = [n for n in self.list_nodes() if n.get("enabled", True) and n["id"] not in skip]
         if not nodes:
             return {}
         merged: dict[str, dict[str, Any]] = {}
@@ -378,20 +412,15 @@ def attach_remote_nodes(
         seen_names = {str(m.get("name") or "") for m in local_models}
         combined = list(local_models)
         ws_mgr = get_node_ws_manager(serverapp.web_app.settings)
-        ws_node_ids: set[str] = set()
+        ws_connected = ws_mgr.connected_node_ids()
         for m in ws_mgr.list_ws_terminals():
             nm = str(m.get("name") or "")
             if nm and nm not in seen_names:
                 seen_names.add(nm)
                 combined.append(m)
-                parsed = parse_remote_terminal_name(nm)
-                if parsed:
-                    ws_node_ids.add(parsed[0])
-        for m in registry.list_remote_terminals_sync(force=False):
+        # Strictly non-blocking in-memory cache so offline nodes NEVER stall the event loop.
+        for m in registry.list_cached_remote_terminals(skip_node_ids=ws_connected):
             nm = str(m.get("name") or "")
-            parsed = parse_remote_terminal_name(nm)
-            if parsed and parsed[0] in ws_node_ids:
-                continue
             if nm and nm not in seen_names:
                 seen_names.add(nm)
                 combined.append(m)
@@ -528,7 +557,7 @@ async def _exec_local_command(
     started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         shell,
-        "-lc",
+        "-c",
         command,
         cwd=run_cwd,
         stdout=asyncio.subprocess.PIPE,
@@ -578,9 +607,11 @@ async def _send_input_to_local_terminal(
     if getattr(term, "is_rust_pty", False) and daemon is not None and daemon.is_running:
         ws = await websocket_connect(daemon.ws_request(name))
         try:
+            stream = getattr(ws, "stream", None)
+            if stream is not None and hasattr(stream, "set_nodelay"):
+                stream.set_nodelay(True)
             frame = b"\x00" + data.encode("utf-8")
-            ws.write_message(frame, binary=True)
-            await asyncio.sleep(0.05)
+            await ws.write_message(frame, binary=True)
         finally:
             ws.close()
         return True
@@ -678,8 +709,15 @@ class RemoteNodesHandler(APIHandler):
             self.set_status(400)
             self.finish(json.dumps({"ok": False, "error": str(err)}))
             return
-        get_node_ws_manager(self.settings).ensure_forward_connections()
+        ws_mgr = get_node_ws_manager(self.settings)
+        ws_mgr.ensure_forward_connections()
         status = await asyncio.to_thread(registry.probe_node_sync, saved)
+        ch = ws_mgr.get_channel(saved["id"])
+        transport = (
+            ch.transport
+            if ch is not None
+            else ("http" if status.get("online") else "offline")
+        )
         self.finish(
             json.dumps(
                 {
@@ -691,7 +729,7 @@ class RemoteNodesHandler(APIHandler):
                         "enabled": saved["enabled"],
                         "color": saved["color"],
                         "hasToken": bool(saved.get("token")),
-                        "transport": "ws-forward" if status.get("online") else "offline",
+                        "transport": transport,
                         **status,
                     },
                 }

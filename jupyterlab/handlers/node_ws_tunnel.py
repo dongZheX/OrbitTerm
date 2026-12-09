@@ -71,11 +71,24 @@ def decode_mux_frame(frame: bytes) -> tuple[str, bytes] | None:
     return sid, frame[1 + slen :]
 
 
+def _set_ws_nodelay(ws: Any) -> None:
+    """Disable Nagle's algorithm on Tornado WS clients/handlers for 0 ms keystroke echo."""
+    try:
+        if hasattr(ws, "set_nodelay"):
+            ws.set_nodelay(True)
+            return
+        stream = getattr(ws, "stream", None)
+        if stream is not None and hasattr(stream, "set_nodelay"):
+            stream.set_nodelay(True)
+    except Exception:
+        pass
+
+
 async def stream_local_command(
     command: str,
     cwd: str | None,
     timeout: float,
-    on_chunk: Callable[[str, str], Awaitable[None]],
+    on_chunk: Callable[[str, str], None],
 ) -> dict[str, Any]:
     """Execute a local shell command and stream stdout/stderr chunks live."""
     shell = os.environ.get("SHELL") or ("/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/bash")
@@ -83,7 +96,7 @@ async def stream_local_command(
     started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         shell,
-        "-lc",
+        "-c",
         command,
         cwd=run_cwd,
         stdout=asyncio.subprocess.PIPE,
@@ -113,7 +126,7 @@ async def stream_local_command(
                 if err_bytes < _MAX_EXEC_OUTPUT_BYTES:
                     err_parts.append(text)
                     err_bytes += len(chunk)
-            await on_chunk(kind, text)
+            on_chunk(kind, text)
 
     timed_out = False
     drain_tasks = [
@@ -151,7 +164,7 @@ async def _handle_local_rpc(
     settings: dict[str, Any],
     method: str,
     params: dict[str, Any],
-    on_chunk: Callable[[str, str], Awaitable[None]],
+    on_chunk: Callable[[str, str], None],
 ) -> dict[str, Any]:
     """Execute a Hub->Node RPC locally on this OrbitTerm server."""
     term_manager = settings.get("terminal_manager")
@@ -255,7 +268,7 @@ class HubNodeChannel:
         self.closed = False
         self._pending_rpc: dict[
             str,
-            tuple[asyncio.Future[dict[str, Any]], Callable[[str, str], Awaitable[None]] | None],
+            tuple[asyncio.Future[dict[str, Any]], Callable[[str, str], None] | None],
         ] = {}
         self._pty_streams: dict[str, Callable[[bytes | None], None]] = {}
 
@@ -282,10 +295,12 @@ class HubNodeChannel:
             req_id = str(msg.get("reqId") or "")
             pending = self._pending_rpc.get(req_id)
             if pending and pending[1] is not None:
-                cb = pending[1]
                 stream = str(msg.get("stream") or "stdout")
                 data = str(msg.get("data") or "")
-                asyncio.create_task(cb(stream, data))
+                try:
+                    pending[1](stream, data)
+                except Exception:
+                    pass
         elif mtype == "rpc_res":
             req_id = str(msg.get("reqId") or "")
             pending = self._pending_rpc.pop(req_id, None)
@@ -332,7 +347,7 @@ class HubNodeChannel:
         method: str,
         params: dict[str, Any] | None = None,
         timeout: float = 30.0,
-        on_chunk: Callable[[str, str], Awaitable[None]] | None = None,
+        on_chunk: Callable[[str, str], None] | None = None,
     ) -> dict[str, Any]:
         if self.closed:
             raise ConnectionError(f"Node '{self.node_id}' WS channel is closed")
@@ -421,6 +436,9 @@ class NodeWsManager:
         if ch is not None and not ch.closed:
             return ch
         return None
+
+    def connected_node_ids(self) -> set[str]:
+        return {nid for nid, ch in self._channels.items() if not ch.closed}
 
     def list_reverse_nodes(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -524,6 +542,20 @@ class NodeWsManager:
         try:
             while not self._stopped:
                 self.ensure_forward_connections()
+                # Refresh HTTP-only fallback nodes off the event loop so wrapped_list() stays 0 ms.
+                registry = get_remote_node_registry(self.settings)
+                skip_ids = self.connected_node_ids()
+                has_http_only = any(
+                    n.get("enabled", True) and n["id"] not in skip_ids
+                    for n in registry.list_nodes()
+                )
+                if has_http_only:
+                    try:
+                        await asyncio.to_thread(
+                            registry.list_remote_terminals_sync, False, skip_ids
+                        )
+                    except Exception:
+                        pass
                 await asyncio.sleep(5.0)
         except asyncio.CancelledError:
             pass
@@ -560,6 +592,7 @@ class NodeWsManager:
                     ping_interval=30,
                     ping_timeout=25,
                 )
+                _set_ws_nodelay(ws)
                 connect_ms = int((time.monotonic() - started) * 1000)
                 backoff = 1.0
                 active_ws = ws
@@ -637,6 +670,7 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
             await ensure_async(resp)  # type: ignore[arg-type]
 
     def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        _set_ws_nodelay(self)
         self._hb_task = asyncio.create_task(self._heartbeat_loop())
 
     async def _push_heartbeat(self) -> None:
@@ -725,7 +759,7 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
         method = str(msg.get("method") or "")
         params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
-        async def _send_chunk(stream: str, data: str) -> None:
+        def _send_chunk(stream: str, data: str) -> None:
             if not self._closed and self.ws_connection is not None:
                 self.write_message(
                     json.dumps(
@@ -767,6 +801,7 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
                 ping_interval=30,
                 ping_timeout=25,
             )
+            _set_ws_nodelay(ws)
         except Exception:
             self._notify_pty_closed(sid)
             return
@@ -780,7 +815,7 @@ class NodeControlWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandl
                     if self._closed or self.ws_connection is None:
                         break
                     data = pkt if isinstance(pkt, bytes) else pkt.encode("utf-8")
-                    self.write_message(encode_mux_frame(sid, data), binary=True)
+                    await self.write_message(encode_mux_frame(sid, data), binary=True)
             except Exception:
                 pass
             finally:
@@ -847,6 +882,7 @@ class ReverseNodeTunnelHandler(WebSocketMixin, JupyterHandler, WebSocketHandler)
             await ensure_async(resp)  # type: ignore[arg-type]
 
     def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        _set_ws_nodelay(self)
         raw_id = self.get_query_argument("id", "")
         nid = sanitize_node_id(raw_id) or f"node_{secrets.token_hex(3)}"
         name = (self.get_query_argument("name", "") or nid).strip()[:48]
@@ -900,6 +936,9 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
         if resp is not None:
             await ensure_async(resp)  # type: ignore[arg-type]
 
+    def open(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        _set_ws_nodelay(self)
+
     def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
         if self._closed:
             return
@@ -917,7 +956,7 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
         cwd = str(req.get("cwd") or "").strip() or None
         timeout = max(1.0, min(300.0, float(req.get("timeout", 60.0))))
 
-        async def _send_chunk(stream: str, data: str) -> None:
+        def _send_chunk(stream: str, data: str) -> None:
             if not self._closed and self.ws_connection is not None:
                 self.write_message(
                     json.dumps({"type": "chunk", "stream": stream, "data": data}),
@@ -960,9 +999,9 @@ class ExecStreamWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandle
                     )
                     if isinstance(res, dict):
                         if res.get("stdout"):
-                            await _send_chunk("stdout", str(res["stdout"]))
+                            _send_chunk("stdout", str(res["stdout"]))
                         if res.get("stderr"):
-                            await _send_chunk("stderr", str(res["stderr"]))
+                            _send_chunk("stderr", str(res["stderr"]))
                         res["node"] = node_id
                         res["transport"] = "http-fallback"
 

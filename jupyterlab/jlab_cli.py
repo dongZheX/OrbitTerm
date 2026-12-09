@@ -333,6 +333,12 @@ async def _run_via_ws(
         connect_timeout=5.0,
     )
     ws = await websocket_connect(req, max_message_size=16 * 1024 * 1024)
+    try:
+        stream = getattr(ws, "stream", None)
+        if stream is not None and hasattr(stream, "set_nodelay"):
+            stream.set_nodelay(True)
+    except Exception:
+        pass
     streamed_any_out = False
     streamed_any_err = False
     last_out_nl = True
@@ -455,13 +461,17 @@ async def _run_reverse_agent(
     from tornado import httpclient
     from tornado.websocket import WebSocketClientConnection, websocket_connect
 
-    from .handlers.agent_workspace_handler import AgentWorkspaceStore
+    from .handlers.agent_workspace_handler import (
+        AgentWorkspaceStore,
+        _collect_terminals_snapshot,
+    )
     from .handlers.node_ws_tunnel import (
+        _set_ws_nodelay,
         decode_mux_frame,
         encode_mux_frame,
         stream_local_command,
     )
-    from .handlers.rust_pty_bridge import RustPtyDaemon, _find_rust_pty_binary
+    from .handlers.rust_pty_bridge import RustPtyDaemon, RustPtyHandle, _find_rust_pty_binary
 
     binary = _find_rust_pty_binary()
     daemon: RustPtyDaemon | None = None
@@ -512,7 +522,7 @@ async def _run_reverse_agent(
         method = str(msg.get("method") or "")
         params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
-        async def _send_chunk(stream: str, data: str) -> None:
+        def _send_chunk(stream: str, data: str) -> None:
             ws.write_message(
                 json.dumps(
                     {
@@ -581,8 +591,8 @@ async def _run_reverse_agent(
                     raise RuntimeError("Rust PTY daemon unavailable on agent")
                 pty_ws = await websocket_connect(daemon.ws_request(name))
                 try:
-                    pty_ws.write_message(b"\x00" + payload.encode("utf-8"), binary=True)
-                    await asyncio.sleep(0.05)
+                    _set_ws_nodelay(pty_ws)
+                    await pty_ws.write_message(b"\x00" + payload.encode("utf-8"), binary=True)
                 finally:
                     pty_ws.close()
                 result = {"ok": True, "terminal": name}
@@ -631,6 +641,7 @@ async def _run_reverse_agent(
                     ping_interval=30,
                     ping_timeout=25,
                 )
+                _set_ws_nodelay(ws)
                 backoff = 1.0
                 print(
                     f"[jlab agent] Connected outbound WS tunnel '{node_id}' ({display_name}) -> {hub_url}",
@@ -645,18 +656,20 @@ async def _run_reverse_agent(
                     if daemon is not None and daemon.is_running:
                         sessions = await asyncio.to_thread(daemon.list_sessions)
                         now_iso = _iso_now()
+                        snapshot: list[tuple[str, Any]] = []
                         for s in sessions:
                             sid = str(s.get("id") or "")
                             if not sid or not s.get("alive", True):
                                 continue
                             terms.append({"name": sid, "last_activity": now_iso})
-                            telemetry[sid] = {
-                                "name": sid,
-                                "state": "idle",
-                                "summary": display_name,
-                                "cwd": str(s.get("cwd") or ""),
-                                "foreground": "",
-                            }
+                            pid = s.get("pid")
+                            snapshot.append(
+                                (sid, RustPtyHandle(sid, pid if isinstance(pid, int) else None))
+                            )
+                        if snapshot:
+                            telemetry = await asyncio.to_thread(
+                                _collect_terminals_snapshot, store, snapshot, True
+                            )
                     active_ws.write_message(
                         json.dumps(
                             {
@@ -688,6 +701,7 @@ async def _run_reverse_agent(
                             ping_interval=30,
                             ping_timeout=25,
                         )
+                        _set_ws_nodelay(pws)
                     except Exception:
                         active_ws.write_message(
                             json.dumps({"type": "pty_closed", "streamId": sid}), binary=False
@@ -708,7 +722,7 @@ async def _run_reverse_agent(
                                 if pkt is None:
                                     break
                                 data = pkt if isinstance(pkt, bytes) else pkt.encode("utf-8")
-                                active_ws.write_message(
+                                await active_ws.write_message(
                                     encode_mux_frame(sid, data), binary=True
                                 )
                         except Exception:

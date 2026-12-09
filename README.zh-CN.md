@@ -8,7 +8,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![Release](https://img.shields.io/badge/release-v0.4.0--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.4.0-orbitterm)
+[![Release](https://img.shields.io/badge/release-v0.4.1--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.4.1-orbitterm)
 [![Rust PTY](https://img.shields.io/badge/PTY_引擎-Rust_二进制直通-f97316?style=for-the-badge)](#-硬核实测rust-pty-vs-原生-terminado)
 [![Platforms](https://img.shields.io/badge/macOS_ARM64_%7C_Linux_x86__64-开箱内置-10b981?style=for-the-badge)](#-30-秒上手命令行还是-jupyter-lab)
 [![License](https://img.shields.io/badge/BSD--3--Clause-基于_JupyterLab_改写-3b82f6?style=for-the-badge)](LICENSE)
@@ -123,13 +123,13 @@
 ### 新机器一键安装（推荐 `uv`）
 ```bash
 uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.4.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.4.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
 
 ### 已有 JupyterLab 环境无缝覆盖升级
 ```bash
-uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.4.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.4.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab
 ```
 *（如果没有 `uv`，把 `uv pip` 换成 `pip` 即可。）*

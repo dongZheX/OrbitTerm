@@ -694,6 +694,10 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
         )
 
         self._term_name = name
+        try:
+            self.set_nodelay(True)
+        except Exception:
+            pass
         remote_parsed = parse_remote_terminal_name(name)
         if remote_parsed is not None:
             node_id, remote_name = remote_parsed
@@ -776,6 +780,13 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
             self._upstream = None
             return
 
+        try:
+            stream = getattr(self._upstream, "stream", None)
+            if stream is not None and hasattr(stream, "set_nodelay"):
+                stream.set_nodelay(True)
+        except Exception:
+            pass
+
         for frame in self._pending_in:
             try:
                 self._forward_to_upstream(frame)
@@ -830,18 +841,18 @@ class RustPtyWebSocketHandler(WebSocketMixin, JupyterHandler, WebSocketHandler):
                     try:
                         parsed = json.loads(msg)
                         if isinstance(parsed, list) and len(parsed) >= 2 and parsed[0] == "stdout":
-                            self.write_message(
+                            await self.write_message(
                                 b"\x00" + str(parsed[1]).encode("utf-8"), binary=True
                             )
                         elif isinstance(parsed, list) and parsed and parsed[0] == "disconnect":
-                            self.write_message(b"\x03\x00\x00\x00\x00", binary=True)
+                            await self.write_message(b"\x03\x00\x00\x00\x00", binary=True)
                             break
                     except Exception:
                         pass
                 elif isinstance(msg, bytes):
-                    self.write_message(msg, binary=True)
+                    await self.write_message(msg, binary=True)
                 else:
-                    self.write_message(msg, binary=False)
+                    await self.write_message(msg, binary=False)
                 self._touch_activity()
         except Exception:
             pass

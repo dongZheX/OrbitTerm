@@ -514,14 +514,16 @@ class TerminalStatusHandler(APIHandler):
         if self.get_query_argument("includeRemote", "1") != "0":
             from .node_ws_tunnel import get_node_ws_manager
 
-            ws_telem = get_node_ws_manager(self.settings).collect_ws_telemetry()
+            ws_mgr = get_node_ws_manager(self.settings)
+            ws_telem = ws_mgr.collect_ws_telemetry()
             if ws_telem:
                 result.update(ws_telem)
             remote_registry = self.settings.get("remote_node_registry")
             if remote_registry is not None:
                 try:
                     remote_telem = await asyncio.to_thread(
-                        remote_registry.collect_remote_telemetry_sync
+                        remote_registry.collect_remote_telemetry_sync,
+                        ws_mgr.connected_node_ids(),
                     )
                     if remote_telem:
                         for k, v in remote_telem.items():
@@ -1046,14 +1048,16 @@ class AgentEventsSSEHandler(APIHandler):
         )
         from .node_ws_tunnel import get_node_ws_manager
 
-        ws_telem = get_node_ws_manager(self.settings).collect_ws_telemetry()
+        ws_mgr = get_node_ws_manager(self.settings)
+        ws_telem = ws_mgr.collect_ws_telemetry()
         if ws_telem:
             telemetry.update(ws_telem)
         remote_registry = self.settings.get("remote_node_registry")
         if remote_registry is not None:
             try:
                 remote_telem = await asyncio.to_thread(
-                    remote_registry.collect_remote_telemetry_sync
+                    remote_registry.collect_remote_telemetry_sync,
+                    ws_mgr.connected_node_ids(),
                 )
                 if remote_telem:
                     for k, v in remote_telem.items():
