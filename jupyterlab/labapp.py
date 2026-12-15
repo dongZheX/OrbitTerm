@@ -124,6 +124,40 @@ from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
 )
+from .handlers.mcp_handler import OrbitTermMcpHandler, mcp_endpoint_path
+from .handlers.rex_features_handler import (
+    PortProxyHandler,
+    SessionRestoreHandler,
+    TerminalFileUploadHandler,
+    TerminalWaitHandler,
+    capture_live_sessions_snapshot,
+    port_proxy_path,
+    session_restore_path,
+    terminal_upload_path,
+    terminal_wait_path,
+)
+from .handlers.terminal_mesh_handler import (
+    BusEventsHandler,
+    BusKvHandler,
+    BusKvItemHandler,
+    BusMessagesHandler,
+    BusRolesHandler,
+    NodeJoinAgentScriptHandler,
+    NodeJoinInfoHandler,
+    NodeJoinScriptHandler,
+    SiblingTerminalHandler,
+    TerminalContextHandler,
+    bus_events_path,
+    bus_kv_item_path,
+    bus_kv_path,
+    bus_messages_path,
+    bus_roles_path,
+    node_join_agent_py_path,
+    node_join_info_path,
+    node_join_script_path,
+    sibling_terminal_path,
+    terminal_context_path,
+)
 from .handlers.terminal_share_handler import (
     SharedTerminalAgentApiHandler,
     SharedTerminalAgentWebSocketHandler,
@@ -132,7 +166,9 @@ from .handlers.terminal_share_handler import (
     SharedTerminalWebSocketHandler,
     TerminalShareItemHandler,
     TerminalSharesHandler,
+    attach_terminal_share_cleanup,
     get_terminal_share_registry,
+    install_share_log_scrubber,
     shared_terminal_agent_api_path,
     shared_terminal_agent_ws_path,
     shared_terminal_asset_path,
@@ -913,6 +949,8 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         if not rust_pty_active:
             enhance_terminal_manager(term_manager, self.serverapp)
         attach_remote_nodes(term_manager, self.serverapp, self.log)
+        attach_terminal_share_cleanup(term_manager, self.serverapp)
+        install_share_log_scrubber()
         ws_mgr = get_node_ws_manager(self.serverapp.web_app.settings)
         from tornado.ioloop import IOLoop
 
@@ -1002,11 +1040,26 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((alert_webhook_path, AlertWebhookHandler))
         handlers.append((remote_node_test_path, RemoteNodeTestHandler))
         handlers.append((remote_node_discover_ray_path, DiscoverRayNodesHandler))
+        handlers.append((node_join_info_path, NodeJoinInfoHandler))
+        handlers.append((node_join_script_path, NodeJoinScriptHandler))
+        handlers.append((node_join_agent_py_path, NodeJoinAgentScriptHandler))
         handlers.append((remote_node_terminals_path, RemoteNodeTerminalsHandler))
         handlers.append((remote_node_item_path, RemoteNodeItemHandler))
         handlers.append((remote_nodes_path, RemoteNodesHandler))
         handlers.append((remote_exec_path, RemoteExecHandler))
         handlers.append((terminal_send_path, TerminalSendHandler))
+        handlers.append((terminal_context_path, TerminalContextHandler))
+        handlers.append((sibling_terminal_path, SiblingTerminalHandler))
+        handlers.append((bus_messages_path, BusMessagesHandler))
+        handlers.append((bus_events_path, BusEventsHandler))
+        handlers.append((bus_kv_item_path, BusKvItemHandler))
+        handlers.append((bus_kv_path, BusKvHandler))
+        handlers.append((bus_roles_path, BusRolesHandler))
+        handlers.append((mcp_endpoint_path, OrbitTermMcpHandler))
+        handlers.append((terminal_upload_path, TerminalFileUploadHandler))
+        handlers.append((port_proxy_path, PortProxyHandler))
+        handlers.append((session_restore_path, SessionRestoreHandler))
+        handlers.append((terminal_wait_path, TerminalWaitHandler))
         handlers.append((node_control_ws_path, NodeControlWebSocketHandler))
         handlers.append((node_reverse_tunnel_path, ReverseNodeTunnelHandler))
         handlers.append((exec_stream_ws_path, ExecStreamWebSocketHandler))
@@ -1173,6 +1226,10 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
     async def stop_extension(self):
         """Close active SSE streams and remote WS channels promptly on server shutdown."""
         if self.serverapp is not None and getattr(self.serverapp, "web_app", None) is not None:
+            try:
+                capture_live_sessions_snapshot(self.serverapp.web_app.settings)
+            except Exception:
+                pass
             close_agent_sse_streams(self.serverapp.web_app.settings)
             get_node_ws_manager(self.serverapp.web_app.settings).stop()
             get_terminal_share_registry(self.serverapp.web_app.settings).close_all_sockets()

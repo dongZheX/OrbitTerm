@@ -26,6 +26,12 @@ import type { WebglAddon } from '@xterm/addon-webgl';
 import { ITerminal } from '.';
 import { classifyAgentViewport } from './agentstate';
 import { compactTerminalTitle } from './manager';
+import {
+  extractOsc7501Payloads,
+  findLocalhostPortUrls,
+  Osc7501Tracker,
+  parseOsc7501
+} from './osc7501';
 
 /**
  * The class name added to a terminal widget.
@@ -558,6 +564,27 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   }
 
   /**
+   * Latest Program Status Protocol (OSC 7501) record for this terminal.
+   */
+  get programStatus(): ITerminal.IProgramStatus | null {
+    return this._programStatus ? { ...this._programStatus } : null;
+  }
+
+  /**
+   * Signal emitted whenever OSC 7501 program status updates.
+   */
+  get programStatusChanged(): ISignal<this, ITerminal.IProgramStatus | null> {
+    return this._programStatusChanged;
+  }
+
+  /**
+   * Signal emitted when the user clicks a localhost:<port> URL in this terminal.
+   */
+  get portPreviewRequested(): ISignal<this, ITerminal.IPortPreviewRequest> {
+    return this._portPreviewRequested;
+  }
+
+  /**
    * Configure or disable per-pane Watch mode.
    */
   setWatchConfig(config: ITerminal.IWatchConfig): void {
@@ -915,8 +942,51 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         }
         return false;
       });
+      // Program Status Protocol (OSC 7501 — Rex/Ghostty open standard)
+      term.parser.registerOscHandler(7501, data => {
+        this._handleOsc7501Data(data);
+        return true;
+      });
     } catch {
       // Ignore if xterm parser is unavailable in test mocks.
+    }
+
+    // Detect `http(s)://localhost:<port>` URLs for instant built-in remote port preview.
+    try {
+      term.registerLinkProvider({
+        provideLinks: (bufferLineNumber, callback) => {
+          const line = term.buffer.active.getLine(bufferLineNumber - 1);
+          if (!line) {
+            callback(undefined);
+            return;
+          }
+          const text = line.translateToString(false);
+          const found = findLocalhostPortUrls(text);
+          if (found.length === 0) {
+            callback(undefined);
+            return;
+          }
+          callback(
+            found.map(m => ({
+              range: {
+                start: { x: m.startIndex + 1, y: bufferLineNumber },
+                end: { x: m.endIndex, y: bufferLineNumber }
+              },
+              text: m.url,
+              activate: () => {
+                this._portPreviewRequested.emit({
+                  terminal: this.session.name,
+                  url: m.url,
+                  port: m.port,
+                  path: m.path
+                });
+              }
+            }))
+          );
+        }
+      });
+    } catch {
+      // Ignore if xterm link provider is unavailable in test mocks.
     }
 
     term.onTitleChange((title: string) => {
@@ -1080,6 +1150,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       case 'stdout':
         if (msg.binaryContent && msg.binaryContent.byteLength > 0) {
           this._enqueueBinaryOutput(msg.binaryContent);
+          if (this._termOpened && !this.isVisible) {
+            this._scanHiddenBinaryOsc7501(msg.binaryContent);
+          }
           this._observeBinaryStdoutForAgentState(msg.binaryContent);
           if (this._watchConfig.enabled) {
             this._observeWatchBinary(msg.binaryContent);
@@ -1087,6 +1160,11 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         } else if (msg.content) {
           const chunk = msg.content[0] as string;
           this._enqueueOutput(chunk);
+          if (this._termOpened && !this.isVisible && chunk.includes('\x1b]7501;')) {
+            for (const payload of extractOsc7501Payloads(chunk)) {
+              this._handleOsc7501Data(payload);
+            }
+          }
           this._observeStdoutForAgentState(chunk);
           if (this._watchConfig.enabled) {
             this._observeWatchString(chunk);
@@ -1492,16 +1570,136 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     const dataTransfer = event.dataTransfer;
     this._dragDepth = 0;
     this._hideDropOverlay();
-    if (!dataTransfer) {
+    if (!dataTransfer || !dataTransfer.files || dataTransfer.files.length === 0) {
       return;
     }
-    const imageFiles = Private.extractImagesFromFileList(dataTransfer.files);
-    if (imageFiles.length === 0) {
-      return;
-    }
+    const files = Array.from(dataTransfer.files);
     event.preventDefault();
     event.stopPropagation();
-    void this._attachImages(imageFiles);
+    void this._attachFiles(files);
+  }
+
+  private async _attachFiles(files: File[]): Promise<void> {
+    if (this.isDisposed || !this._isReady || files.length === 0) {
+      return;
+    }
+    const uploadedPaths: string[] = [];
+    let lastFilename = '';
+    let lastSize = 0;
+    let previewBlob: Blob | null = null;
+
+    for (const file of files) {
+      try {
+        const result = await this._uploadFileToTerminalHost(file, file.name);
+        uploadedPaths.push(Private.quoteShellPath(result.path));
+        lastFilename = result.filename;
+        lastSize = result.size;
+        if (!previewBlob && file.type.startsWith('image/')) {
+          previewBlob = file;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        Notification.error(
+          this._trans.__('Failed to upload file to terminal host: %1', message),
+          { autoClose: 5000 }
+        );
+      }
+    }
+
+    if (uploadedPaths.length === 0 || this.isDisposed) {
+      return;
+    }
+
+    this.paste(`${uploadedPaths.join(' ')} `);
+    this._term.focus();
+
+    if (previewBlob) {
+      this._showImageToast(
+        previewBlob,
+        uploadedPaths.length > 1
+          ? this._trans.__('%1 files attached', uploadedPaths.length)
+          : lastFilename,
+        lastSize
+      );
+    } else {
+      Notification.success(
+        uploadedPaths.length > 1
+          ? this._trans.__(
+              'Uploaded %1 files and inserted path(s).',
+              uploadedPaths.length
+            )
+          : this._trans.__(
+              'Uploaded "%1" and inserted path.',
+              lastFilename
+            ),
+        { autoClose: 3000 }
+      );
+    }
+  }
+
+  private async _uploadFileToTerminalHost(
+    blob: Blob,
+    filename?: string
+  ): Promise<{ path: string; filename: string; size: number }> {
+    const serverSettings = this.session.serverSettings;
+    const baseUrl = serverSettings.baseUrl.replace(/\/+$/, '');
+    const termEncoded = encodeURIComponent(this.session.name);
+    const safeName = filename || (blob instanceof File ? blob.name : 'upload.bin');
+    const url = `${baseUrl}/lab/api/terminal-upload/${termEncoded}?filename=${encodeURIComponent(safeName)}`;
+    const contentType = blob.type || 'application/octet-stream';
+
+    const response = await ServerConnection.makeRequest(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': contentType
+        },
+        body: blob
+      },
+      serverSettings
+    );
+
+    if (!response.ok) {
+      let detail = `${response.status} ${response.statusText}`;
+      try {
+        const errBody: unknown = await response.json();
+        if (
+          typeof errBody === 'object' &&
+          errBody !== null &&
+          ('error' in errBody || 'message' in errBody)
+        ) {
+          const obj = errBody as { error?: unknown; message?: unknown };
+          if (typeof obj.error === 'string') {
+            detail = obj.error;
+          } else if (typeof obj.message === 'string') {
+            detail = obj.message;
+          }
+        }
+      } catch {
+        // Keep HTTP status fallback.
+      }
+      throw new Error(detail);
+    }
+
+    const payload: unknown = await response.json();
+    if (
+      typeof payload !== 'object' ||
+      payload === null ||
+      typeof (payload as { path?: unknown }).path !== 'string'
+    ) {
+      throw new Error('Unexpected response from terminal upload API.');
+    }
+    const data = payload as {
+      path: string;
+      filename?: string;
+      size?: number;
+    };
+    return {
+      path: data.path,
+      filename: data.filename ?? safeName,
+      size: data.size ?? blob.size
+    };
   }
 
   private async _attachImages(blobs: Blob[]): Promise<void> {
@@ -1554,6 +1752,12 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private async _uploadImageBlob(
     blob: Blob
   ): Promise<{ path: string; filename: string; size: number }> {
+    // Route remote terminals through `/lab/api/terminal-upload/<name>` so pasted
+    // screenshots upload directly onto the remote GPU/Linux host!
+    if (this.session.name.startsWith('n__')) {
+      const ext = Private.resolveImageMimeType(blob).split('/')[1] || 'png';
+      return this._uploadFileToTerminalHost(blob, `clipboard.${ext}`);
+    }
     const serverSettings = this.session.serverSettings;
     const baseUrl = serverSettings.baseUrl.replace(/\/+$/, '');
     const url = `${baseUrl}/lab/api/terminal-paste-image`;
@@ -1619,11 +1823,11 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     card.className = 'jp-Terminal-dropCard';
     const title = document.createElement('div');
     title.className = 'jp-Terminal-dropTitle';
-    title.textContent = this._trans.__('Drop image to attach to terminal');
+    title.textContent = this._trans.__('Drop file or image to upload');
     const hint = document.createElement('div');
     hint.className = 'jp-Terminal-dropHint';
     hint.textContent = this._trans.__(
-      'Saves a local temp image and inserts its path for Claude Code / CLI agents'
+      'Uploads to this terminal host (local or remote) and inserts the path'
     );
     card.appendChild(title);
     card.appendChild(hint);
@@ -2576,11 +2780,74 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
   }
 
+  private _handleOsc7501Data(data: string): void {
+    const parsed = parseOsc7501(data);
+    if (!parsed) {
+      return;
+    }
+    if (parsed.kind === 'query') {
+      try {
+        this.session.send({ type: 'stdin', content: ['\x1b]7501;ok\x1b\\'] });
+      } catch {
+        // Ignore if session is not connected yet.
+      }
+      return;
+    }
+    const primary = this._osc7501.apply(parsed.record);
+    this._programStatus = primary;
+    this._programStatusChanged.emit(primary ? { ...primary } : null);
+    if (primary) {
+      const mappedState: ITerminal.AgentState =
+        primary.state === 'blocked'
+          ? 'needs_attention'
+          : primary.state === 'working'
+            ? 'running'
+            : primary.state;
+      const summary =
+        primary.msg ||
+        primary.title ||
+        (primary.progress !== undefined ? `${primary.progress}%` : null);
+      this._setAgentState(mappedState, summary, 'osc7501');
+    }
+  }
+
+  private _scanHiddenBinaryOsc7501(chunk: Uint8Array): void {
+    // Fast byte scan for ESC ] 7 5 0 1 ; (0x1b 0x5d 0x37 0x35 0x30 0x31 0x3b)
+    // so non-OSC chunks allocate nothing.
+    let found = false;
+    const limit = chunk.byteLength - 7;
+    for (let i = 0; i <= limit; i++) {
+      if (
+        chunk[i] === 0x1b &&
+        chunk[i + 1] === 0x5d &&
+        chunk[i + 2] === 0x37 &&
+        chunk[i + 3] === 0x35 &&
+        chunk[i + 4] === 0x30 &&
+        chunk[i + 5] === 0x31 &&
+        chunk[i + 6] === 0x3b
+      ) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return;
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(chunk);
+    for (const payload of extractOsc7501Payloads(decoded)) {
+      this._handleOsc7501Data(payload);
+    }
+  }
+
   private _evaluateAgentSilence(): void {
     if (this.isDisposed) {
       return;
     }
     this._autonomousBurstCount = 0;
+    // Authoritative OSC 7501 non-idle status should not be downgraded by viewport heuristics.
+    if (this._programStatus && this._programStatus.state !== 'idle') {
+      return;
+    }
     const classify = (): void => {
       if (this.isDisposed) {
         return;
@@ -3048,6 +3315,16 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this.node.style.removeProperty('--jp-mobile-kb-offset');
   }
 
+  private _osc7501 = new Osc7501Tracker();
+  private _programStatus: ITerminal.IProgramStatus | null = null;
+  private _programStatusChanged = new Signal<
+    this,
+    ITerminal.IProgramStatus | null
+  >(this);
+  private _portPreviewRequested = new Signal<
+    this,
+    ITerminal.IPortPreviewRequest
+  >(this);
   private _connectionBanner: HTMLElement | null = null;
   private _connectionBannerTimer: number | null = null;
   private _sessionEndedOnServer = false;

@@ -87,30 +87,33 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 8px 6px 10px;
-  gap: 6px;
+  padding: 10px 10px 6px 12px;
+  gap: 8px;
 }
 
 .jp-TerminalSidebar-headerTitle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .jp-TerminalSidebar-titleText {
-  font-size: var(--jp-ts-font-md);
+  font-size: var(--jp-ts-font-title);
   font-weight: 600;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .jp-TerminalSidebar-countBadge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
   border-radius: var(--jp-ts-radius-full);
   background-color: var(--jp-ts-secondary-container);
   color: var(--jp-ts-on-secondary-container);
@@ -121,21 +124,70 @@
 .jp-TerminalSidebar-headerActions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.jp-TerminalSidebar-toolbarBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--jp-ts-outline);
+  border-radius: var(--jp-ts-radius-full);
+  background-color: var(--jp-ts-surface);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+    border-color 140ms cubic-bezier(0.2, 0, 0, 1),
+    color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.jp-TerminalSidebar-toolbarBtn:hover {
+  background-color: var(--jp-ts-surface-high);
+  border-color: var(--jp-ts-primary);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-TerminalSidebar-toolbarLabel {
+  line-height: 1;
+}
+
+.jp-TerminalSidebar-toolbarIcons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .jp-TerminalSidebar-iconBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--jp-ts-radius-sm);
   background-color: transparent;
   color: var(--jp-ts-muted);
   cursor: pointer;
+  flex-shrink: 0;
   transition:
     background-color 150ms cubic-bezier(0.2, 0, 0, 1),
     color 150ms cubic-bezier(0.2, 0, 0, 1),
@@ -2071,7 +2123,45 @@
 .jp-OrbitNodesDialog-tunnelBox {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+}
+
+.jp-OrbitNodesDialog-tunnelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitNodesDialog-modeTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.jp-OrbitNodesDialog-modeTab {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitNodesDialog-modeTab.jp-mod-active {
+  border-color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  background-color: var(--md-sys-color-primary-container, var(--jp-brand-color3));
+  color: var(--md-sys-color-on-primary-container, var(--jp-ui-font-color0));
 }
 
 .jp-OrbitNodesDialog-tunnelRow {
@@ -2083,7 +2173,7 @@
 .jp-OrbitNodesDialog-tunnelCmd {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 5px 8px;
+  padding: 6px 9px;
   border-radius: 6px;
   border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
   background-color: var(
@@ -2095,4 +2185,1039 @@
   color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
   overflow-x: auto;
   white-space: nowrap;
+}
+
+/* ============================================================================
+ * Rex Studio Dual Theme (`data-orbit-ui-theme="rex"`), Program Icon Capsules,
+ * Activity Mode Cards, ⌘K Session Picker & Inline Remote Port Preview
+ * ============================================================================ */
+
+/* UI Theme Switcher inside Preferences Card */
+.jp-TerminalSidebar-themeRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-themeSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background-color: var(
+    --md-sys-color-surface-container-lowest,
+    var(--jp-layout-color0)
+  );
+  border: 1px solid var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-themeOpt {
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--jp-ts-muted);
+  font-family: var(--jp-ui-font-family);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.jp-TerminalSidebar-themeOpt:hover {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-TerminalSidebar-themeOpt.jp-mod-active {
+  background-color: var(--jp-ts-primary-container);
+  color: var(--jp-ts-on-primary-container);
+  border-color: var(--jp-ts-primary);
+}
+
+/* ⌘K quick trigger inside search pill */
+.jp-TerminalSidebar-pickerKbdBtn {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-ts-outline);
+  background-color: var(--jp-ts-surface-high);
+  color: var(--jp-ts-muted);
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-pickerKbdBtn:hover {
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  border-color: var(--jp-ts-primary);
+}
+
+/* Activity Mode eye button with badge */
+.jp-TerminalSidebar-activityBtn {
+  position: relative;
+}
+
+.jp-TerminalSidebar-activityBadge {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 9999px;
+  background-color: #3b82f6;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Rex-inspired Color Program Icon Capsules */
+.jp-OrbitProgIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.jp-OrbitProgIcon.jp-mod-size-sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.jp-OrbitProgIcon.jp-mod-size-md {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.jp-OrbitProgIcon.jp-mod-claude {
+  background: rgba(217, 119, 87, 0.22);
+  border-color: rgba(217, 119, 87, 0.48);
+  color: #f28b66;
+}
+
+.jp-OrbitProgIcon.jp-mod-agy {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(139, 92, 246, 0.48);
+  color: #c4b5fd;
+}
+
+.jp-OrbitProgIcon.jp-mod-codex {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+.jp-OrbitProgIcon.jp-mod-gemini {
+  background: rgba(66, 133, 244, 0.22);
+  border-color: rgba(66, 133, 244, 0.48);
+  color: #7ab3ff;
+}
+
+.jp-OrbitProgIcon.jp-mod-docker {
+  background: rgba(36, 150, 237, 0.22);
+  border-color: rgba(36, 150, 237, 0.48);
+  color: #60b8ff;
+}
+
+.jp-OrbitProgIcon.jp-mod-k8s {
+  background: rgba(50, 108, 229, 0.22);
+  border-color: rgba(50, 108, 229, 0.48);
+  color: #81a9ff;
+}
+
+.jp-OrbitProgIcon.jp-mod-git {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: rgba(34, 197, 94, 0.42);
+  color: #4ade80;
+}
+
+.jp-OrbitProgIcon.jp-mod-python {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.jp-OrbitProgIcon.jp-mod-node {
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(168, 85, 247, 0.45);
+  color: #d8b4fe;
+}
+
+.jp-OrbitProgIcon.jp-mod-vim {
+  background: rgba(87, 161, 67, 0.22);
+  border-color: rgba(87, 161, 67, 0.45);
+  color: #86efac;
+}
+
+.jp-OrbitProgIcon.jp-mod-shell {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #cbd5e1;
+}
+
+/* Crisp jewel-tone Program Icon contrast in Light Mode */
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-claude {
+  color: #c2410c;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-agy {
+  color: #6d28d9;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-codex {
+  color: #047857;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-gemini,
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-docker,
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-k8s {
+  color: #1d4ed8;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-git,
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-vim {
+  color: #15803d;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-python {
+  color: #b45309;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-node {
+  color: #7e22ce;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-shell {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.15);
+  color: #334155;
+}
+
+/* Activity Mode Layout & 3-Tier Cards */
+.jp-TerminalSidebar-activityBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 10px 14px;
+}
+
+.jp-TerminalSidebar-activitySection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-activityHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jp-ts-muted);
+  letter-spacing: 0.01em;
+}
+
+.jp-TerminalSidebar-activitySection.jp-mod-waiting
+  .jp-TerminalSidebar-activityHeading {
+  color: #fbbf24;
+}
+
+.jp-TerminalSidebar-activityCount {
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.jp-TerminalSidebar-activityList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-activityCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background-color: var(--jp-ts-surface);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.jp-TerminalSidebar-activityCard:hover {
+  background-color: var(--jp-ts-surface-high);
+  border-color: var(--jp-ts-outline);
+}
+
+.jp-TerminalSidebar-activityCard.jp-mod-focused {
+  background-color: var(--jp-ts-surface-highest);
+  border-color: var(--md-sys-glass-border, rgba(255, 255, 255, 0.16));
+}
+
+.jp-TerminalSidebar-activityCard.jp-mod-tone-waiting {
+  border-color: rgba(245, 158, 11, 0.42);
+  background-color: rgba(245, 158, 11, 0.08);
+}
+
+.jp-TerminalSidebar-activityContent {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.jp-TerminalSidebar-activityTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.jp-TerminalSidebar-activityTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-TerminalSidebar-activityRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.jp-TerminalSidebar-activityDots {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--jp-ts-muted);
+  animation: jp-orbit-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes jp-orbit-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+.jp-TerminalSidebar-activityTime {
+  font-size: 11px;
+  color: var(--jp-ts-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.jp-TerminalSidebar-activitySub {
+  font-size: 11px;
+  color: var(--jp-ts-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-TerminalSidebar-activityPill {
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: rgba(148, 163, 184, 0.14);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-TerminalSidebar-activityCard.jp-mod-tone-waiting
+  .jp-TerminalSidebar-activityPill {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+[data-orbit-color-scheme='light']
+  .jp-TerminalSidebar-activitySection.jp-mod-waiting
+  .jp-TerminalSidebar-activityHeading,
+[data-orbit-color-scheme='light']
+  .jp-TerminalSidebar-activityCard.jp-mod-tone-waiting
+  .jp-TerminalSidebar-activityPill {
+  color: #b45309;
+}
+
+.jp-TerminalSidebar-progressTrack {
+  width: 100%;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 9999px;
+  background-color: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.jp-TerminalSidebar-progressFill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: #60a5fa;
+  transition: width 220ms ease;
+}
+
+/* ============================================================================
+ * Rex Studio Whole-Page Theme (`:root[data-orbit-ui-theme="rex"]`)
+ * Preserves Orbit Classic (`classic`) 100% untouched across the entire app,
+ * while transforming the ENTIRE JupyterLab shell (top bar, left activity rail,
+ * sidebars, main dock tabs, split panes, terminal canvas, launcher, file
+ * browser, notebooks, dialogs, menus, status bar) into Rex's restrained
+ * matte-graphite macOS studio aesthetic.
+ * ============================================================================ */
+:root[data-orbit-ui-theme='rex'] {
+  /* Pure neutral matte-graphite surface hierarchy (zero indigo/purple tint) */
+  --md-sys-color-primary: #eceef2;
+  --md-sys-color-on-primary: #0b0c0e;
+  --md-sys-color-primary-container: rgba(255, 255, 255, 0.11);
+  --md-sys-color-on-primary-container: #f8fafc;
+  --md-sys-color-secondary: #c8cdd6;
+  --md-sys-color-on-secondary: #121418;
+  --md-sys-color-secondary-container: rgba(255, 255, 255, 0.09);
+  --md-sys-color-on-secondary-container: #f3f5f8;
+  --md-sys-color-tertiary: #a5b4fc;
+  --md-sys-color-on-tertiary: #111318;
+  --md-sys-color-tertiary-container: rgba(255, 255, 255, 0.07);
+  --md-sys-color-on-tertiary-container: #e2e8f0;
+
+  --md-sys-color-surface-dim: #08090b;
+  --md-sys-color-surface: #0b0c0e;
+  --md-sys-color-surface-bright: #242830;
+  --md-sys-color-surface-container-lowest: #090a0c;
+  --md-sys-color-surface-container-low: #0e1013;
+  --md-sys-color-surface-container: #13161b;
+  --md-sys-color-surface-container-high: #1a1e24;
+  --md-sys-color-surface-container-highest: #23272f;
+  --md-sys-color-on-surface: #eceef2;
+  --md-sys-color-on-surface-variant: #8b919e;
+  --md-sys-color-outline: #3f4552;
+  --md-sys-color-outline-variant: rgba(255, 255, 255, 0.08);
+  --md-sys-color-scrim: rgba(0, 0, 0, 0.62);
+
+  /* Crisp neutral state layers (no indigo glow) */
+  --md-sys-state-hover: rgba(255, 255, 255, 0.06);
+  --md-sys-state-focus: rgba(255, 255, 255, 0.1);
+  --md-sys-state-pressed: rgba(255, 255, 255, 0.14);
+  --md-sys-state-selected: rgba(255, 255, 255, 0.1);
+  --md-sys-primary-glow: rgba(255, 255, 255, 0.12);
+
+  /* Matte studio backdrop (removes Arc blue/purple ambient gradients) */
+  --md-sys-canvas-backdrop: none;
+  --md-sys-launcher-backdrop: none;
+  --md-sys-hero-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.03) 0%,
+    transparent 100%
+  );
+  --md-sys-island-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
+  --md-sys-glass-surface: rgba(17, 19, 24, 0.92);
+  --md-sys-glass-border: rgba(255, 255, 255, 0.095);
+
+  /* Tighter, sharper Rex studio geometry */
+  --md-sys-shape-corner-small: 6px;
+  --md-sys-shape-corner-medium: 8px;
+  --md-sys-shape-corner-large: 10px;
+  --md-sys-shape-corner-extra-large: 14px;
+  --jp-private-dock-panel-padding: 5px;
+  --jp-private-sidebar-tab-width: 42px;
+  --jp-private-horizontal-tab-height: 30px;
+  --jp-statusbar-height: 24px;
+  --jp-ui-font-color0: #f3f5f8;
+  --jp-content-font-color0: #f3f5f8;
+  --jp-border-color0: rgba(255, 255, 255, 0.09);
+  --jp-border-color1: rgba(255, 255, 255, 0.08);
+  --jp-border-color2: rgba(255, 255, 255, 0.065);
+  --jp-border-color3: rgba(255, 255, 255, 0.045);
+  --jp-editor-selected-focused-background: rgba(255, 255, 255, 0.14);
+}
+
+/* Rex Studio Light variant when JupyterLab Light theme is active (no :has() dependency) */
+:root[data-orbit-ui-theme='rex'][data-orbit-color-scheme='light'] {
+  --md-sys-color-primary: #18191d;
+  --md-sys-color-on-primary: #fff;
+  --md-sys-color-primary-container: rgba(15, 23, 42, 0.08);
+  --md-sys-color-on-primary-container: #111318;
+  --md-sys-color-secondary: #4b505c;
+  --md-sys-color-on-secondary: #fff;
+  --md-sys-color-secondary-container: rgba(15, 23, 42, 0.075);
+  --md-sys-color-on-secondary-container: #111318;
+
+  --md-sys-color-surface-dim: #e8eaee;
+  --md-sys-color-surface: #f4f5f7;
+  --md-sys-color-surface-bright: #fff;
+  --md-sys-color-surface-container-lowest: #fff;
+  --md-sys-color-surface-container-low: #f6f7f9;
+  --md-sys-color-surface-container: #eff1f4;
+  --md-sys-color-surface-container-high: #e6e8ec;
+  --md-sys-color-surface-container-highest: #dcdfe5;
+  --md-sys-color-on-surface: #18191d;
+  --md-sys-color-on-surface-variant: #5e6472;
+  --md-sys-color-outline: #8d93a1;
+  --md-sys-color-outline-variant: rgba(15, 23, 42, 0.09);
+  --md-sys-color-scrim: rgba(15, 23, 42, 0.28);
+
+  --md-sys-state-hover: rgba(15, 23, 42, 0.055);
+  --md-sys-state-focus: rgba(15, 23, 42, 0.09);
+  --md-sys-state-pressed: rgba(15, 23, 42, 0.13);
+  --md-sys-state-selected: rgba(15, 23, 42, 0.09);
+  --md-sys-primary-glow: rgba(15, 23, 42, 0.12);
+
+  --md-sys-canvas-backdrop: none;
+  --md-sys-launcher-backdrop: none;
+  --md-sys-hero-gradient: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.025) 0%,
+    transparent 100%
+  );
+  --md-sys-island-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  --md-sys-glass-surface: rgba(255, 255, 255, 0.94);
+  --md-sys-glass-border: rgba(15, 23, 42, 0.1);
+  --jp-ui-font-color0: #111318;
+  --jp-content-font-color0: #111318;
+  --jp-border-color0: rgba(15, 23, 42, 0.1);
+  --jp-border-color1: rgba(15, 23, 42, 0.085);
+  --jp-border-color2: rgba(15, 23, 42, 0.07);
+  --jp-border-color3: rgba(15, 23, 42, 0.05);
+}
+
+/* Whole-page Top Command Header in Rex Studio */
+[data-orbit-ui-theme='rex'] #jp-top-panel {
+  min-height: 38px;
+  padding: 3px 10px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-omniPill {
+  height: 26px;
+  border-radius: 7px;
+  background-color: var(--md-sys-color-surface-container);
+  border-color: var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-omniPill:hover {
+  background-color: var(--md-sys-color-surface-container-high);
+  border-color: var(--md-sys-color-outline);
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border-color: var(--md-sys-color-outline-variant);
+  background-color: transparent;
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-primaryPill {
+  background-color: var(--md-sys-color-primary-container);
+  border-color: var(--md-sys-glass-border);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-primaryPill:hover {
+  background-color: var(--md-sys-color-surface-container-highest);
+  border-color: var(--md-sys-color-outline);
+  color: var(--md-sys-color-on-surface);
+}
+
+[data-orbit-ui-theme='rex'] .jp-CommandHeader-iconBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+/* Left Activity Rail & Side Panels */
+[data-orbit-ui-theme='rex'] .jp-SideBar.lm-TabBar {
+  background-color: var(--md-sys-color-surface);
+  padding-top: 4px;
+}
+
+[data-orbit-ui-theme='rex']
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab {
+  margin: 3px 5px;
+  border-radius: 8px;
+}
+
+[data-orbit-ui-theme='rex']
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: inset 0 0 0 1px var(--md-sys-glass-border);
+}
+
+[data-orbit-ui-theme='rex'] #jp-left-stack,
+[data-orbit-ui-theme='rex'] #jp-right-stack,
+[data-orbit-ui-theme='rex'] .jp-FileBrowser,
+[data-orbit-ui-theme='rex'] .jp-RunningSessions {
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+/* Main Dock Tabs & Precision Hairline Split Panes */
+[data-orbit-ui-theme='rex'] .lm-DockPanel-tabBar[data-orientation='horizontal'] {
+  padding: 2px 2px 4px;
+  gap: 4px;
+}
+
+[data-orbit-ui-theme='rex'] .lm-DockPanel-tabBar > .lm-TabBar-content {
+  gap: 4px;
+}
+
+[data-orbit-ui-theme='rex'] .lm-DockPanel-tabBar .lm-TabBar-tab {
+  border-radius: 7px;
+  height: 26px;
+  min-height: 26px;
+  max-height: 26px;
+  line-height: 26px;
+  padding: 0 10px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+[data-orbit-ui-theme='rex']
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab:hover:not(.lm-mod-current) {
+  background-color: var(--md-sys-state-hover);
+  color: var(--md-sys-color-on-surface);
+}
+
+[data-orbit-ui-theme='rex'] .lm-DockPanel-tabBar .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+  border-color: var(--md-sys-glass-border);
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='rex'] .lm-DockPanel-widget {
+  border-radius: 10px;
+  border: 1px solid var(--md-sys-glass-border);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--md-sys-island-shadow);
+}
+
+[data-orbit-ui-theme='rex'] .lm-DockPanel-widget:focus-within {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+[data-orbit-ui-theme='rex'][data-orbit-color-scheme='light']
+  .lm-DockPanel-widget:focus-within {
+  border-color: rgba(15, 23, 42, 0.22);
+}
+
+/* Terminal Pane Header & Canvas */
+[data-orbit-ui-theme='rex'] .jp-Terminal-arcHeader {
+  min-height: 31px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='rex'] .jp-Terminal-body {
+  padding: 10px 12px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+}
+
+/* Launcher, FileBrowser, Dialogs, Menus & Status Bar */
+[data-orbit-ui-theme='rex'] .jp-Launcher-hero {
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='rex'] .jp-Launcher-heroSearch {
+  border-radius: 8px;
+}
+
+[data-orbit-ui-theme='rex'] .jp-Launcher-heroCard,
+[data-orbit-ui-theme='rex'] .jp-LauncherCard {
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='rex'] .jp-Launcher-heroCard:hover,
+[data-orbit-ui-theme='rex'] .jp-LauncherCard:hover {
+  transform: translateY(-1px);
+  border-color: var(--md-sys-color-outline);
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='rex'] .jp-Dialog-content {
+  border-radius: 14px;
+  padding: 20px;
+}
+
+[data-orbit-ui-theme='rex'] .jp-Dialog-button {
+  border-radius: 7px;
+}
+
+[data-orbit-ui-theme='rex'] .jp-ModalCommandPalette {
+  border-radius: 12px;
+}
+
+[data-orbit-ui-theme='rex'] .lm-CommandPalette-input {
+  border-radius: 7px;
+}
+
+[data-orbit-ui-theme='rex'] #jp-main-statusbar {
+  background-color: var(--md-sys-color-surface-container-low);
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 11px;
+}
+
+/* Terminal Sidebar Rex Studio refinements */
+[data-orbit-ui-theme='rex'] .jp-TerminalSidebar-widget,
+.jp-TerminalSidebar[data-orbit-ui-theme='rex'] {
+  --jp-ts-surface: var(--md-sys-color-surface-container);
+  --jp-ts-surface-high: var(--md-sys-color-surface-container-high);
+  --jp-ts-surface-highest: var(--md-sys-color-surface-container-highest);
+  --jp-ts-outline: var(--md-sys-color-outline-variant);
+  --jp-ts-hover: var(--md-sys-state-hover);
+  --jp-ts-radius-sm: 7px;
+  --jp-ts-radius-md: 10px;
+
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='rex'] .jp-TerminalSidebar-newBtn {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  border-color: var(--md-sys-glass-border);
+  border-radius: 7px;
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='rex']
+  .jp-TerminalSidebar-newBtn:hover {
+  background-color: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='rex'] .jp-TerminalSidebar-searchBox {
+  border-radius: 7px;
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='rex'] .jp-TerminalSidebar-item {
+  border-radius: 8px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='rex']
+  .jp-TerminalSidebar-item.jp-mod-focused {
+  background-color: var(--md-sys-color-secondary-container);
+  box-shadow: inset 0 0 0 1px var(--md-sys-glass-border);
+}
+
+/* ============================================================================
+ * ⌘K Cross-Machine Session Picker Modal
+ * ============================================================================ */
+.jp-OrbitPicker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background-color: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.jp-OrbitPicker-panel {
+  width: 460px;
+  max-width: calc(100vw - 32px);
+  max-height: 68vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-glass-border, rgba(255, 255, 255, 0.14));
+  background-color: var(--md-sys-color-surface-container, #161922);
+  color: var(--md-sys-color-on-surface, #e2e8f0);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.38);
+  overflow: hidden;
+  font-family: var(--jp-ui-font-family);
+}
+
+.jp-OrbitPicker-searchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid
+    var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+}
+
+.jp-OrbitPicker-searchIcon {
+  color: var(--jp-ui-font-color2, #94a3b8);
+  flex-shrink: 0;
+}
+
+.jp-OrbitPicker-input {
+  flex: 1 1 auto;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.jp-OrbitPicker-kbd,
+.jp-OrbitPicker-shortcut {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid
+    var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
+  background-color: var(
+    --md-sys-color-surface-container-high,
+    rgba(255, 255, 255, 0.06)
+  );
+  color: var(--md-sys-color-on-surface-variant, #94a3b8);
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.jp-OrbitPicker-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.jp-OrbitPicker-group {
+  margin-bottom: 6px;
+}
+
+.jp-OrbitPicker-groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.jp-OrbitPicker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.jp-OrbitPicker-item.jp-mod-selected {
+  background-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitPicker-item.jp-mod-selected .jp-OrbitPicker-itemSummary,
+.jp-OrbitPicker-item.jp-mod-selected .jp-OrbitPicker-elapsed,
+.jp-OrbitPicker-item.jp-mod-selected .jp-OrbitPicker-shortcut {
+  color: rgba(255, 255, 255, 0.85);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.jp-OrbitPicker-check {
+  width: 14px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.jp-OrbitPicker-itemBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.jp-OrbitPicker-itemTitle {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitPicker-itemSummary {
+  font-size: 11px;
+  color: #94a3b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitPicker-itemRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitPicker-stateDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.jp-OrbitPicker-stateDot.jp-mod-running {
+  background-color: #3b82f6;
+}
+
+.jp-OrbitPicker-stateDot.jp-mod-needs_attention {
+  background-color: #f59e0b;
+}
+
+.jp-OrbitPicker-stateDot.jp-mod-done {
+  background-color: #22c55e;
+}
+
+.jp-OrbitPicker-stateDot.jp-mod-error {
+  background-color: #ef4444;
+}
+
+.jp-OrbitPicker-elapsed {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.jp-OrbitPicker-empty {
+  padding: 20px 14px;
+  text-align: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.jp-OrbitPicker-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid
+    var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.08));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    rgba(0, 0, 0, 0.16)
+  );
+}
+
+.jp-OrbitPicker-footerBtn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid
+    var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.1));
+  background: var(
+    --md-sys-color-surface-container-high,
+    rgba(255, 255, 255, 0.04)
+  );
+  color: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-OrbitPicker-footerBtn:hover {
+  background: var(--md-sys-state-hover, rgba(255, 255, 255, 0.1));
+}
+
+/* ============================================================================
+ * Inline Remote Port Preview Pane
+ * ============================================================================ */
+.jp-OrbitPortPreview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background-color: var(--jp-layout-color0);
+}
+
+.jp-OrbitPortPreview-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--jp-border-color2);
+  background-color: var(--jp-layout-color1);
+}
+
+.jp-OrbitPortPreview-badge {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jp-OrbitPortPreview-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background-color: var(--jp-layout-color0);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-code-font-family);
+  font-size: 12px;
+}
+
+.jp-OrbitPortPreview-btn {
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background-color: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.jp-OrbitPortPreview-btn:hover {
+  background-color: var(--jp-layout-color3);
+}
+
+.jp-OrbitPortPreview-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  border: none;
+  background-color: #fff;
 }

@@ -427,8 +427,16 @@ def attach_rust_pty(
 
         term_name = kwargs.get("name")
         if not term_name:
-            next_name = getattr(term_manager, "next_available_name", None)
-            term_name = next_name() if callable(next_name) else str(len(term_manager.terminals) + 1)
+            next_name = getattr(term_manager, "_next_available_name", None) or getattr(
+                term_manager, "next_available_name", None
+            )
+            if callable(next_name):
+                term_name = next_name()
+            else:
+                idx = 1
+                while str(idx) in term_manager.terminals:
+                    idx += 1
+                term_name = str(idx)
         term_name = str(term_name)
         extra_env["JLAB_TERMINAL_NAME"] = term_name
 

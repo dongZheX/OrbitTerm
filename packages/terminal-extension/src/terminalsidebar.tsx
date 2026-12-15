@@ -27,6 +27,40 @@ import type { ISignal } from '@lumino/signaling';
 import { Signal } from '@lumino/signaling';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  formatElapsedShort,
+  ProgramIconCapsule,
+  resolveProgramIconKind
+} from './programicons';
+
+export type OrbitUiTheme = 'classic' | 'rex';
+const UI_THEME_STORAGE_KEY = 'orbitterm:ui-theme';
+
+export function readStoredUiTheme(): OrbitUiTheme {
+  try {
+    const raw = window.localStorage.getItem(UI_THEME_STORAGE_KEY);
+    if (raw === 'rex' || raw === 'classic') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'classic';
+}
+
+export function applyUiThemeToDocument(theme: OrbitUiTheme): void {
+  try {
+    document.documentElement.setAttribute('data-orbit-ui-theme', theme);
+    window.localStorage.setItem(UI_THEME_STORAGE_KEY, theme);
+    window.dispatchEvent(
+      new CustomEvent<OrbitUiTheme>('orbitterm:ui-theme-changed', {
+        detail: theme
+      })
+    );
+  } catch {
+    // Ignore DOM/storage access errors.
+  }
+}
 
 const TERMINAL_MIME = 'application/x-jupyterlab-terminal-name';
 const GROUP_MIME = 'application/x-jupyterlab-terminal-group';
@@ -91,6 +125,8 @@ export interface IAgentDisplayInfo {
   watchLabel?: string | null;
   nodeId?: string;
   nodeName?: string;
+  programStatus?: ITerminal.IProgramStatus | null;
+  stateSince?: number;
 }
 
 /**
@@ -120,6 +156,11 @@ export interface ITerminalSidebarActions {
   openAlertSettings?: () => Promise<void>;
   configureWatchPane?: (name: string) => Promise<void>;
   shareTerminal?: (name: string) => Promise<void>;
+  copyReadOnlyContext?: (name: string) => Promise<void>;
+  openSiblingShell?: (name: string) => Promise<void>;
+  previewPortForTerminal?: (name: string) => Promise<void>;
+  openSessionPicker?: () => void;
+  restorePreviousSessions?: () => Promise<void>;
   openRemoteMachines?: () => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
@@ -246,6 +287,7 @@ interface IComponentProps {
   externalChanged: ISignal<TerminalSidebarWidget, void>;
   renameRequest: ISignal<TerminalSidebarWidget, string>;
   newGroupRequest: ISignal<TerminalSidebarWidget, void>;
+  toggleActivityRequest: ISignal<TerminalSidebarWidget, void>;
   trans: TranslationBundle;
 }
 
@@ -255,9 +297,57 @@ function TerminalSidebarComponent({
   externalChanged,
   renameRequest,
   newGroupRequest,
+  toggleActivityRequest,
   trans
 }: IComponentProps): React.ReactElement {
   const [, setTick] = useState(0);
+  const [uiTheme, setUiTheme] = useState<OrbitUiTheme>(() => {
+    const initial = readStoredUiTheme();
+    applyUiThemeToDocument(initial);
+    return initial;
+  });
+  const [viewMode, setViewMode] = useState<'spaces' | 'activity'>('spaces');
+
+  const handleSelectUiTheme = useCallback((next: OrbitUiTheme) => {
+    setUiTheme(next);
+    applyUiThemeToDocument(next);
+  }, []);
+
+  useEffect(() => {
+    const onUiThemeChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<OrbitUiTheme>).detail;
+      if (detail === 'rex' || detail === 'classic') {
+        setUiTheme(detail);
+      }
+    };
+    window.addEventListener('orbitterm:ui-theme-changed', onUiThemeChanged);
+    return () => {
+      window.removeEventListener(
+        'orbitterm:ui-theme-changed',
+        onUiThemeChanged
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    const onToggle = (): void => {
+      setViewMode(prev => (prev === 'activity' ? 'spaces' : 'activity'));
+    };
+    toggleActivityRequest.connect(onToggle);
+    return () => {
+      toggleActivityRequest.disconnect(onToggle);
+    };
+  }, [toggleActivityRequest]);
+
+  useEffect(() => {
+    if (viewMode !== 'activity') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTick(t => t + 1);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [viewMode]);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingTerminal, setEditingTerminal] = useState<string | null>(null);
   const [editingTerminalValue, setEditingTerminalValue] = useState('');
@@ -608,6 +698,10 @@ function TerminalSidebarComponent({
       ((agentInfo.added ?? 0) > 0 || (agentInfo.deleted ?? 0) > 0)
         ? `${agentInfo.branch} +${agentInfo.added ?? 0} -${agentInfo.deleted ?? 0}`
         : (agentInfo?.branch ?? '');
+    const shortTermLabel =
+      agentInfo?.nodeId && name.startsWith(`n__${agentInfo.nodeId}__`)
+        ? name.slice(`n__${agentInfo.nodeId}__`.length)
+        : name;
     const baseMetaLabel =
       agentInfo?.summary ||
       (agentState === 'needs_attention'
@@ -618,7 +712,7 @@ function TerminalSidebarComponent({
             ? trans.__('error')
             : agentInfo?.foregroundProcess
               ? agentInfo.foregroundProcess
-              : gitLabel || `#${name}`);
+              : gitLabel || `#${shortTermLabel}`);
     const hostPrefix = agentInfo?.nodeId
       ? `${agentInfo.nodeName || agentInfo.nodeId} · `
       : '';
@@ -764,7 +858,19 @@ function TerminalSidebarComponent({
           aria-hidden="true"
         />
         <span className="jp-TerminalSidebar-itemIcon" aria-hidden="true">
-          <terminalIcon.react tag="span" height="13px" width="13px" />
+          {uiTheme === 'rex' ? (
+            <ProgramIconCapsule
+              kind={resolveProgramIconKind({
+                app: agentInfo?.programStatus?.app,
+                agentKind: agentInfo?.agentKind,
+                foregroundProcess: agentInfo?.foregroundProcess,
+                title: displayTitle
+              })}
+              size="sm"
+            />
+          ) : (
+            <terminalIcon.react tag="span" height="13px" width="13px" />
+          )}
         </span>
 
         {isEditing ? (
@@ -1162,6 +1268,45 @@ function TerminalSidebarComponent({
               {trans.__('Share Terminal Link…')}
             </button>
           )}
+          {actions.copyReadOnlyContext && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.copyReadOnlyContext?.(name);
+              }}
+            >
+              {trans.__('Copy Read-Only Context')}
+            </button>
+          )}
+          {actions.openSiblingShell && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.openSiblingShell?.(name);
+              }}
+            >
+              {trans.__('Open Clean Sibling Shell')}
+            </button>
+          )}
+          {actions.previewPortForTerminal && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-menuItem"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                void actions.previewPortForTerminal?.(name);
+              }}
+            >
+              {trans.__('Preview Remote Port…')}
+            </button>
+          )}
           <div className="jp-TerminalSidebar-menuDivider" />
           <button
             type="button"
@@ -1426,8 +1571,26 @@ function TerminalSidebarComponent({
     );
   }
 
+  const activityActiveCount = (() => {
+    if (!actions.getAgentInfo) {
+      return 0;
+    }
+    let count = 0;
+    for (const tName of model.getAllTerminalNames()) {
+      const st = actions.getAgentInfo(tName).state;
+      if (st === 'needs_attention' || st === 'error' || st === 'running') {
+        count += 1;
+      }
+    }
+    return count;
+  })();
+
   return (
-    <div ref={rootRef} className="jp-TerminalSidebar">
+    <div
+      ref={rootRef}
+      className="jp-TerminalSidebar"
+      data-orbit-ui-theme={uiTheme}
+    >
       {/* Header */}
       <div className="jp-TerminalSidebar-header">
         <div className="jp-TerminalSidebar-headerTitle">
@@ -1437,37 +1600,102 @@ function TerminalSidebarComponent({
           <span className="jp-TerminalSidebar-countBadge">{totalCount}</span>
         </div>
         <div className="jp-TerminalSidebar-headerActions">
-          {actions.openRemoteMachines && (
-            <button
-              type="button"
-              className="jp-TerminalSidebar-iconBtn"
-              title={trans.__(
-                'Remote Machines (HTTP Hub — aggregate multi-machine terminals without SSH)'
-              )}
-              aria-label={trans.__('Remote Machines (HTTP Hub)')}
-              onClick={() => {
-                setShowSplitMenu(false);
-                setShowPrefs(false);
-                void actions.openRemoteMachines?.();
-              }}
+          <button
+            type="button"
+            className="jp-TerminalSidebar-newBtn"
+            title={trans.__('New Terminal')}
+            aria-label={trans.__('New Terminal')}
+            disabled={isCreating}
+            onClick={event => handleCreateTerminal(null, event)}
+          >
+            <addIcon.react tag="span" height="14px" width="14px" />
+            <span>{trans.__('New')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Utility Toolbar (prevents crowding/overlap in narrow sidebars) */}
+      <div
+        className="jp-TerminalSidebar-toolbar"
+        role="toolbar"
+        aria-label={trans.__('Terminal Workspace Controls')}
+      >
+        {actions.openRemoteMachines && (
+          <button
+            type="button"
+            className="jp-TerminalSidebar-toolbarBtn jp-mod-cluster"
+            title={trans.__(
+              'Cluster & Remote Machines (One-Click Join Command & Multi-Machine Hub)'
+            )}
+            aria-label={trans.__('Remote Machines (HTTP Hub)')}
+            onClick={() => {
+              setShowSplitMenu(false);
+              setShowPrefs(false);
+              void actions.openRemoteMachines?.();
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="8" cy="8" r="5.8" />
-                <path d="M2.4 8h11.2" />
-                <path d="M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8C6.4 12.2 5.6 10.2 5.6 8S6.4 3.8 8 2.2Z" />
-              </svg>
-            </button>
-          )}
+              <circle cx="8" cy="8" r="5.8" />
+              <path d="M2.4 8h11.2" />
+              <path d="M8 2.2c1.6 1.6 2.4 3.6 2.4 5.8S9.6 12.2 8 13.8C6.4 12.2 5.6 10.2 5.6 8S6.4 3.8 8 2.2Z" />
+            </svg>
+            <span className="jp-TerminalSidebar-toolbarLabel">
+              {trans.__('Cluster')}
+            </span>
+          </button>
+        )}
+        <div className="jp-TerminalSidebar-toolbarIcons">
+          <button
+            type="button"
+            className={[
+              'jp-TerminalSidebar-iconBtn jp-TerminalSidebar-activityBtn',
+              viewMode === 'activity' ? 'jp-mod-toggled' : ''
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            title={
+              viewMode === 'activity'
+                ? trans.__('Switch to Spaces View (⇧⌘A)')
+                : trans.__(
+                    'Activity Mode: Group by Waiting / Working / Done (⇧⌘A)'
+                  )
+            }
+            aria-label={trans.__('Toggle Activity Mode')}
+            aria-pressed={viewMode === 'activity'}
+            onClick={() =>
+              setViewMode(prev => (prev === 'activity' ? 'spaces' : 'activity'))
+            }
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.45"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4z" />
+              <circle cx="8" cy="8" r="1.9" />
+            </svg>
+            {activityActiveCount > 0 && (
+              <span className="jp-TerminalSidebar-activityBadge">
+                {activityActiveCount}
+              </span>
+            )}
+          </button>
           {actions.openAlertSettings && (
             <button
               type="button"
@@ -1524,6 +1752,15 @@ function TerminalSidebarComponent({
           </button>
           <button
             type="button"
+            className="jp-TerminalSidebar-iconBtn"
+            title={trans.__('New Space (Group)')}
+            aria-label={trans.__('New Terminal Group')}
+            onClick={handleOpenCreateGroup}
+          >
+            <newFolderIcon.react tag="span" height="15px" width="15px" />
+          </button>
+          <button
+            type="button"
             className={[
               'jp-TerminalSidebar-iconBtn',
               showPrefs ? 'jp-mod-toggled' : ''
@@ -1539,26 +1776,6 @@ function TerminalSidebarComponent({
             }}
           >
             <settingsIcon.react tag="span" height="15px" width="15px" />
-          </button>
-          <button
-            type="button"
-            className="jp-TerminalSidebar-iconBtn"
-            title={trans.__('New Space (Group)')}
-            aria-label={trans.__('New Terminal Group')}
-            onClick={handleOpenCreateGroup}
-          >
-            <newFolderIcon.react tag="span" height="15px" width="15px" />
-          </button>
-          <button
-            type="button"
-            className="jp-TerminalSidebar-newBtn"
-            title={trans.__('New Terminal')}
-            aria-label={trans.__('New Terminal')}
-            disabled={isCreating}
-            onClick={event => handleCreateTerminal(null, event)}
-          >
-            <addIcon.react tag="span" height="14px" width="14px" />
-            <span>{trans.__('New')}</span>
           </button>
         </div>
       </div>
@@ -1851,7 +2068,7 @@ function TerminalSidebarComponent({
             >
               <div className="jp-TerminalSidebar-prefsHeader">
                 <span className="jp-TerminalSidebar-sectionTitle">
-                  {trans.__('Terminal Safeguards')}
+                  {trans.__('UI Theme & Safeguards')}
                 </span>
                 <button
                   type="button"
@@ -1862,6 +2079,59 @@ function TerminalSidebarComponent({
                   <closeIcon.react tag="span" height="12px" width="12px" />
                 </button>
               </div>
+
+              <div className="jp-TerminalSidebar-themeRow">
+                <span className="jp-TerminalSidebar-prefTitle">
+                  {trans.__('Workspace Style')}
+                </span>
+                <div
+                  className="jp-TerminalSidebar-themeSwitch"
+                  role="radiogroup"
+                  aria-label={trans.__('Workspace UI Theme')}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={uiTheme === 'classic'}
+                    className={[
+                      'jp-TerminalSidebar-themeOpt',
+                      uiTheme === 'classic' ? 'jp-mod-active' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onClick={() => handleSelectUiTheme('classic')}
+                  >
+                    {trans.__('Orbit Classic')}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={uiTheme === 'rex'}
+                    className={[
+                      'jp-TerminalSidebar-themeOpt',
+                      uiTheme === 'rex' ? 'jp-mod-active' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    onClick={() => handleSelectUiTheme('rex')}
+                  >
+                    {trans.__('Rex Studio')}
+                  </button>
+                </div>
+              </div>
+
+              {actions.restorePreviousSessions && (
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitActionBtn"
+                  onClick={() => {
+                    setShowPrefs(false);
+                    void actions.restorePreviousSessions?.();
+                  }}
+                >
+                  {trans.__('↺ Restore Previous Sessions…')}
+                </button>
+              )}
 
               <label className="jp-TerminalSidebar-prefRow">
                 <span className="jp-TerminalSidebar-prefText">
@@ -2108,6 +2378,17 @@ function TerminalSidebarComponent({
               <closeIcon.react tag="span" height="12px" width="12px" />
             </button>
           )}
+          {!searchQuery && actions.openSessionPicker && (
+            <button
+              type="button"
+              className="jp-TerminalSidebar-pickerKbdBtn"
+              title={trans.__('Open Session Picker (⌘K)')}
+              aria-label={trans.__('Open Session Picker')}
+              onClick={() => actions.openSessionPicker?.()}
+            >
+              {trans.__('⌘K')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -2217,7 +2498,213 @@ function TerminalSidebarComponent({
         </div>
       )}
 
-      {/* Scrollable Arc Workspace Body */}
+      {/* Scrollable Workspace Body: Activity Mode vs Spaces View */}
+      {viewMode === 'activity' ? (
+        <div
+          className="jp-TerminalSidebar-body jp-TerminalSidebar-activityBody"
+          role="region"
+          aria-label={trans.__('Activity Mode')}
+        >
+          {(() => {
+            const nowMs = Date.now();
+            const q = searchQuery.trim().toLowerCase();
+            const allNames = model.getAllTerminalNames().filter(tName => {
+              if (!q) {
+                return true;
+              }
+              const info = actions.getAgentInfo?.(tName);
+              const hay = [
+                model.getDisplayTitle(tName),
+                tName,
+                info?.nodeName ?? '',
+                info?.cwd ?? '',
+                info?.summary ?? '',
+                info?.foregroundProcess ?? ''
+              ]
+                .join(' ')
+                .toLowerCase();
+              return hay.includes(q);
+            });
+
+            const waiting: string[] = [];
+            const working: string[] = [];
+            const done: string[] = [];
+            const idle: string[] = [];
+            for (const tName of allNames) {
+              const st = actions.getAgentInfo?.(tName)?.state ?? 'idle';
+              if (st === 'needs_attention' || st === 'error') {
+                waiting.push(tName);
+              } else if (st === 'running') {
+                working.push(tName);
+              } else if (st === 'done') {
+                done.push(tName);
+              } else {
+                idle.push(tName);
+              }
+            }
+
+            const renderActivityGroup = (
+              key: string,
+              heading: string,
+              names: string[],
+              tone: 'waiting' | 'working' | 'done' | 'idle'
+            ): React.ReactElement | null => {
+              if (names.length === 0) {
+                return null;
+              }
+              return (
+                <section
+                  key={key}
+                  className={`jp-TerminalSidebar-activitySection jp-mod-${tone}`}
+                >
+                  <div className="jp-TerminalSidebar-activityHeading">
+                    <span>{heading}</span>
+                    <span className="jp-TerminalSidebar-activityCount">
+                      {names.length}
+                    </span>
+                  </div>
+                  <div className="jp-TerminalSidebar-activityList">
+                    {names.map(tName => {
+                      const info = actions.getAgentInfo?.(tName);
+                      const prog = info?.programStatus;
+                      const status = actions.getStatus(tName);
+                      const title =
+                        prog?.title || model.getDisplayTitle(tName);
+                      const iconKind = resolveProgramIconKind({
+                        app: prog?.app,
+                        agentKind: info?.agentKind,
+                        foregroundProcess: info?.foregroundProcess,
+                        title
+                      });
+                      const groupObj = model.groups.find(g =>
+                        g.terminalNames.includes(tName)
+                      );
+                      const subLabel = [
+                        info?.nodeName || (info?.nodeId ? info.nodeId : null),
+                        groupObj?.name,
+                        info?.cwd ? info.cwd.split('/').pop() : null
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
+                      const pillText =
+                        prog?.msg ||
+                        info?.summary ||
+                        (tone === 'waiting'
+                          ? trans.__('Waiting for approval')
+                          : info?.foregroundProcess || null);
+                      const elapsed = formatElapsedShort(
+                        prog?.startedAt ?? info?.stateSince,
+                        nowMs
+                      );
+                      return (
+                        <div
+                          key={tName}
+                          role="button"
+                          tabIndex={0}
+                          className={[
+                            'jp-TerminalSidebar-activityCard',
+                            `jp-mod-${status}`,
+                            `jp-mod-tone-${tone}`
+                          ].join(' ')}
+                          onClick={event => {
+                            const split = event.altKey
+                              ? event.shiftKey
+                                ? 'split-bottom'
+                                : 'split-right'
+                              : undefined;
+                            actions.openTerminal(tName, split);
+                          }}
+                          onContextMenu={event =>
+                            openContextMenu(event, {
+                              kind: 'terminal',
+                              name: tName
+                            })
+                          }
+                          onKeyDown={event => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              actions.openTerminal(tName);
+                            }
+                          }}
+                        >
+                          <ProgramIconCapsule kind={iconKind} size="md" />
+                          <div className="jp-TerminalSidebar-activityContent">
+                            <div className="jp-TerminalSidebar-activityTopRow">
+                              <span className="jp-TerminalSidebar-activityTitle">
+                                {title}
+                              </span>
+                              <span className="jp-TerminalSidebar-activityRight">
+                                {tone === 'working' && (
+                                  <span
+                                    className="jp-TerminalSidebar-activityDots"
+                                    aria-hidden="true"
+                                  >
+                                    •••
+                                  </span>
+                                )}
+                                {elapsed && (
+                                  <span className="jp-TerminalSidebar-activityTime">
+                                    {elapsed}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            {subLabel && (
+                              <div className="jp-TerminalSidebar-activitySub">
+                                {subLabel}
+                              </div>
+                            )}
+                            {pillText && (
+                              <div className="jp-TerminalSidebar-activityPill">
+                                {pillText}
+                              </div>
+                            )}
+                            {prog?.progress !== undefined && (
+                              <div className="jp-TerminalSidebar-progressTrack">
+                                <div
+                                  className="jp-TerminalSidebar-progressFill"
+                                  style={{ width: `${prog.progress}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            };
+
+            if (allNames.length === 0) {
+              return (
+                <div className="jp-TerminalSidebar-empty">
+                  {trans.__('No running terminals')}
+                </div>
+              );
+            }
+
+            return (
+              <>
+                {renderActivityGroup(
+                  'waiting',
+                  trans.__('Waiting on you'),
+                  waiting,
+                  'waiting'
+                )}
+                {renderActivityGroup(
+                  'working',
+                  trans.__('Working'),
+                  working,
+                  'working'
+                )}
+                {renderActivityGroup('done', trans.__('Done'), done, 'done')}
+                {renderActivityGroup('idle', trans.__('Idle'), idle, 'idle')}
+              </>
+            );
+          })()}
+        </div>
+      ) : (
       <div className="jp-TerminalSidebar-body">
         {/* Pinned / Favorites Section */}
         {(visiblePinned.length > 0 || isDraggingTerminal) && (
@@ -2681,6 +3168,7 @@ function TerminalSidebarComponent({
           </section>
         )}
       </div>
+      )}
 
       {renderContextMenu()}
     </div>
@@ -2733,6 +3221,13 @@ export class TerminalSidebarWidget extends ReactWidget {
     this._newGroupRequest.emit(undefined);
   }
 
+  /**
+   * Toggle between Spaces View and Rex-style Activity Mode.
+   */
+  requestToggleActivityMode(): void {
+    this._toggleActivityRequest.emit(undefined);
+  }
+
   protected render(): React.ReactElement {
     return (
       <TerminalSidebarComponent
@@ -2741,6 +3236,7 @@ export class TerminalSidebarWidget extends ReactWidget {
         externalChanged={this._externalChanged}
         renameRequest={this._renameRequest}
         newGroupRequest={this._newGroupRequest}
+        toggleActivityRequest={this._toggleActivityRequest}
         trans={this._trans}
       />
     );
@@ -2752,4 +3248,5 @@ export class TerminalSidebarWidget extends ReactWidget {
   private _externalChanged = new Signal<this, void>(this);
   private _renameRequest = new Signal<this, string>(this);
   private _newGroupRequest = new Signal<this, void>(this);
+  private _toggleActivityRequest = new Signal<this, void>(this);
 }

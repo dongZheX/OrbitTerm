@@ -5,14 +5,45 @@ import { Dialog } from '@jupyterlab/apputils';
 import type { ServerConnection } from '@jupyterlab/services';
 import type { TranslationBundle } from '@jupyterlab/translation';
 import { Widget } from '@lumino/widgets';
-import type { IRemoteNodeInfo } from './agentapi';
+import type { INodeJoinInfo, IRemoteNodeInfo } from './agentapi';
 import {
   deleteRemoteNode,
   discoverRayNodes,
+  fetchNodeJoinInfo,
   fetchRemoteNodes,
   saveRemoteNode,
   testRemoteNode
 } from './agentapi';
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function buildClusterJoinCommand(
+  hubUrl: string,
+  token: string,
+  nodeId: string,
+  mode: 'bootstrap' | 'jlab'
+): string {
+  const cleanHub = hubUrl.trim().replace(/\/+$/, '');
+  const cleanId = nodeId.trim() || '$(hostname -s)';
+  const idArg =
+    cleanId === '$(hostname -s)'
+      ? '"$(hostname -s)"'
+      : shellSingleQuote(cleanId);
+  const hubArg = shellSingleQuote(cleanHub);
+  if (mode === 'jlab') {
+    const tokPart = token ? ` --token ${shellSingleQuote(token)}` : '';
+    return `jlab agent --hub ${hubArg}${tokPart} --id ${idArg}`;
+  }
+  const scriptUrl = shellSingleQuote(`${cleanHub}/lab/api/nodes/join-script`);
+  if (token) {
+    const authHdr = shellSingleQuote(`Authorization: token ${token}`);
+    const tokArg = shellSingleQuote(token);
+    return `curl -fsSL -H ${authHdr} ${scriptUrl} | bash -s -- --hub ${hubArg} --token ${tokArg} --id ${idArg}`;
+  }
+  return `curl -fsSL ${scriptUrl} | bash -s -- --hub ${hubArg} --id ${idArg}`;
+}
 
 export interface IRemoteMachinesCallbacks {
   onOpenRemoteTerminal: (node: IRemoteNodeInfo) => Promise<boolean>;
@@ -46,13 +77,176 @@ class RemoteMachinesDialogBody extends Widget {
     this._listContainer.textContent = trans.__('Loading remote machines…');
     this.node.appendChild(this._listContainer);
 
+    // Prominent One-Click Join Cluster box (copy & run on any remote machine)
+    const tunnelBox = document.createElement('div');
+    tunnelBox.className = 'jp-OrbitNodesDialog-tunnelBox';
+
+    const tunnelHeader = document.createElement('div');
+    tunnelHeader.className = 'jp-OrbitNodesDialog-tunnelHeader';
+    const tunnelLabel = document.createElement('div');
+    tunnelLabel.className = 'jp-OrbitAlertDialog-sectionTitle';
+    tunnelLabel.textContent = trans.__(
+      'One-Click Join Cluster (Run on Another Machine)'
+    );
+
+    const modeTabs = document.createElement('div');
+    modeTabs.className = 'jp-OrbitNodesDialog-modeTabs';
+    const bootstrapTab = document.createElement('button');
+    bootstrapTab.type = 'button';
+    bootstrapTab.className = 'jp-OrbitNodesDialog-modeTab jp-mod-active';
+    bootstrapTab.textContent = trans.__('Zero-Install (curl | bash)');
+    const jlabTab = document.createElement('button');
+    jlabTab.type = 'button';
+    jlabTab.className = 'jp-OrbitNodesDialog-modeTab';
+    jlabTab.textContent = trans.__('jlab agent');
+    modeTabs.appendChild(bootstrapTab);
+    modeTabs.appendChild(jlabTab);
+    tunnelHeader.appendChild(tunnelLabel);
+    tunnelHeader.appendChild(modeTabs);
+    tunnelBox.appendChild(tunnelHeader);
+
+    const joinFieldsRow = document.createElement('div');
+    joinFieldsRow.className = 'jp-OrbitNodesDialog-row';
+
+    const rawBaseUrl = (this._settings.baseUrl || '').replace(/\/+$/, '');
+    const fallbackHubOrigin = rawBaseUrl.startsWith('http')
+      ? rawBaseUrl
+      : typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${rawBaseUrl}`
+        : 'http://<hub-host>:8888';
+
+    const joinHubField = document.createElement('label');
+    joinHubField.className = 'jp-OrbitAlertDialog-field';
+    joinHubField.textContent = trans.__('Hub URL (reachable from remote):');
+    this._joinHubInput = document.createElement('input');
+    this._joinHubInput.type = 'url';
+    this._joinHubInput.value = fallbackHubOrigin;
+    joinHubField.appendChild(this._joinHubInput);
+
+    const joinIdField = document.createElement('label');
+    joinIdField.className = 'jp-OrbitAlertDialog-field';
+    joinIdField.textContent = trans.__('Node ID (auto hostname by default):');
+    this._joinIdInput = document.createElement('input');
+    this._joinIdInput.type = 'text';
+    this._joinIdInput.value = '$(hostname -s)';
+    this._joinIdInput.placeholder = trans.__('$(hostname -s)');
+    joinIdField.appendChild(this._joinIdInput);
+
+    joinFieldsRow.appendChild(joinHubField);
+    joinFieldsRow.appendChild(joinIdField);
+    tunnelBox.appendChild(joinFieldsRow);
+
+    const tunnelRow = document.createElement('div');
+    tunnelRow.className = 'jp-OrbitNodesDialog-tunnelRow';
+    this._joinCmdCode = document.createElement('code');
+    this._joinCmdCode.className = 'jp-OrbitNodesDialog-tunnelCmd';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn jp-mod-primary';
+    copyBtn.textContent = trans.__('Copy Command');
+    this._joinHintEl = document.createElement('div');
+    this._joinHintEl.className = 'jp-OrbitAlertDialog-status';
+    this._joinHintEl.textContent = trans.__(
+      'Paste on any Linux/macOS GPU server — connects back via Reverse WS Tunnel (no SSH or inbound port needed).'
+    );
+
+    const updateJoinCmd = (): void => {
+      const cmd = buildClusterJoinCommand(
+        this._joinHubInput.value || fallbackHubOrigin,
+        this._joinToken,
+        this._joinIdInput.value,
+        this._joinMode
+      );
+      this._joinCmdText = cmd;
+      this._joinCmdCode.textContent = cmd;
+    };
+
+    bootstrapTab.addEventListener('click', () => {
+      this._joinMode = 'bootstrap';
+      bootstrapTab.classList.add('jp-mod-active');
+      jlabTab.classList.remove('jp-mod-active');
+      updateJoinCmd();
+    });
+    jlabTab.addEventListener('click', () => {
+      this._joinMode = 'jlab';
+      jlabTab.classList.add('jp-mod-active');
+      bootstrapTab.classList.remove('jp-mod-active');
+      updateJoinCmd();
+    });
+    this._joinHubInput.addEventListener('input', updateJoinCmd);
+    this._joinIdInput.addEventListener('input', updateJoinCmd);
+
+    const markCopied = (): void => {
+      copyBtn.textContent = trans.__('Copied!');
+      this._joinHintEl.textContent = trans.__(
+        'Copied! Paste and run directly in a terminal on the remote machine.'
+      );
+      this._joinHintEl.className = 'jp-OrbitAlertDialog-status jp-mod-ok';
+      window.setTimeout(() => {
+        copyBtn.textContent = trans.__('Copy Command');
+      }, 1800);
+    };
+    copyBtn.addEventListener('click', () => {
+      const text = this._joinCmdText;
+      const fallbackCopy = (): void => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'true');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        ta.style.opacity = '0';
+        this.node.appendChild(ta);
+        ta.focus({ preventScroll: true });
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        try {
+          if (document.execCommand('copy')) {
+            markCopied();
+          } else {
+            this._joinHintEl.textContent = trans.__(
+              'Clipboard blocked — please select and copy the command above.'
+            );
+            this._joinHintEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+          }
+        } catch {
+          this._joinHintEl.textContent = trans.__(
+            'Clipboard blocked — please select and copy the command above.'
+          );
+          this._joinHintEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+        } finally {
+          ta.remove();
+        }
+      };
+      if (
+        typeof window !== 'undefined' &&
+        window.isSecureContext &&
+        navigator.clipboard?.writeText
+      ) {
+        void navigator.clipboard
+          .writeText(text)
+          .then(markCopied)
+          .catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    });
+
+    tunnelRow.appendChild(this._joinCmdCode);
+    tunnelRow.appendChild(copyBtn);
+    tunnelBox.appendChild(tunnelRow);
+    tunnelBox.appendChild(this._joinHintEl);
+    this.node.appendChild(tunnelBox);
+
+    updateJoinCmd();
+
     const divider = document.createElement('hr');
     divider.className = 'jp-OrbitAlertDialog-divider';
     this.node.appendChild(divider);
 
     const addTitle = document.createElement('div');
     addTitle.className = 'jp-OrbitAlertDialog-sectionTitle';
-    addTitle.textContent = trans.__('Add Remote Machine (HTTP/HTTPS)');
+    addTitle.textContent = trans.__('Or Add Existing Remote OrbitTerm (HTTP/HTTPS)');
     this.node.appendChild(addTitle);
 
     const gridRow = document.createElement('div');
@@ -148,83 +342,34 @@ class RemoteMachinesDialogBody extends Widget {
     this._rayResults.className = 'jp-OrbitNodesDialog-rayResults';
     this.node.appendChild(this._rayResults);
 
-    // Reverse Outbound WebSocket Tunnel helper for NAT / firewalled machines
-    const tunnelDivider = document.createElement('hr');
-    tunnelDivider.className = 'jp-OrbitAlertDialog-divider';
-    this.node.appendChild(tunnelDivider);
-
-    const tunnelBox = document.createElement('div');
-    tunnelBox.className = 'jp-OrbitNodesDialog-tunnelBox';
-    const tunnelLabel = document.createElement('div');
-    tunnelLabel.className = 'jp-OrbitAlertDialog-sectionTitle';
-    tunnelLabel.textContent = trans.__(
-      'Reverse Outbound WS Tunnel (NAT / No Inbound Port)'
-    );
-    const rawBaseUrl = (this._settings.baseUrl || '').replace(/\/+$/, '');
-    const hubOrigin = rawBaseUrl.startsWith('http')
-      ? rawBaseUrl
-      : typeof window !== 'undefined' && window.location?.origin
-        ? `${window.location.origin}${rawBaseUrl}`
-        : 'http://<hub-host>:8888';
-    const tunnelCmd = `jlab agent --hub ${hubOrigin} --token <hub-token> --id gpu02`;
-    const tunnelRow = document.createElement('div');
-    tunnelRow.className = 'jp-OrbitNodesDialog-tunnelRow';
-    const tunnelCode = document.createElement('code');
-    tunnelCode.className = 'jp-OrbitNodesDialog-tunnelCmd';
-    tunnelCode.textContent = tunnelCmd;
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
-    copyBtn.textContent = trans.__('Copy');
-    const markCopied = (): void => {
-      copyBtn.textContent = trans.__('Copied');
-      window.setTimeout(() => {
-        copyBtn.textContent = trans.__('Copy');
-      }, 1500);
-    };
-    copyBtn.addEventListener('click', () => {
-      const fallbackCopy = (): void => {
-        const ta = document.createElement('textarea');
-        ta.value = tunnelCmd;
-        ta.setAttribute('readonly', 'true');
-        ta.style.position = 'fixed';
-        ta.style.left = '-9999px';
-        ta.style.top = '0';
-        ta.style.opacity = '0';
-        this.node.appendChild(ta);
-        ta.focus({ preventScroll: true });
-        ta.select();
-        ta.setSelectionRange(0, tunnelCmd.length);
-        try {
-          if (document.execCommand('copy')) {
-            markCopied();
-          }
-        } catch {
-          // Ignore copy errors in restricted contexts.
-        } finally {
-          ta.remove();
-        }
-      };
-      if (
-        typeof window !== 'undefined' &&
-        window.isSecureContext &&
-        navigator.clipboard?.writeText
-      ) {
-        void navigator.clipboard
-          .writeText(tunnelCmd)
-          .then(markCopied)
-          .catch(fallbackCopy);
-      } else {
-        fallbackCopy();
-      }
-    });
-    tunnelRow.appendChild(tunnelCode);
-    tunnelRow.appendChild(copyBtn);
-    tunnelBox.appendChild(tunnelLabel);
-    tunnelBox.appendChild(tunnelRow);
-    this.node.appendChild(tunnelBox);
-
     void this._refreshList();
+    void this._loadJoinInfo(updateJoinCmd);
+  }
+
+  private async _loadJoinInfo(updateJoinCmd: () => void): Promise<void> {
+    try {
+      const info: INodeJoinInfo = await fetchNodeJoinInfo(this._settings);
+      if (info.recommendedHub) {
+        this._joinHubInput.value = info.recommendedHub;
+      }
+      this._joinToken = info.token || '';
+      updateJoinCmd();
+      if (info.loopbackOnly) {
+        this._joinHintEl.textContent = this._trans.__(
+          'Note: Hub is listening on localhost only (%1). Restart with --ip=0.0.0.0 so other machines can reach %2.',
+          info.bindIp || '127.0.0.1',
+          info.recommendedHub
+        );
+        this._joinHintEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+      } else if (info.isLoopback && info.lanIp) {
+        this._joinHintEl.textContent = this._trans.__(
+          'Auto-filled LAN address (%1) & Hub token — copy and run on any remote machine.',
+          info.lanIp
+        );
+      }
+    } catch {
+      // Keep fallback hub URL if join-info endpoint is unavailable.
+    }
   }
 
   private async _refreshList(): Promise<void> {
@@ -508,6 +653,13 @@ class RemoteMachinesDialogBody extends Widget {
   private _statusEl: HTMLSpanElement;
   private _rayInput: HTMLInputElement;
   private _rayResults: HTMLDivElement;
+  private _joinHubInput: HTMLInputElement;
+  private _joinIdInput: HTMLInputElement;
+  private _joinCmdCode: HTMLElement;
+  private _joinHintEl: HTMLDivElement;
+  private _joinToken = '';
+  private _joinMode: 'bootstrap' | 'jlab' = 'bootstrap';
+  private _joinCmdText = '';
 }
 
 /**

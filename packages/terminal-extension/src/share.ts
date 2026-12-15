@@ -31,19 +31,21 @@ function buildAgentPrompt(url: string, mode: 'rw' | 'ro'): string {
   if (mode === 'ro') {
     return [
       `You have VIEW-ONLY access to a shared OrbitTerm terminal (STAP v1): ${url}`,
+      `Read structured inner agent context (CWD, Git diff, transcript, screen — zero PTY writes): curl -s "${apiBase}/context"`,
       `Inspect state/process/cwd/git/output: curl -s "${apiBase}/status"`,
       `Read latest lines: curl -s "${apiBase}/read?lines=60"`,
       `Wait until idle/pattern: curl -s -X POST "${apiBase}/wait" -H "Content-Type: application/json" -d '{"until":"idle","idleSeconds":2.5,"timeout":30}'`,
-      `Or with jlab CLI: jlab guest status "${url}" | jlab guest wait "${url}" --idle 2.5`
+      `Or with jlab CLI: jlab guest context "${url}" | jlab guest wait "${url}" --idle 2.5`
     ].join('\n');
   }
   return [
     `You have INTERACTIVE access to a single shared OrbitTerm terminal (STAP v1): ${url}`,
-    `1. Inspect inner agent/shell state & output: curl -s "${apiBase}/status"`,
-    `2. Send prompt/command: curl -s -X POST "${apiBase}/input" -H "Content-Type: application/json" -d '{"text":"<prompt>","enter":true}'`,
-    `3. Send control keys (ctrl+c/esc/tab/shift+tab/up/down/enter): curl -s -X POST "${apiBase}/input" -H "Content-Type: application/json" -d '{"keys":["down","enter"]}'`,
-    `4. Wait for inner agent to finish/pause: curl -s -X POST "${apiBase}/wait" -H "Content-Type: application/json" -d '{"until":"idle","idleSeconds":2.5,"timeout":30,"requireChange":true}'`,
-    `5. Or with jlab CLI: jlab guest status/send/key/wait "${url}"`
+    `1. Read structured context (CWD, Git diff, transcript — read-only): curl -s "${apiBase}/context"`,
+    `2. Inspect inner agent/shell state & output: curl -s "${apiBase}/status"`,
+    `3. Send prompt/command (optional "targetMode":"shell" blocks interactive agents; "agent" requires one): curl -s -X POST "${apiBase}/input" -H "Content-Type: application/json" -d '{"text":"<prompt>","enter":true}'`,
+    `4. Send control keys (ctrl+c/esc/tab/shift+tab/up/down/enter): curl -s -X POST "${apiBase}/input" -H "Content-Type: application/json" -d '{"keys":["down","enter"]}'`,
+    `5. Wait for inner agent to finish/pause: curl -s -X POST "${apiBase}/wait" -H "Content-Type: application/json" -d '{"until":"idle","idleSeconds":2.5,"timeout":30}'`,
+    `6. Or with jlab CLI: jlab guest context/status/send/key/wait "${url}"`
   ].join('\n');
 }
 
@@ -222,7 +224,11 @@ class ShareTerminalDialogBody extends Widget {
     }
   }
 
-  private _showLatestUrl(url: string, mode: 'rw' | 'ro'): void {
+  private _showLatestUrl(
+    url: string,
+    mode: 'rw' | 'ro',
+    autoCopy = true
+  ): void {
     this._latestBox.style.display = 'flex';
     this._latestBox.textContent = '';
     const row = document.createElement('div');
@@ -272,7 +278,9 @@ class ShareTerminalDialogBody extends Widget {
         },
         () => {
           this._setStatus(
-            this._trans.__('Clipboard blocked by browser — please copy manually.'),
+            this._trans.__(
+              'Clipboard blocked by browser — please copy manually.'
+            ),
             true
           );
         }
@@ -282,8 +290,12 @@ class ShareTerminalDialogBody extends Widget {
     row.appendChild(copyBtn);
     row.appendChild(agentBtn);
     this._latestBox.appendChild(row);
-    // Select URL immediately and attempt auto-copy inside the dialog container.
-    copyTextInContainer(this.node, url, flashCopied);
+    if (autoCopy) {
+      copyTextInContainer(this.node, url, flashCopied, onCopyFail);
+    } else {
+      urlInput.focus();
+      urlInput.select();
+    }
   }
 
   private _renderList(shares: ITerminalShareInfo[]): void {
@@ -358,7 +370,7 @@ class ShareTerminalDialogBody extends Widget {
             }, 1400);
           },
           () => {
-            this._showLatestUrl(url, share.mode);
+            this._showLatestUrl(url, share.mode, false);
             this._setStatus(
               this._trans.__('Selected URL above — press ⌘C / Ctrl+C to copy.'),
               false
@@ -375,12 +387,24 @@ class ShareTerminalDialogBody extends Widget {
         'Copy ready-to-paste Agent Protocol (STAP v1) instructions for agy / Claude / Codex'
       );
       agentBtn.addEventListener('click', () => {
-        copyTextInContainer(this.node, buildAgentPrompt(url, share.mode), () => {
-          agentBtn.textContent = this._trans.__('Copied');
-          window.setTimeout(() => {
-            agentBtn.textContent = this._trans.__('Agent');
-          }, 1400);
-        });
+        copyTextInContainer(
+          this.node,
+          buildAgentPrompt(url, share.mode),
+          () => {
+            agentBtn.textContent = this._trans.__('Copied');
+            window.setTimeout(() => {
+              agentBtn.textContent = this._trans.__('Agent');
+            }, 1400);
+          },
+          () => {
+            this._setStatus(
+              this._trans.__(
+                'Clipboard blocked by browser — please copy manually.'
+              ),
+              true
+            );
+          }
+        );
       });
 
       const revokeBtn = document.createElement('button');

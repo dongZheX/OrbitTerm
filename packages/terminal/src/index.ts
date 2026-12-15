@@ -7,5 +7,6 @@
 
 export * from './agentstate';
 export * from './manager';
+export * from './osc7501';
 export * from './tokens';
 export * from './widget';

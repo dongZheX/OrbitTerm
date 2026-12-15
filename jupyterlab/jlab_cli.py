@@ -18,9 +18,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import datetime
+import ipaddress
 import json
 import os
+import re
+import shlex
 import socket
 import sys
 import urllib.error
@@ -28,6 +32,20 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+_SHARE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+class _GuestNoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block HTTP 3xx redirects in `jlab guest` to prevent SSRF to internal metadata services."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"Redirect blocked ({code} -> {newurl})", headers, fp
+        )
+
+
+_GUEST_OPENER = urllib.request.build_opener(_GuestNoRedirectHandler())
 
 
 def _discover_server() -> tuple[str, str]:
@@ -413,11 +431,101 @@ async def _run_via_ws(
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    command = " ".join(args.cmd).strip()
+    raw_cmd = list(args.cmd)
+    if raw_cmd and raw_cmd[0] == "--":
+        raw_cmd = raw_cmd[1:]
+    if not raw_cmd:
+        print("Error: command is required.", file=sys.stderr)
+        return 1
+    command = raw_cmd[0].strip() if len(raw_cmd) == 1 else shlex.join(raw_cmd)
     if not command:
         print("Error: command is required.", file=sys.stderr)
         return 1
     node = args.node or "local"
+
+    # Rex-style labeled/split live pane execution: spawns a visible terminal pane,
+    # emits OSC 7501 status + OrbitBus exit code so `jlab wait <label>` returns exact $?
+    label = (getattr(args, "label", None) or "").strip()
+    split = (getattr(args, "split", None) or "").strip().lower()
+    if label or split:
+        if node and node != "local":
+            payload: dict[str, Any] = {"cwd": args.cwd} if args.cwd else {}
+            created = _api_request(
+                "POST",
+                f"/lab/api/nodes/{urllib.parse.quote(node, safe='')}/terminals",
+                payload,
+            )
+            term_name = str(created.get("name") or "")
+        else:
+            payload = {"cwd": args.cwd} if args.cwd else {}
+            created = _api_request("POST", "/api/terminals", payload)
+            term_name = str(created.get("name") or "")
+        if not term_name:
+            print("Error: failed to create terminal pane.", file=sys.stderr)
+            return 1
+        effective_label = re.sub(r"[^A-Za-z0-9_.:@-]+", "_", label or term_name).strip("_") or term_name
+        _api_request(
+            "PUT",
+            "/lab/api/bus/roles",
+            {"terminal": term_name, "role": "exec", "alias": effective_label},
+        )
+        # Clear any previous exit record and mark this label as an active labeled run
+        try:
+            _api_request("DELETE", f"/lab/api/bus/kv/{urllib.parse.quote(f'_run_exit:{effective_label}', safe='')}")
+        except Exception:
+            pass
+        try:
+            _api_request(
+                "PUT",
+                "/lab/api/bus/kv",
+                {
+                    "key": f"_run_active:{effective_label}",
+                    "value": {"terminal": term_name, "startedAt": time.time()},
+                },
+            )
+        except Exception:
+            pass
+        if split in ("below", "right", "tab"):
+            split_mode = "split-bottom" if split == "below" else ("split-right" if split == "right" else "tab")
+            try:
+                _api_request(
+                    "POST",
+                    "/lab/api/ui-action",
+                    {
+                        "type": "open_terminal",
+                        "terminal": term_name,
+                        "splitMode": split_mode,
+                        "title": effective_label,
+                    },
+                )
+            except Exception:
+                pass
+        base_url, token = _discover_server()
+        lbl_b64 = base64.b64encode(effective_label.encode("utf-8")).decode("ascii")
+        # Wrap command to emit OSC 7501 working -> done/error and push exit code back to Hub
+        auth_part = f"-H {shlex.quote('Authorization: token ' + token)} " if token else ""
+        kv_url = shlex.quote(f"{base_url}/lab/api/bus/kv")
+        ev_url = shlex.quote(f"{base_url}/lab/api/bus/events")
+        kv_key = f"_run_exit:{effective_label}"
+        ev_type = f"run.done.{effective_label}"
+        wrapped = (
+            f"printf '\\033]7501;state=working:title={lbl_b64}\\033\\\\'; "
+            f"( {command} ); __jlab_ec=$?; "
+            f"if [ $__jlab_ec -eq 0 ]; then "
+            f"printf '\\033]7501;state=done:title={lbl_b64}\\033\\\\'; "
+            f"else printf '\\033]7501;state=error:title={lbl_b64}\\033\\\\'; fi; "
+            f"curl -fsS -X PUT {auth_part}-H 'Content-Type: application/json' "
+            f"-d \"{{\\\"key\\\":\\\"{kv_key}\\\",\\\"value\\\":{{\\\"terminal\\\":\\\"{term_name}\\\",\\\"exitCode\\\":$__jlab_ec}}}}\" {kv_url} >/dev/null 2>&1 || true; "
+            f"curl -fsS -X POST {auth_part}-H 'Content-Type: application/json' "
+            f"-d \"{{\\\"type\\\":\\\"{ev_type}\\\",\\\"source\\\":\\\"{term_name}\\\",\\\"data\\\":{{\\\"terminal\\\":\\\"{term_name}\\\",\\\"exitCode\\\":$__jlab_ec}}}}\" {ev_url} >/dev/null 2>&1 || true"
+        )
+        _api_request(
+            "POST",
+            f"/lab/api/terminal-send/{urllib.parse.quote(term_name, safe='')}",
+            {"text": wrapped, "enter": True},
+        )
+        print(f"{term_name} (label={effective_label})")
+        return 0
 
     if not getattr(args, "http", False):
         try:
@@ -590,8 +698,12 @@ async def _run_reverse_agent(
                     cwd = str(params.get("cwd") or "").strip() or os.getcwd()
                     env = {
                         "PROMPT_EOL_MARK": "",
-                        "JLAB_TERMINAL_NAME": sid,
+                        "JLAB_SERVER_URL": hub_url.strip().rstrip("/"),
+                        "JLAB_NODE_ID": node_id,
+                        "JLAB_TERMINAL_NAME": f"n__{node_id}__{sid}",
                     }
+                    if token:
+                        env["JLAB_TOKEN"] = token
                     await asyncio.to_thread(
                         daemon.create_session,
                         sid,
@@ -611,9 +723,31 @@ async def _run_reverse_agent(
                 name = str(params.get("name") or "")
                 text = str(params.get("text") or "")
                 enter = bool(params.get("enter", True))
-                payload = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
+                target_mode = str(params.get("targetMode") or "auto").strip().lower()
                 if daemon is None or not daemon.is_running:
                     raise RuntimeError("Rust PTY daemon unavailable on agent")
+                if target_mode != "auto":
+                    sessions = await asyncio.to_thread(daemon.list_sessions)
+                    sess_match = next((s for s in sessions if str(s.get("id") or "") == name), None)
+                    pid = sess_match.get("pid") if isinstance(sess_match, dict) else None
+                    snap = await asyncio.to_thread(
+                        _collect_terminals_snapshot,
+                        store,
+                        [(name, RustPtyHandle(name, pid if isinstance(pid, int) else None))],
+                        False,
+                    )
+                    telem = snap.get(name) or {}
+                    ak = telem.get("agentKind")
+                    if target_mode == "shell" and ak:
+                        raise PermissionError(
+                            f"Foreground Guard blocked shell write: terminal '{name}' is running "
+                            f"interactive agent '{ak}'. Use --to-agent or spawn a sibling shell."
+                        )
+                    if target_mode == "agent" and not ak:
+                        raise PermissionError(
+                            f"Foreground Guard blocked agent write: terminal '{name}' is not running an agent."
+                        )
+                payload = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
                 pty_ws = await websocket_connect(daemon.ws_request(name))
                 try:
                     _set_ws_nodelay(pty_ws)
@@ -621,6 +755,81 @@ async def _run_reverse_agent(
                 finally:
                     pty_ws.close()
                 result = {"ok": True, "terminal": name}
+            elif method == "terminal_context":
+                from jupyterlab.handlers.standalone_agent import (
+                    _collect_git_summary,
+                    _extract_agent_transcript_turns,
+                )
+
+                name = str(params.get("name") or "")
+                max_turns = max(1, min(30, int(params.get("turns", 8))))
+                max_lines = max(10, min(300, int(params.get("lines", 50))))
+                if daemon is None or not daemon.is_running:
+                    raise RuntimeError("Rust PTY daemon unavailable on agent")
+                sessions = await asyncio.to_thread(daemon.list_sessions)
+                sess_match = next((s for s in sessions if str(s.get("id") or "") == name), None)
+                if sess_match is None:
+                    raise FileNotFoundError(f"Terminal not found: {name}")
+                pid = sess_match.get("pid")
+                snap = await asyncio.to_thread(
+                    _collect_terminals_snapshot,
+                    store,
+                    [(name, RustPtyHandle(name, pid if isinstance(pid, int) else None))],
+                    True,
+                )
+                telem = snap.get(name) or {}
+                cwd = telem.get("cwd") if isinstance(telem.get("cwd"), str) else None
+                ak = telem.get("agentKind") if isinstance(telem.get("agentKind"), str) else None
+                git = await asyncio.to_thread(_collect_git_summary, cwd) if cwd else telem.get("git")
+                transcript = await asyncio.to_thread(
+                    _extract_agent_transcript_turns, ak, cwd, max_turns
+                )
+                raw = await asyncio.to_thread(daemon.get_history, name, 65536, True)
+                tail_lines = [ln for ln in str(raw or "").splitlines() if ln.strip()][-max_lines:]
+                result = {
+                    "ok": True,
+                    "terminal": name,
+                    "readOnly": True,
+                    "cwd": cwd,
+                    "foregroundProcess": telem.get("foregroundProcess"),
+                    "hasActiveChild": bool(telem.get("hasActiveChild")),
+                    "agentKind": ak,
+                    "isInteractiveAgent": bool(ak),
+                    "git": git,
+                    "agentContext": transcript,
+                    "tailLines": tail_lines,
+                    "recentOutput": "\n".join(tail_lines),
+                }
+            elif method == "upload_file":
+                from jupyterlab.handlers.rex_features_handler import save_local_upload
+
+                term_name = str(params.get("terminal") or "")
+                fname = str(params.get("filename") or "upload.bin")
+                raw_bytes = base64.b64decode(str(params.get("contentB64") or ""))
+                pref_dir = None
+                if daemon is not None and daemon.is_running and term_name:
+                    sessions = await asyncio.to_thread(daemon.list_sessions)
+                    sm = next((s for s in sessions if str(s.get("id") or "") == term_name), None)
+                    pid = sm.get("pid") if isinstance(sm, dict) else None
+                    if isinstance(pid, int):
+                        snap = await asyncio.to_thread(
+                            _collect_terminals_snapshot, store, [(term_name, RustPtyHandle(term_name, pid))], False
+                        )
+                        c = (snap.get(term_name) or {}).get("cwd")
+                        if isinstance(c, str):
+                            pref_dir = c
+                result = await asyncio.to_thread(save_local_upload, fname, raw_bytes, pref_dir)
+            elif method == "http_proxy":
+                from jupyterlab.handlers.rex_features_handler import proxy_local_http_sync
+
+                port_i = int(params.get("port") or 0)
+                m_http = str(params.get("method") or "GET")
+                p_http = str(params.get("path") or "/")
+                hdrs_in = params.get("headers") if isinstance(params.get("headers"), dict) else {}
+                body_b = base64.b64decode(str(params.get("bodyB64") or "")) if params.get("bodyB64") else None
+                result = await asyncio.to_thread(
+                    proxy_local_http_sync, port_i, m_http, p_http, hdrs_in, body_b
+                )
             elif method == "terminal_history":
                 name = str(params.get("name") or "")
                 plain = bool(params.get("plain", True))
@@ -987,8 +1196,18 @@ def _cmd_terms(args: argparse.Namespace) -> int:
 
 
 def _cmd_new_term(args: argparse.Namespace) -> int:
+    if getattr(args, "sibling_of", None):
+        source = _resolve_target_term_name(args.sibling_of, args.node if args.node != "local" else None)
+        payload: dict[str, Any] = {"source": source, "role": "exec"}
+        if getattr(args, "alias", None):
+            payload["alias"] = args.alias
+        if getattr(args, "cmd", None):
+            payload["command"] = args.cmd
+        res = _api_request("POST", "/lab/api/terminals/sibling", payload)
+        print(res.get("terminal", ""))
+        return 0
     if args.node and args.node != "local":
-        payload: dict[str, Any] = {}
+        payload = {}
         if args.cwd:
             payload["cwd"] = args.cwd
         res = _api_request(
@@ -1007,12 +1226,447 @@ def _cmd_new_term(args: argparse.Namespace) -> int:
 def _cmd_send(args: argparse.Namespace) -> int:
     term = _resolve_target_term_name(args.term, args.node)
     text = " ".join(args.text)
+    target_mode = "agent" if getattr(args, "to_agent", False) else str(getattr(args, "guard", "auto") or "auto")
     _api_request(
         "POST",
         f"/lab/api/terminal-send/{urllib.parse.quote(term, safe='')}",
-        {"text": text, "enter": not args.no_enter},
+        {"text": text, "enter": not args.no_enter, "targetMode": target_mode},
     )
-    print(f"Sent to {term}")
+    print(f"Sent to {term} (targetMode={target_mode})")
+    return 0
+
+
+def _print_context_human(ctx: dict[str, Any]) -> None:
+    print(
+        f"terminal={ctx.get('terminal')}  node={ctx.get('nodeId', 'local')}  "
+        f"role={ctx.get('role', 'shell')}  agent={ctx.get('agentKind') or '-'}  "
+        f"fg={ctx.get('foregroundProcess') or '-'}  readOnly={ctx.get('readOnly', True)}"
+    )
+    if ctx.get("cwd"):
+        print(f"cwd={ctx['cwd']}")
+    git = ctx.get("git")
+    if isinstance(git, dict) and git.get("branch"):
+        dirty_tag = "dirty" if git.get("dirty") else "clean"
+        print(f"git={git['branch']} ({dirty_tag})")
+        if git.get("diffStat"):
+            print(f"--- git diff --stat ---\n{git['diffStat']}")
+    ac = ctx.get("agentContext")
+    if isinstance(ac, dict) and ac.get("turns"):
+        print(f"--- agent context ({ac.get('agentKind')}, {len(ac['turns'])} recent turns) ---")
+        for t in ac["turns"]:
+            role = str(t.get("role") or "?").upper()
+            txt = str(t.get("text") or "").replace("\n", "\n  ")
+            print(f"[{role}] {txt}")
+    recent = str(ctx.get("recentOutput") or "").strip()
+    if recent:
+        print(f"--- recent screen output ---\n{recent}")
+
+
+def _cmd_context(args: argparse.Namespace) -> int:
+    term = _resolve_target_term_name(args.term, args.node)
+    res = _api_request(
+        "GET",
+        f"/lab/api/terminal-context/{urllib.parse.quote(term, safe='')}?turns={args.turns}&lines={args.lines}",
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    _print_context_human(res)
+    return 0
+
+
+def _cmd_sibling(args: argparse.Namespace) -> int:
+    source = _resolve_target_term_name(args.source, args.node)
+    cmd = " ".join(args.command).strip()
+    payload: dict[str, Any] = {
+        "source": source,
+        "command": cmd,
+        "enter": not args.no_enter,
+        "role": "exec",
+    }
+    if args.alias:
+        payload["alias"] = args.alias
+    res = _api_request("POST", "/lab/api/terminals/sibling", payload)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    print(
+        f"Created clean sibling shell '{res.get('terminal')}' on {res.get('nodeId')} "
+        f"(cwd={res.get('cwd') or '-'}, linked to {source})"
+    )
+    if res.get("commandDispatched"):
+        print(f"Dispatched command: {cmd}")
+    return 0
+
+
+def _cmd_msg(args: argparse.Namespace) -> int:
+    action = args.msg_action
+    if action == "send":
+        data = json.loads(args.json_data) if args.json_data else None
+        sender = args.sender or os.environ.get("JLAB_TERMINAL_NAME") or socket.gethostname()
+        res = _api_request(
+            "POST",
+            "/lab/api/bus/messages",
+            {
+                "to": args.to,
+                "from": sender,
+                "topic": args.topic,
+                "text": " ".join(args.text),
+                "data": data,
+            },
+        )
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            msg = res.get("message") or {}
+            print(f"Sent message #{msg.get('id')} -> {msg.get('to')} (topic={msg.get('topic')})")
+        return 0
+
+    params = {"since": str(args.since), "limit": str(args.limit), "wait": str(args.wait)}
+    to = args.to or os.environ.get("JLAB_TERMINAL_NAME")
+    if to and to != "*":
+        params["to"] = to
+    if args.topic:
+        params["topic"] = args.topic
+    q = urllib.parse.urlencode(params)
+    res = _api_request("GET", f"/lab/api/bus/messages?{q}", timeout=max(15.0, float(args.wait) + 10.0))
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    msgs = res.get("messages") or []
+    if not msgs:
+        print(f"No messages (latestId={res.get('latestId', 0)}).")
+        return 0
+    for m in msgs:
+        extra = f" data={json.dumps(m['data'], ensure_ascii=False)}" if m.get("data") is not None else ""
+        print(f"#{m['id']} [{m['topic']}] {m['from']} -> {m['to']}: {m.get('text', '')}{extra}")
+    return 0
+
+
+def _cmd_emit(args: argparse.Namespace) -> int:
+    data = json.loads(args.data) if args.data else None
+    source = args.source or os.environ.get("JLAB_TERMINAL_NAME") or socket.gethostname()
+    res = _api_request(
+        "POST",
+        "/lab/api/bus/events",
+        {"type": args.event_type, "source": source, "data": data},
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        ev = res.get("event") or {}
+        print(f"Emitted event #{ev.get('id')} '{ev.get('type')}' from {ev.get('source')}")
+    return 0
+
+
+def _cmd_wait_event(args: argparse.Namespace) -> int:
+    params = {"since": str(args.since), "wait": str(args.wait), "limit": str(args.limit)}
+    if args.pattern:
+        params["pattern"] = args.pattern
+    q = urllib.parse.urlencode(params)
+    res = _api_request("GET", f"/lab/api/bus/events?{q}", timeout=max(15.0, float(args.wait) + 10.0))
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    events = res.get("events") or []
+    if not events:
+        print(f"Timed out waiting for event (latestId={res.get('latestId', 0)}).")
+        return 1
+    for ev in events:
+        extra = f" {json.dumps(ev['data'], ensure_ascii=False)}" if ev.get("data") is not None else ""
+        print(f"#{ev['id']} {ev['type']} (from {ev['source']}){extra}")
+    return 0
+
+
+def _cmd_ctx(args: argparse.Namespace) -> int:
+    action = args.ctx_action
+    if action == "set":
+        val: Any = json.loads(args.value) if args.as_json else args.value
+        by = args.by or os.environ.get("JLAB_TERMINAL_NAME") or socket.gethostname()
+        res = _api_request(
+            "PUT",
+            "/lab/api/bus/kv",
+            {"key": args.key, "value": val, "updatedBy": by, "ttl": args.ttl},
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else f"Set {args.key}")
+        return 0
+    if action == "get":
+        res = _api_request("GET", f"/lab/api/bus/kv/{urllib.parse.quote(args.key, safe='')}")
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            val = (res.get("item") or {}).get("value")
+            print(val if isinstance(val, str) else json.dumps(val, ensure_ascii=False))
+        return 0
+    if action == "del":
+        _api_request("DELETE", f"/lab/api/bus/kv/{urllib.parse.quote(args.key, safe='')}")
+        print(f"Deleted {args.key}")
+        return 0
+    q = f"?prefix={urllib.parse.quote(args.prefix, safe='')}" if args.prefix else ""
+    res = _api_request("GET", f"/lab/api/bus/kv{q}")
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    items = res.get("items") or []
+    if not items:
+        print("Blackboard is empty.")
+        return 0
+    for it in items:
+        val = it.get("value")
+        val_s = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)
+        print(f"{it['key']:<28} = {val_s[:100]}  (by {it.get('updatedBy', '-')})")
+    return 0
+
+
+def _cmd_role(args: argparse.Namespace) -> int:
+    if not args.term:
+        res = _api_request("GET", "/lab/api/bus/roles")
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        for r in res.get("roles") or []:
+            print(
+                f"{r.get('terminal', ''):<24} role={r.get('role', '-'):<10} "
+                f"alias={r.get('alias') or '-':<20} parent={r.get('parentTerminal') or '-'}"
+            )
+        return 0
+    term = _resolve_target_term_name(args.term, args.node)
+    payload: dict[str, Any] = {"terminal": term}
+    if args.role is not None:
+        payload["role"] = args.role
+    if args.alias is not None:
+        payload["alias"] = args.alias
+    res = _api_request("PUT", "/lab/api/bus/roles", payload)
+    print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else f"Updated role for {term}")
+    return 0
+
+
+def _cmd_join_cmd(args: argparse.Namespace) -> int:
+    res = _api_request("GET", "/lab/api/nodes/join-info")
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    print(res.get("jlabCmd") if args.jlab else res.get("bootstrapCmd"))
+    return 0
+
+
+def _cmd_wait(args: argparse.Namespace) -> int:
+    target = args.target.strip()
+    res = _api_request(
+        "POST",
+        f"/lab/api/terminal-wait/{urllib.parse.quote(target, safe='')}",
+        {"timeout": float(args.timeout), "labeledOnly": bool(args.labeled_only)},
+        timeout=float(args.timeout) + 15.0,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    return int(res.get("exitCode", 0 if res.get("ok") else 1))
+
+
+def _cmd_events(args: argparse.Namespace) -> int:
+    """Stream real-time terminal status, process, and UI events over `/lab/api/agent-events`."""
+    base_url, token = _discover_server()
+    url = f"{base_url}/lab/api/agent-events"
+    headers = {"Accept": "text/event-stream"}
+    if token:
+        headers["Authorization"] = f"token {token}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    prev_state: dict[str, dict[str, Any]] = {}
+    emitted = 0
+    limit = int(args.limit or 0)
+
+    def _emit_line(kind: str, term: str, payload: dict[str, Any]) -> bool:
+        nonlocal emitted
+        now_s = datetime.datetime.now().strftime("%H:%M:%S")
+        if args.json:
+            print(json.dumps({"time": now_s, "event": kind, "terminal": term, "data": payload}, ensure_ascii=False), flush=True)
+        else:
+            print(f"{now_s}  {term:<16} {kind:<32} {json.dumps(payload, ensure_ascii=False)}", flush=True)
+        emitted += 1
+        return limit > 0 and emitted >= limit
+
+    with urllib.request.urlopen(req, timeout=None) as resp:
+        cur_event = "message"
+        data_lines: list[str] = []
+        for raw_b in resp:
+            line = raw_b.decode("utf-8", errors="replace").rstrip("\r\n")
+            if line == "":
+                if data_lines:
+                    raw_data = "\n".join(data_lines)
+                    try:
+                        parsed = json.loads(raw_data)
+                    except Exception:
+                        parsed = {}
+                    if cur_event == "telemetry" and isinstance(parsed, dict):
+                        terms = parsed.get("terminals") or {}
+                        for tname, info in sorted(terms.items()):
+                            if not isinstance(info, dict):
+                                continue
+                            prev = prev_state.get(tname)
+                            hook = info.get("hook") or {}
+                            sig = {
+                                "state": hook.get("state") or ("running" if info.get("hasActiveChild") else "idle"),
+                                "summary": hook.get("summary"),
+                                "fg": info.get("foregroundProcess"),
+                                "cwd": info.get("cwd"),
+                            }
+                            if prev is None:
+                                prev_state[tname] = sig
+                                if args.initial and _emit_line("terminal.snapshot", tname, sig):
+                                    return 0
+                                continue
+                            if sig["state"] != prev.get("state") or sig["summary"] != prev.get("summary"):
+                                if _emit_line("terminal.program_status_changed", tname, {"state": sig["state"], "summary": sig["summary"]}):
+                                    return 0
+                            if sig["fg"] != prev.get("fg"):
+                                if _emit_line("terminal.process_changed", tname, {"foregroundProcess": sig["fg"]}):
+                                    return 0
+                            if sig["cwd"] != prev.get("cwd"):
+                                if _emit_line("terminal.cwd_changed", tname, {"cwd": sig["cwd"]}):
+                                    return 0
+                            prev_state[tname] = sig
+                    elif cur_event == "ui_action" and isinstance(parsed, dict):
+                        if _emit_line("ui.action", str(parsed.get("terminal") or "-"), parsed):
+                            return 0
+                cur_event = "message"
+                data_lines = []
+            elif line.startswith("event:"):
+                cur_event = line[6:].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].lstrip())
+    return 0
+
+
+def _cmd_restore(args: argparse.Namespace) -> int:
+    if args.capture:
+        res = _api_request("PUT", "/lab/api/session-restore", {"action": "capture"})
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"Captured {len(res.get('sessions') or [])} live session(s) to snapshot.")
+        return 0
+    if args.list:
+        res = _api_request("GET", "/lab/api/session-restore")
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        sessions = res.get("sessions") or []
+        if not sessions:
+            print("No saved sessions in snapshot.")
+            return 0
+        for s in sessions:
+            print(
+                f"{str(s.get('name') or ''):<10} cwd={str(s.get('cwd') or '-'):<36} "
+                f"agent={str(s.get('agentKind') or '-'):<8} resume={s.get('resumeCmd') or '-'}"
+            )
+        return 0
+    res = _api_request(
+        "POST",
+        "/lab/api/session-restore",
+        {"runResume": bool(args.run_resume)},
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        items = res.get("restored") or []
+        print(f"Restored {len(items)} session(s).")
+        for it in items:
+            print(f"  {it.get('previousName')} -> {it.get('terminal')} (cwd={it.get('cwd') or '-'}, resumed={it.get('resumedCmd') or '-'})")
+    return 0
+
+
+def _cmd_upload(args: argparse.Namespace) -> int:
+    fpath = Path(args.file).expanduser()
+    if not fpath.is_file():
+        print(f"Error: file not found: {fpath}", file=sys.stderr)
+        return 1
+    term = _resolve_target_term_name(args.term, args.node)
+    base_url, token = _discover_server()
+    url = (
+        f"{base_url}/lab/api/terminal-upload/{urllib.parse.quote(term, safe='')}?"
+        f"filename={urllib.parse.quote(fpath.name, safe='')}"
+    )
+    headers = {"Content-Type": "application/octet-stream"}
+    if token:
+        headers["Authorization"] = f"token {token}"
+    req = urllib.request.Request(url, data=fpath.read_bytes(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=30.0) as resp:
+        res = json.loads(resp.read().decode("utf-8", errors="replace"))
+    remote_path = str(res.get("path") or "")
+    if args.paste and remote_path:
+        _api_request(
+            "POST",
+            f"/lab/api/terminal-send/{urllib.parse.quote(term, safe='')}",
+            {"text": shlex.quote(remote_path) + " ", "enter": False},
+        )
+    print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else remote_path)
+    return 0
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    """Stdio JSON-RPC 2.0 bridge forwarding MCP requests to OrbitTerm Hub `/lab/api/mcp`."""
+    override_url = (args.url or "").strip().rstrip("/")
+    override_token = (args.token or "").strip()
+
+    def _resolve_hub() -> tuple[str, str]:
+        if override_url:
+            return override_url, override_token or os.environ.get("JLAB_TOKEN", "").strip()
+        return _discover_server()
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception as err:
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {err}"},
+            }
+            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+
+        req_id = msg.get("id") if isinstance(msg, dict) else None
+        is_notification = isinstance(msg, dict) and (
+            "id" not in msg or (req_id is None and str(msg.get("method") or "").startswith("notifications/"))
+        )
+        try:
+            base_url, token = _resolve_hub()
+            url = f"{base_url}/lab/api/mcp"
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            if token:
+                headers["Authorization"] = f"token {token}"
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(msg, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=130.0) as resp:
+                status = getattr(resp, "status", 200)
+                body = resp.read().decode("utf-8", errors="replace").strip()
+                if status == 202 or is_notification or not body:
+                    continue
+                # Ensure compact single-line NDJSON output for stdio MCP transport
+                parsed_resp = json.loads(body)
+                sys.stdout.write(json.dumps(parsed_resp, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+        except Exception as err:
+            if is_notification:
+                continue
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32000, "message": f"OrbitTerm Hub MCP error: {err}"},
+            }
+            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
     return 0
 
 
@@ -1086,15 +1740,30 @@ def _parse_share_url(share_url: str) -> tuple[str, str]:
     parsed = urllib.parse.urlparse(clean)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("Share URL must start with http:// or https://")
+    if parsed.username or parsed.password:
+        raise ValueError("Share URL must not embed credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("Share URL must not include query parameters or fragments")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("Share URL must include a valid hostname")
+    try:
+        if ipaddress.ip_address(host).is_link_local:
+            raise ValueError("Link-local metadata addresses are not allowed")
+    except ValueError as err:
+        if "Link-local" in str(err):
+            raise
+    if ".." in parsed.path.split("/"):
+        raise ValueError("Share URL must not contain '..' path traversal segments")
     marker = "/lab/share/t/"
     idx = parsed.path.find(marker)
     if idx < 0:
         raise ValueError("Invalid OrbitTerm share URL (expected /lab/share/t/<token>)")
     prefix = parsed.path[:idx].rstrip("/")
     token = parsed.path[idx + len(marker) :].split("/", 1)[0].strip()
-    if not token:
-        raise ValueError("Missing share token in URL")
-    api_base = f"{parsed.scheme}://{parsed.netloc}{prefix}/lab/share/api/{urllib.parse.quote(token, safe='')}"
+    if not _SHARE_TOKEN_RE.match(token):
+        raise ValueError("Invalid share token format in URL")
+    api_base = f"{parsed.scheme}://{parsed.netloc}{prefix}/lab/share/api/{token}"
     return api_base, token
 
 
@@ -1115,7 +1784,7 @@ def _share_api_request(
         data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _GUEST_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as err:
@@ -1152,6 +1821,19 @@ def _cmd_guest(args: argparse.Namespace) -> int:
             print(out)
         return 0
 
+    if sub_cmd == "context":
+        data = _share_api_request(
+            share_url,
+            "context",
+            "GET",
+            query=f"?turns={args.turns}&lines={args.lines}",
+        )
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        _print_context_human(data)
+        return 0
+
     if sub_cmd == "read":
         data = _share_api_request(
             share_url,
@@ -1167,6 +1849,13 @@ def _cmd_guest(args: argparse.Namespace) -> int:
 
     if sub_cmd == "send":
         text = " ".join(args.text)
+        since_digest = ""
+        if args.wait_idle is not None:
+            try:
+                pre = _share_api_request(share_url, "status", "GET", query="?lines=60")
+                since_digest = str(pre.get("digest") or "")
+            except Exception:
+                since_digest = ""
         data = _share_api_request(
             share_url,
             "input",
@@ -1178,23 +1867,26 @@ def _cmd_guest(args: argparse.Namespace) -> int:
             },
         )
         if args.wait_idle is not None:
+            wait_body: dict[str, Any] = {
+                "until": "idle",
+                "idleSeconds": float(args.wait_idle),
+                "timeout": float(args.timeout),
+                "requireChange": True,
+            }
+            if since_digest:
+                wait_body["sinceDigest"] = since_digest
             wait_res = _share_api_request(
                 share_url,
                 "wait",
                 "POST",
-                {
-                    "until": "idle",
-                    "idleSeconds": float(args.wait_idle),
-                    "timeout": float(args.timeout),
-                    "requireChange": True,
-                },
+                wait_body,
                 timeout=float(args.timeout) + 10.0,
             )
             if args.json:
                 print(json.dumps(wait_res, ensure_ascii=False, indent=2))
             else:
                 print(str(wait_res.get("recentOutput") or ""))
-            return 0
+            return 0 if wait_res.get("matched") else 124
         print(json.dumps(data) if args.json else "Sent.")
         return 0
 
@@ -1299,14 +1991,52 @@ def main(argv: list[str] | None = None) -> int:
     p_nodes.set_defaults(func=_cmd_nodes)
 
     p_run = sub.add_parser(
-        "run", help="Stream a shell command on a local or remote machine over WebSocket (HTTP fallback)"
+        "run", help="Stream a shell command on a local or remote machine (or spawn a labeled split pane with --label/--split)"
     )
     p_run.add_argument("--node", "-n", default="local", help="Target node ID (default: local)")
     p_run.add_argument("--cwd", default=None, help="Working directory on target machine")
+    p_run.add_argument("--label", default=None, help="Spawn a live labeled terminal pane (waitable via `jlab wait <label>`)")
+    p_run.add_argument("--split", choices=("below", "right", "tab"), default=None, help="Open the live pane split below/right/tab in OrbitTerm UI")
     p_run.add_argument("--timeout", type=float, default=60.0, help="Command timeout in seconds")
     p_run.add_argument("--http", action="store_true", help="Force HTTP instead of WebSocket streaming")
     p_run.add_argument("cmd", nargs=argparse.REMAINDER, help="Shell command to run")
     p_run.set_defaults(func=_cmd_run)
+
+    p_wait = sub.add_parser(
+        "wait", help="Block until a labeled `jlab run` task or terminal finishes and exit with its exit code"
+    )
+    p_wait.add_argument("target", help="Label or terminal name")
+    p_wait.add_argument("--timeout", type=float, default=120.0)
+    p_wait.add_argument("--labeled-only", action="store_true", help="Only wait for labeled `jlab run` exit records")
+    p_wait.add_argument("--json", action="store_true")
+    p_wait.set_defaults(func=_cmd_wait)
+
+    p_events = sub.add_parser(
+        "events", help="Stream real-time terminal status, process, and OSC 7501 events"
+    )
+    p_events.add_argument("--limit", type=int, default=0, help="Stop after N events (0 = stream forever)")
+    p_events.add_argument("--initial", action="store_true", help="Emit initial snapshot of all terminals")
+    p_events.add_argument("--json", action="store_true")
+    p_events.set_defaults(func=_cmd_events)
+
+    p_restore = sub.add_parser(
+        "restore", help="Capture or restore saved terminal sessions & trusted Agent resume commands"
+    )
+    p_restore.add_argument("--capture", action="store_true", help="Capture snapshot of currently running local terminals")
+    p_restore.add_argument("--list", action="store_true", help="List saved sessions in the latest snapshot")
+    p_restore.add_argument("--run-resume", action="store_true", help="Also execute trusted Agent resume commands (claude/agy/codex)")
+    p_restore.add_argument("--json", action="store_true")
+    p_restore.set_defaults(func=_cmd_restore)
+
+    p_upload = sub.add_parser(
+        "upload", help="Upload any local file to a local or remote terminal host and print its remote path"
+    )
+    p_upload.add_argument("--term", "-t", required=True, help="Target terminal name or alias")
+    p_upload.add_argument("--node", "-n", default=None)
+    p_upload.add_argument("--paste", action="store_true", help="Also paste the quoted remote path into the terminal")
+    p_upload.add_argument("--json", action="store_true")
+    p_upload.add_argument("file", help="Local file path to upload")
+    p_upload.set_defaults(func=_cmd_upload)
 
     p_agent = sub.add_parser(
         "agent",
@@ -1330,14 +2060,136 @@ def main(argv: list[str] | None = None) -> int:
     p_new = sub.add_parser("new", help="Create a new terminal on local or a remote machine")
     p_new.add_argument("--node", "-n", default="local", help="Target node ID (default: local)")
     p_new.add_argument("--cwd", default=None, help="Initial working directory")
+    p_new.add_argument(
+        "--sibling-of",
+        default=None,
+        help="Spawn a clean same-host, same-CWD sibling shell linked to an interactive Agent terminal",
+    )
+    p_new.add_argument("--alias", default=None, help="Optional semantic alias (e.g. @gpu01/trainer)")
+    p_new.add_argument("--cmd", default=None, help="Optional command to run immediately in the sibling shell")
     p_new.set_defaults(func=_cmd_new_term)
 
     p_send = sub.add_parser("send", help="Send a command/text into a live local or remote terminal pane")
-    p_send.add_argument("--term", "-t", required=True, help="Terminal name (e.g. '1' or 'n__gpu01__1')")
+    p_send.add_argument("--term", "-t", required=True, help="Terminal name or alias (e.g. '1', 'n__gpu01__1', '@gpu01/trainer')")
     p_send.add_argument("--node", "-n", default=None, help="Optional remote node ID if --term is the short remote name")
     p_send.add_argument("--no-enter", action="store_true", help="Do not append Enter (\\r)")
+    p_send.add_argument(
+        "--guard",
+        choices=("auto", "shell", "agent"),
+        default="auto",
+        help="Foreground Guard: 'shell' blocks writes if an interactive Agent is running; 'agent' requires an Agent",
+    )
+    p_send.add_argument(
+        "--to-agent",
+        action="store_true",
+        help="Shortcut for --guard agent (explicitly message an interactive Agent)",
+    )
     p_send.add_argument("text", nargs=argparse.REMAINDER, help="Text/command to send")
     p_send.set_defaults(func=_cmd_send)
+
+    p_context = sub.add_parser(
+        "context",
+        help="Read-only extract a local or remote terminal's CWD, Git diff, screen tail & inner Agent transcript",
+    )
+    p_context.add_argument("term", help="Terminal name or alias (e.g. '1' or 'n__gpu01__1')")
+    p_context.add_argument("--node", "-n", default=None, help="Optional remote node ID")
+    p_context.add_argument("--turns", type=int, default=8, help="Recent Agent transcript turns (default: 8)")
+    p_context.add_argument("--lines", "-l", type=int, default=50, help="Recent screen tail lines (default: 50)")
+    p_context.add_argument("--json", action="store_true", help="Print structured JSON")
+    p_context.set_defaults(func=_cmd_context)
+
+    p_sibling = sub.add_parser(
+        "sibling",
+        help="Spawn a clean Shell PTY on the same host & CWD as an Agent terminal (never touches the Agent's PTY)",
+    )
+    p_sibling.add_argument("source", help="Source terminal name or alias (e.g. 'n__gpu01__1')")
+    p_sibling.add_argument("--node", "-n", default=None, help="Optional remote node ID")
+    p_sibling.add_argument("--alias", default=None, help="Semantic alias for the new sibling shell (e.g. @gpu01/train)")
+    p_sibling.add_argument("--no-enter", action="store_true", help="Do not press Enter after command")
+    p_sibling.add_argument("--json", action="store_true")
+    p_sibling.add_argument("command", nargs="*", help="Optional shell command to run in the sibling shell")
+    p_sibling.set_defaults(func=_cmd_sibling)
+
+    p_msg = sub.add_parser("msg", help="Out-of-band cross-machine terminal mailbox (never pollutes PTY screens)")
+    msg_sub = p_msg.add_subparsers(dest="msg_action", required=True)
+    p_msg_send = msg_sub.add_parser("send", help="Send a structured message to a terminal/alias or '*'")
+    p_msg_send.add_argument("to", help="Target terminal, alias, or '*'")
+    p_msg_send.add_argument("--topic", default="default", help="Message topic")
+    p_msg_send.add_argument("--from", dest="sender", default=None, help="Sender identifier")
+    p_msg_send.add_argument("--json-data", default=None, help="Optional structured JSON payload")
+    p_msg_send.add_argument("--json", action="store_true")
+    p_msg_send.add_argument("text", nargs="*", help="Message text")
+    p_msg_send.set_defaults(func=_cmd_msg)
+
+    p_msg_recv = msg_sub.add_parser("recv", help="Read or long-poll wait for out-of-band messages")
+    p_msg_recv.add_argument("--to", default=None, help="Inbox target (defaults to current terminal or '*' for all)")
+    p_msg_recv.add_argument("--topic", default=None, help="Optional glob topic filter (e.g. 'train.*')")
+    p_msg_recv.add_argument("--since", type=int, default=0, help="Only return messages with id > since")
+    p_msg_recv.add_argument("--limit", type=int, default=50)
+    p_msg_recv.add_argument("--wait", type=float, default=0.0, help="Long-poll wait seconds (0..120)")
+    p_msg_recv.add_argument("--json", action="store_true")
+    p_msg_recv.set_defaults(func=_cmd_msg)
+
+    p_emit = sub.add_parser("emit", help="Emit a cross-machine lifecycle/training event (e.g. train.done, train.oom)")
+    p_emit.add_argument("event_type", help="Event name (e.g. train.done)")
+    p_emit.add_argument("--data", default=None, help="Optional JSON data payload")
+    p_emit.add_argument("--source", default=None, help="Optional source identifier")
+    p_emit.add_argument("--json", action="store_true")
+    p_emit.set_defaults(func=_cmd_emit)
+
+    p_wait_ev = sub.add_parser("wait-event", help="Wait for a matching cross-machine event (glob pattern)")
+    p_wait_ev.add_argument("pattern", nargs="?", default="*", help="Glob event pattern (e.g. 'train.*')")
+    p_wait_ev.add_argument("--since", type=int, default=0)
+    p_wait_ev.add_argument("--wait", type=float, default=30.0, help="Wait timeout seconds (default: 30)")
+    p_wait_ev.add_argument("--limit", type=int, default=20)
+    p_wait_ev.add_argument("--json", action="store_true")
+    p_wait_ev.set_defaults(func=_cmd_wait_event)
+
+    p_ctx = sub.add_parser("ctx", help="Cross-machine shared context KV blackboard")
+    ctx_sub = p_ctx.add_subparsers(dest="ctx_action", required=True)
+    p_ctx_set = ctx_sub.add_parser("set", help="Set a blackboard key")
+    p_ctx_set.add_argument("key")
+    p_ctx_set.add_argument("value")
+    p_ctx_set.add_argument("--as-json", action="store_true", help="Parse value as JSON")
+    p_ctx_set.add_argument("--ttl", type=float, default=0.0, help="Optional TTL in seconds")
+    p_ctx_set.add_argument("--by", default=None)
+    p_ctx_set.add_argument("--json", action="store_true")
+    p_ctx_set.set_defaults(func=_cmd_ctx)
+
+    p_ctx_get = ctx_sub.add_parser("get", help="Get a blackboard key")
+    p_ctx_get.add_argument("key")
+    p_ctx_get.add_argument("--json", action="store_true")
+    p_ctx_get.set_defaults(func=_cmd_ctx)
+
+    p_ctx_list = ctx_sub.add_parser("list", help="List blackboard keys")
+    p_ctx_list.add_argument("--prefix", default="")
+    p_ctx_list.add_argument("--json", action="store_true")
+    p_ctx_list.set_defaults(func=_cmd_ctx)
+
+    p_ctx_del = ctx_sub.add_parser("del", help="Delete a blackboard key")
+    p_ctx_del.add_argument("key")
+    p_ctx_del.set_defaults(func=_cmd_ctx)
+
+    p_role = sub.add_parser("role", help="Bind or list semantic terminal roles & aliases")
+    p_role.add_argument("term", nargs="?", default=None, help="Terminal name (omit to list all)")
+    p_role.add_argument("--node", "-n", default=None)
+    p_role.add_argument("--role", choices=("shell", "agent", "exec", "observer"), default=None)
+    p_role.add_argument("--alias", default=None, help="Semantic alias (e.g. @gpu01/trainer)")
+    p_role.add_argument("--json", action="store_true")
+    p_role.set_defaults(func=_cmd_role)
+
+    p_join = sub.add_parser("join-cmd", help="Print a ready-to-paste command to join another machine to this Hub")
+    p_join.add_argument("--jlab", action="store_true", help="Print short `jlab agent` command instead of zero-install curl|bash")
+    p_join.add_argument("--json", action="store_true")
+    p_join.set_defaults(func=_cmd_join_cmd)
+
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Run the OrbitTerm MCP server over stdio (bridges to Hub /lab/api/mcp for agy/claude/codex)",
+    )
+    p_mcp.add_argument("--url", default=None, help="Optional OrbitTerm Hub URL (auto-discovered if omitted)")
+    p_mcp.add_argument("--token", default=None, help="Optional Hub token (auto-discovered if omitted)")
+    p_mcp.set_defaults(func=_cmd_mcp)
 
     p_read = sub.add_parser("read", help="Read recent plain-text output from a local or remote terminal")
     p_read.add_argument("--term", "-t", required=True, help="Terminal name (e.g. '1' or 'n__gpu01__1')")
@@ -1374,6 +2226,13 @@ def main(argv: list[str] | None = None) -> int:
     p_g_status.add_argument("--lines", "-l", type=int, default=40)
     p_g_status.add_argument("--json", action="store_true", help="Print raw structured JSON")
     p_g_status.set_defaults(func=_cmd_guest)
+
+    p_g_ctx = guest_sub.add_parser("context", help="Read-only extract Agent context (CWD, Git diff, transcript turns) without touching PTY")
+    p_g_ctx.add_argument("url", help="Shared terminal URL")
+    p_g_ctx.add_argument("--turns", type=int, default=8)
+    p_g_ctx.add_argument("--lines", "-l", type=int, default=50)
+    p_g_ctx.add_argument("--json", action="store_true")
+    p_g_ctx.set_defaults(func=_cmd_guest)
 
     p_g_read = guest_sub.add_parser("read", help="Read clean plain-text output from a shared terminal")
     p_g_read.add_argument("url", help="Shared terminal URL")

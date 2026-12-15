@@ -146,6 +146,46 @@ export namespace ITerminal {
      * Signal emitted when a Watch rule triggers (idle completion or keyword match).
      */
     readonly watchTriggered?: ISignal<this, IWatchTrigger>;
+
+    /**
+     * Latest Program Status Protocol (OSC 7501) record reported by the terminal program.
+     */
+    readonly programStatus?: IProgramStatus | null;
+
+    /**
+     * Signal emitted whenever OSC 7501 program status changes.
+     */
+    readonly programStatusChanged?: ISignal<this, IProgramStatus | null>;
+
+    /**
+     * Signal emitted when the user clicks a localhost:<port> URL inside this terminal.
+     */
+    readonly portPreviewRequested?: ISignal<this, IPortPreviewRequest>;
+  }
+
+  /**
+   * Structured program status reported via OSC 7501 (Program Status Protocol).
+   */
+  export interface IProgramStatus {
+    id: string;
+    state: 'idle' | 'working' | 'blocked' | 'done' | 'error';
+    kind?: string;
+    app?: string;
+    msg?: string;
+    title?: string;
+    progress?: number;
+    updatedAt: number;
+    startedAt: number;
+  }
+
+  /**
+   * Request to preview a localhost:<port> web server running inside a terminal's host.
+   */
+  export interface IPortPreviewRequest {
+    terminal: string;
+    url: string;
+    port: number;
+    path: string;
   }
 
   /**

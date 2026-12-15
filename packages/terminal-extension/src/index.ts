@@ -75,14 +75,18 @@ import {
   connectAgentEventsStream,
   createGitWorktree,
   createRemoteNodeTerminal,
+  createSiblingTerminal,
   DEFAULT_ALERT_CONFIG,
   fetchAlertConfig,
+  fetchSessionRestoreSnapshot,
   fetchSharedTerminalWorkspace,
+  fetchTerminalContext,
   fetchTerminalTelemetry,
   fetchUiActions,
   isAgentEventsConnected,
   parseRemoteTerminalName,
   postTerminalStatus,
+  restoreSavedSessions,
   saveAlertConfig,
   saveSharedTerminalWorkspace,
   sendAlertWebhook
@@ -488,13 +492,19 @@ function activate(
   // Subscribe to changes in theme. This is needed as the theme
   // is computed dynamically based on the string value and DOM
   // properties.
-  themeManager?.themeChanged.connect((sender, args) => {
+  const refreshInheritedTerminalThemes = (): void => {
     tracker.forEach(widget => {
       const terminal = widget.content;
       if (terminal.getOption('theme') === 'inherit') {
         terminal.setOption('theme', 'inherit');
       }
     });
+  };
+  themeManager?.themeChanged.connect(() => {
+    window.requestAnimationFrame(() => refreshInheritedTerminalThemes());
+  });
+  window.addEventListener('orbitterm:ui-theme-changed', () => {
+    window.requestAnimationFrame(() => refreshInheritedTerminalThemes());
   });
 
   const workspaceModel = new TerminalWorkspaceModel();
@@ -574,25 +584,49 @@ function activate(
   let headerSyncQueued = false;
   const serverTelemetry = new Map<string, IServerTerminalTelemetry>();
   const lastAlertedStamp = new Map<string, number>();
+  const stateSinceMap = new Map<
+    string,
+    { state: ITerminal.AgentState; since: number }
+  >();
 
   const getAgentInfo = (name: string): IAgentDisplayInfo => {
     const widget = tracker.find(w => w.content.session.name === name);
     const telem = serverTelemetry.get(name);
     const localState = widget?.content.agentState ?? 'idle';
     const localSummary = widget?.content.agentSummary ?? null;
+    const programStatus = widget?.content.programStatus ?? null;
     const hook = telem?.hook ?? null;
 
-    // Prefer explicit Agent hook state when fresh. For persistent interactive
-    // Agent CLIs (agy / claude / codex / gemini), rely on viewport/OSC/BEL state
-    // rather than treating their long-lived process as perpetually "running".
+    // Prefer explicit OSC 7501 or Agent hook state when fresh.
     let state: ITerminal.AgentState = localState;
     let summary: string | null = localSummary;
     const agentKind = telem?.agentKind ?? null;
-    if (hook && hook.state !== 'idle') {
+    if (programStatus && programStatus.state !== 'idle') {
+      state =
+        programStatus.state === 'blocked'
+          ? 'needs_attention'
+          : programStatus.state === 'working'
+            ? 'running'
+            : programStatus.state;
+      summary = programStatus.msg ?? programStatus.title ?? localSummary;
+    } else if (hook && hook.state !== 'idle') {
       state = hook.state;
       summary = hook.summary || localSummary;
     } else if (state === 'idle' && telem?.hasActiveChild && !agentKind) {
       state = 'running';
+    }
+
+    const prevSince = stateSinceMap.get(name);
+    let stateSince: number | undefined;
+    if (state !== 'idle') {
+      if (prevSince && prevSince.state === state) {
+        stateSince = prevSince.since;
+      } else {
+        stateSince = programStatus?.startedAt ?? Date.now();
+        stateSinceMap.set(name, { state, since: stateSince });
+      }
+    } else {
+      stateSinceMap.delete(name);
     }
 
     const watchCfg = widget?.content.watchConfig;
@@ -624,7 +658,9 @@ function activate(
       isWatching,
       watchLabel,
       nodeId: telem?.nodeId ?? parsedRemote?.nodeId,
-      nodeName: telem?.nodeName ?? parsedRemote?.nodeId
+      nodeName: telem?.nodeName ?? parsedRemote?.nodeId,
+      programStatus,
+      stateSince
     };
   };
 
@@ -897,6 +933,261 @@ function activate(
       name,
       label
     );
+  };
+
+  const copyReadOnlyContext = async (name: string): Promise<void> => {
+    try {
+      const ctx = await fetchTerminalContext(
+        serviceManager.serverSettings,
+        name,
+        8,
+        50
+      );
+      const lines: string[] = [
+        `## OrbitTerm Read-Only Context (${ctx.terminal})`,
+        `- **Host**: \`${ctx.nodeName ?? ctx.nodeId ?? 'local'}\``,
+        `- **CWD**: \`${ctx.cwd ?? '(unknown)'}\``,
+        `- **Foreground**: \`${ctx.foregroundProcess ?? 'shell'}\`${ctx.agentKind ? ` (interactive agent: \`${ctx.agentKind}\`)` : ''}`
+      ];
+      if (ctx.git?.branch) {
+        lines.push(
+          `- **Git**: \`${ctx.git.branch}\` (${ctx.git.dirty ? 'dirty' : 'clean'})`
+        );
+        if (ctx.git.diffStat) {
+          lines.push('', '### Git Diff Summary', '```', ctx.git.diffStat, '```');
+        }
+      }
+      if (ctx.agentContext?.turns && ctx.agentContext.turns.length > 0) {
+        lines.push(
+          '',
+          `### Recent ${ctx.agentContext.agentKind ?? 'Agent'} Conversation (Read-Only)`
+        );
+        for (const t of ctx.agentContext.turns) {
+          lines.push(`- **${t.role.toUpperCase()}**: ${t.text}`);
+        }
+      }
+      if (ctx.recentOutput) {
+        lines.push('', '### Recent Screen Tail', '```', ctx.recentOutput, '```');
+      }
+      lines.push(
+        '',
+        `> To execute shell/training commands in this same host & CWD without touching \`${ctx.terminal}\`, use MCP \`orbitterm_run_in_sibling\` or CLI \`jlab sibling ${ctx.terminal} "<cmd>"\`.`
+      );
+      const md = lines.join('\n');
+      Clipboard.copyToSystem(md);
+      Notification.success(
+        trans.__(
+          'Copied read-only context from "%1" (zero PTY writes).',
+          workspaceModel.getDisplayTitle(name)
+        ),
+        { autoClose: 3000 }
+      );
+    } catch (err) {
+      Notification.error(
+        err instanceof Error
+          ? err.message
+          : trans.__('Failed to read terminal context.'),
+        { autoClose: 4500 }
+      );
+    }
+  };
+
+  const openSiblingShell = async (name: string): Promise<void> => {
+    try {
+      const created = await createSiblingTerminal(
+        serviceManager.serverSettings,
+        name
+      );
+      const sourceGroup = workspaceModel.groups.find(g =>
+        g.terminalNames.includes(name)
+      );
+      workspaceModel.registerTerminal(
+        created.terminal,
+        sourceGroup?.id ?? null
+      );
+      await serviceManager.terminals.refreshRunning();
+      await openOrCreateTerminalWidget(created.terminal, 'split-right');
+      notifySidebar();
+      Notification.success(
+        trans.__(
+          'Opened clean sibling shell "%1" in %2.',
+          created.terminal,
+          created.cwd ?? created.nodeId
+        ),
+        { autoClose: 3000 }
+      );
+    } catch (err) {
+      Notification.error(
+        err instanceof Error
+          ? err.message
+          : trans.__('Failed to open sibling shell.'),
+        { autoClose: 4500 }
+      );
+    }
+  };
+
+  const openPortPreview = async (
+    termName: string,
+    port: number,
+    path = '/'
+  ): Promise<void> => {
+    const parsed = parseRemoteTerminalName(termName);
+    const info = getAgentInfo(termName);
+    const nodeId = parsed?.nodeId ?? 'local';
+    const nodeLabel =
+      info.nodeName ?? (nodeId === 'local' ? 'This Machine' : nodeId);
+    const { RemotePortPreviewWidget } = await import('./portpreview');
+    const preview = new RemotePortPreviewWidget({
+      serverSettings: serviceManager.serverSettings,
+      trans,
+      nodeId,
+      nodeLabel,
+      port,
+      path
+    });
+    const refWidget =
+      findTerminalWidget(termName) ??
+      tracker.currentWidget ??
+      getVisibleTerminalPanes()[0] ??
+      null;
+    if (refWidget && !refWidget.isDisposed) {
+      app.shell.add(preview, 'main', {
+        mode: 'split-right',
+        ref: refWidget.id
+      });
+    } else {
+      app.shell.add(preview, 'main');
+    }
+    app.shell.activateById(preview.id);
+  };
+
+  const previewPortForTerminal = async (name: string): Promise<void> => {
+    const parsed = parseRemoteTerminalName(name);
+    const hostLabel =
+      getAgentInfo(name).nodeName ?? parsed?.nodeId ?? trans.__('Local');
+    const res = await InputDialog.getText({
+      title: trans.__('Preview Port on %1', hostLabel),
+      label: trans.__('Localhost port number (e.g. 5173, 6006, 8000):'),
+      text: '5173'
+    });
+    if (!res.button.accept || !res.value) {
+      return;
+    }
+    const raw = res.value.trim();
+    const m = /^(\d{2,5})(\/.*)?$/.exec(raw);
+    if (!m) {
+      Notification.error(trans.__('Enter a valid port number (1-65535).'), {
+        autoClose: 3500
+      });
+      return;
+    }
+    const portNum = Number(m[1]);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      Notification.error(trans.__('Port must be between 1 and 65535.'), {
+        autoClose: 3500
+      });
+      return;
+    }
+    await openPortPreview(name, portNum, m[2] || '/');
+  };
+
+  const restorePreviousSessions = async (): Promise<void> => {
+    try {
+      const snap = await fetchSessionRestoreSnapshot(
+        serviceManager.serverSettings
+      );
+      if (snap.restorable.length === 0) {
+        Notification.info(
+          trans.__(
+            'No previous stopped sessions to restore (captured %1 live session(s)).',
+            snap.sessions.length
+          ),
+          { autoClose: 3500 }
+        );
+        return;
+      }
+      const res = await restoreSavedSessions(serviceManager.serverSettings, {
+        runResume: true
+      });
+      await serviceManager.terminals.refreshRunning();
+      for (const item of res.restored) {
+        if (item.terminal) {
+          workspaceModel.registerTerminal(item.terminal);
+        }
+      }
+      if (res.restored.length > 0 && res.restored[0].terminal) {
+        await openOrCreateTerminalWidget(res.restored[0].terminal, 'tab-after');
+      }
+      notifySidebar();
+      Notification.success(
+        trans.__(
+          'Restored %1 session(s) in original directories.',
+          res.restored.length
+        ),
+        { autoClose: 4000 }
+      );
+    } catch (err) {
+      Notification.error(
+        err instanceof Error
+          ? err.message
+          : trans.__('Failed to restore previous sessions.'),
+        { autoClose: 4500 }
+      );
+    }
+  };
+
+  const openSessionPicker = (): void => {
+    const names = workspaceModel.getAllTerminalNames();
+    const activeName = tracker.currentWidget?.content.session.name ?? null;
+    const entries = names.map(tName => {
+      const info = getAgentInfo(tName);
+      const parsed = parseRemoteTerminalName(tName);
+      const isRemote = Boolean(parsed);
+      return {
+        name: tName,
+        title: info.programStatus?.title || workspaceModel.getDisplayTitle(tName),
+        hostId: parsed?.nodeId ?? 'local',
+        hostLabel: isRemote
+          ? (info.nodeName ?? parsed?.nodeId ?? 'Remote')
+          : trans.__('This Machine'),
+        isRemote,
+        cwd: info.cwd,
+        foregroundProcess: info.foregroundProcess,
+        agentKind: info.agentKind,
+        programApp: info.programStatus?.app ?? null,
+        state: info.state,
+        summary: info.summary,
+        stateSince: info.programStatus?.startedAt ?? info.stateSince,
+        isActive: tName === activeName
+      };
+    });
+    entries.sort((a, b) => {
+      if (a.isRemote !== b.isRemote) {
+        return a.isRemote ? 1 : -1;
+      }
+      return a.hostId.localeCompare(b.hostId);
+    });
+    void import('./sessionpicker').then(({ showSessionPickerModal }) => {
+      showSessionPickerModal({
+        entries,
+        trans,
+        onSelect: termName => {
+          void openOrCreateTerminalWidget(termName);
+        },
+        onCreateNamed: async title => {
+          const widget = (await commands.execute(CommandIDs.createNew, {
+            initialCommand: undefined
+          })) as MainAreaWidget<ITerminal.ITerminal> | undefined;
+          const createdName = widget?.content?.session?.name;
+          if (createdName && title.trim()) {
+            workspaceModel.renameTerminal(createdName, title.trim());
+            notifySidebar();
+          }
+        },
+        onOpenRemoteMachines: openRemoteMachines,
+        onRestoreSessions: restorePreviousSessions
+      });
+    });
   };
 
   const openRemoteMachines = async (): Promise<void> => {
@@ -2025,6 +2316,11 @@ function activate(
       openAlertSettings,
       configureWatchPane,
       shareTerminal,
+      copyReadOnlyContext,
+      openSiblingShell,
+      previewPortForTerminal,
+      openSessionPicker,
+      restorePreviousSessions,
       openRemoteMachines,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
@@ -2445,6 +2741,20 @@ function activate(
       app.shell.activateById(diffWidget.id);
     } else if (act.type === 'notify' && act.terminal) {
       triggerWindowAlert(act.terminal, 'notify', act.message ?? null);
+    } else if (act.type === 'open_terminal' && act.terminal) {
+      await serviceManager.terminals.refreshRunning();
+      workspaceModel.registerTerminal(act.terminal);
+      if (act.title) {
+        workspaceModel.renameTerminal(act.terminal, act.title);
+      }
+      const mode: DockLayout.InsertMode =
+        act.splitMode === 'split-bottom'
+          ? 'split-bottom'
+          : act.splitMode === 'split-right'
+            ? 'split-right'
+            : 'tab-after';
+      await openOrCreateTerminalWidget(act.terminal, mode);
+      notifySidebar();
     }
   };
 
@@ -2558,11 +2868,34 @@ function activate(
   window.addEventListener(
     'keydown',
     (event: KeyboardEvent) => {
+      const keyLower = event.key.toLowerCase();
+      // Global Rex-style Session Picker (⌘K / Ctrl+Shift+K) & Activity Mode (⇧⌘A)
+      if (
+        ((isMac && event.metaKey && !event.ctrlKey && !event.shiftKey) ||
+          (!isMac && event.ctrlKey && event.shiftKey && !event.metaKey)) &&
+        !event.altKey &&
+        keyLower === 'k'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        openSessionPicker();
+        return;
+      }
+      if (
+        (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        keyLower === 'a'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        sidebar.requestToggleActivityMode();
+        return;
+      }
       const target = event.target;
       if (!(target instanceof HTMLElement) || !target.closest('.jp-Terminal')) {
         return;
       }
-      const keyLower = event.key.toLowerCase();
       if (isMac) {
         if (event.metaKey && !event.ctrlKey && !event.altKey) {
           if (!event.shiftKey && keyLower === 'd') {
@@ -2706,6 +3039,32 @@ function activate(
           peer.content.session.send({ type: 'stdin', content: [data] });
         }
       }
+    });
+
+    // Mirror OSC 7501 Program Status Protocol updates to Hub SSE & Activity Mode
+    widget.content.programStatusChanged?.connect((_sender, prog) => {
+      if (prog) {
+        const mapped: ITerminal.AgentState =
+          prog.state === 'blocked'
+            ? 'needs_attention'
+            : prog.state === 'working'
+              ? 'running'
+              : prog.state;
+        const summaryText = prog.msg ?? prog.title ?? '';
+        void postTerminalStatus(
+          serviceManager.serverSettings,
+          name,
+          mapped,
+          summaryText
+        ).catch(() => undefined);
+      }
+      notifySidebar();
+      broadcastAgentSummary();
+    });
+
+    // Open inline Remote Port Preview when user clicks `http://localhost:<port>` in terminal
+    widget.content.portPreviewRequested?.connect((_sender, req) => {
+      void openPortPreview(req.terminal, req.port, req.path);
     });
 
     // React to zero-config Agent semantic state transitions (BEL/OSC/stdout)

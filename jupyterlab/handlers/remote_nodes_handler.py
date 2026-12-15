@@ -1064,12 +1064,24 @@ class TerminalSendHandler(APIHandler):
         body = self.get_json_body() or {}
         text = str(body.get("text") or "")
         press_enter = bool(body.get("enter", True))
+        target_mode = str(body.get("targetMode") or "auto").strip().lower()
+        if target_mode not in ("auto", "shell", "agent"):
+            self.set_status(400)
+            self.finish(
+                json.dumps(
+                    {"ok": False, "error": "targetMode must be 'auto', 'shell', or 'agent'"}
+                )
+            )
+            return
         if not text and not press_enter:
             self.set_status(400)
             self.finish(json.dumps({"ok": False, "error": "text is required"}))
             return
 
-        parsed = parse_remote_terminal_name(name)
+        from .terminal_mesh_handler import check_local_foreground_guard, get_orbit_bus
+
+        resolved_name = get_orbit_bus(self.settings).resolve_target(name)
+        parsed = parse_remote_terminal_name(resolved_name)
         if parsed is not None:
             from .node_ws_tunnel import get_node_ws_manager
 
@@ -1079,14 +1091,24 @@ class TerminalSendHandler(APIHandler):
                 try:
                     res = await ch.rpc(
                         "terminal_send",
-                        {"name": remote_name, "text": text, "enter": press_enter},
+                        {
+                            "name": remote_name,
+                            "text": text,
+                            "enter": press_enter,
+                            "targetMode": target_mode,
+                        },
                         timeout=6.0,
                     )
                     self.finish(json.dumps(res))
                     return
                 except Exception as err:
-                    self.set_status(502)
-                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+                    msg = str(err)
+                    if "Foreground Guard" in msg:
+                        self.set_status(409)
+                        self.finish(json.dumps({"ok": False, "guardBlocked": True, "error": msg}))
+                    else:
+                        self.set_status(502)
+                        self.finish(json.dumps({"ok": False, "error": msg}))
                     return
             registry = get_remote_node_registry(self.settings)
             node = registry.get_node(node_id)
@@ -1100,22 +1122,45 @@ class TerminalSendHandler(APIHandler):
                     node,
                     "POST",
                     f"/lab/api/terminal-send/{urllib.parse.quote(remote_name, safe='')}",
-                    {"text": text, "enter": press_enter},
+                    {"text": text, "enter": press_enter, "targetMode": target_mode},
                     6.0,
                 )
                 self.finish(json.dumps(res))
             except Exception as err:
-                self.set_status(502)
-                self.finish(json.dumps({"ok": False, "error": str(err)}))
+                msg = str(err)
+                if "409" in msg or "Foreground Guard" in msg:
+                    self.set_status(409)
+                    self.finish(json.dumps({"ok": False, "guardBlocked": True, "error": msg}))
+                else:
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "error": msg}))
             return
 
+        if target_mode != "auto":
+            allowed, guard_err, detected_agent = await asyncio.to_thread(
+                check_local_foreground_guard, self.settings, resolved_name, target_mode
+            )
+            if not allowed:
+                self.set_status(409)
+                self.finish(
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "guardBlocked": True,
+                            "detectedAgentKind": detected_agent,
+                            "error": guard_err,
+                        }
+                    )
+                )
+                return
+
         payload = f"{text}\r" if (press_enter and not text.endswith(("\r", "\n"))) else text
-        ok = await _send_input_to_local_terminal(self.settings, name, payload)
+        ok = await _send_input_to_local_terminal(self.settings, resolved_name, payload)
         if not ok:
             self.set_status(404)
-            self.finish(json.dumps({"ok": False, "error": f"Terminal not found: {name}"}))
+            self.finish(json.dumps({"ok": False, "error": f"Terminal not found: {resolved_name}"}))
             return
-        self.finish(json.dumps({"ok": True, "terminal": name}))
+        self.finish(json.dumps({"ok": True, "terminal": resolved_name}))
 
 
 class DiscoverRayNodesHandler(APIHandler):

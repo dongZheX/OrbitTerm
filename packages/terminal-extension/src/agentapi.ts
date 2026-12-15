@@ -56,8 +56,10 @@ export interface IGitDiffResponse {
 
 export interface IUiAction {
   id: number;
-  type: 'open' | 'diff' | 'focus' | 'notify';
+  type: 'open' | 'diff' | 'focus' | 'notify' | 'open_terminal';
   mode?: 'split-right' | 'split-bottom' | 'tab-after';
+  splitMode?: 'split-right' | 'split-bottom' | 'tab';
+  title?: string;
   path?: string;
   cwd?: string;
   terminal?: string | null;
@@ -81,9 +83,12 @@ async function requestJson<T>(
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
-      const data = (await response.json()) as { message?: string };
-      if (data.message) {
-        message = data.message;
+      const data = (await response.json()) as {
+        error?: string;
+        message?: string;
+      };
+      if (data.error || data.message) {
+        message = data.error ?? data.message ?? message;
       }
     } catch {
       // Ignore parse errors
@@ -596,6 +601,28 @@ export async function createRemoteNodeTerminal(
   );
 }
 
+export interface INodeJoinInfo {
+  ok: boolean;
+  hostname: string;
+  requestOrigin: string;
+  lanOrigin: string;
+  lanIp: string | null;
+  bindIp?: string;
+  loopbackOnly?: boolean;
+  isLoopback: boolean;
+  recommendedHub: string;
+  token: string;
+  hasToken: boolean;
+  jlabCmd: string;
+  bootstrapCmd: string;
+}
+
+export async function fetchNodeJoinInfo(
+  settings: ServerConnection.ISettings
+): Promise<INodeJoinInfo> {
+  return requestJson<INodeJoinInfo>(settings, 'lab/api/nodes/join-info');
+}
+
 export async function discoverRayNodes(
   settings: ServerConnection.ISettings,
   dashboardUrl: string,
@@ -643,6 +670,119 @@ export async function createTerminalShare(
   return requestJson(settings, 'lab/api/terminal-shares', {
     method: 'POST',
     body: JSON.stringify(payload)
+  });
+}
+
+export interface ITerminalContextResponse {
+  ok: boolean;
+  terminal: string;
+  nodeId?: string;
+  nodeName?: string;
+  readOnly: boolean;
+  cwd: string | null;
+  foregroundProcess: string | null;
+  hasActiveChild: boolean;
+  agentKind: string | null;
+  isInteractiveAgent: boolean;
+  role?: string;
+  alias?: string | null;
+  parentTerminal?: string | null;
+  git?: {
+    branch?: string;
+    dirty?: boolean;
+    changedFiles?: string[];
+    diffStat?: string;
+  } | null;
+  agentContext?: {
+    agentKind?: string;
+    sourcePath?: string | null;
+    turns?: Array<{ role: string; text: string }>;
+  } | null;
+  tailLines?: string[];
+  recentOutput?: string;
+}
+
+export async function fetchTerminalContext(
+  settings: ServerConnection.ISettings,
+  name: string,
+  turns = 8,
+  lines = 50
+): Promise<ITerminalContextResponse> {
+  return requestJson<ITerminalContextResponse>(
+    settings,
+    `lab/api/terminal-context/${encodeURIComponent(name)}?turns=${turns}&lines=${lines}`
+  );
+}
+
+export async function createSiblingTerminal(
+  settings: ServerConnection.ISettings,
+  source: string,
+  options?: { command?: string; alias?: string; enter?: boolean }
+): Promise<{
+  ok: boolean;
+  terminal: string;
+  source: string;
+  nodeId: string;
+  cwd: string | null;
+}> {
+  return requestJson(settings, 'lab/api/terminals/sibling', {
+    method: 'POST',
+    body: JSON.stringify({
+      source,
+      command: options?.command ?? '',
+      alias: options?.alias ?? '',
+      enter: options?.enter ?? true
+    })
+  });
+}
+
+export interface ISavedTerminalSession {
+  name: string;
+  cwd: string | null;
+  agentKind: string | null;
+  foregroundProcess: string | null;
+  resumeCmd: string | null;
+  trusted: boolean;
+  savedAt: number;
+}
+
+export interface ISessionRestoreResponse {
+  ok: boolean;
+  savedAt: number;
+  trustedPrefixes: string[];
+  sessions: ISavedTerminalSession[];
+  restorable: ISavedTerminalSession[];
+}
+
+export async function fetchSessionRestoreSnapshot(
+  settings: ServerConnection.ISettings,
+  capture = false
+): Promise<ISessionRestoreResponse> {
+  const q = capture ? '?capture=1' : '';
+  return requestJson<ISessionRestoreResponse>(
+    settings,
+    `lab/api/session-restore${q}`
+  );
+}
+
+export async function restoreSavedSessions(
+  settings: ServerConnection.ISettings,
+  options?: { runResume?: boolean; names?: string[] }
+): Promise<{
+  ok: boolean;
+  restored: Array<{
+    previousName: string;
+    terminal: string;
+    cwd: string | null;
+    resumedCmd: string | null;
+  }>;
+}> {
+  return requestJson(settings, 'lab/api/session-restore', {
+    method: 'POST',
+    body: JSON.stringify({
+      runResume: options?.runResume ?? false,
+      names: options?.names
+    })
   });
 }
 

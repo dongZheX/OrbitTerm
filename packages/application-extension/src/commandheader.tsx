@@ -23,6 +23,33 @@ const MOBILE_DRAWER_OPEN_CLASS = 'jp-mod-mobileDrawerOpen';
 const MOBILE_MEDIA_QUERY = '(max-width: 768px)';
 const DARK_THEME_NAME = 'JupyterLab Dark';
 const LIGHT_THEME_NAME = 'JupyterLab Light';
+const UI_THEME_STORAGE_KEY = 'orbitterm:ui-theme';
+const UI_THEME_EVENT = 'orbitterm:ui-theme-changed';
+type OrbitUiTheme = 'classic' | 'rex';
+
+function readStoredUiTheme(): OrbitUiTheme {
+  try {
+    const raw = window.localStorage.getItem(UI_THEME_STORAGE_KEY);
+    if (raw === 'rex' || raw === 'classic') {
+      return raw;
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'classic';
+}
+
+function applyUiTheme(theme: OrbitUiTheme): void {
+  try {
+    document.documentElement.setAttribute('data-orbit-ui-theme', theme);
+    window.localStorage.setItem(UI_THEME_STORAGE_KEY, theme);
+    window.dispatchEvent(
+      new CustomEvent<OrbitUiTheme>(UI_THEME_EVENT, { detail: theme })
+    );
+  } catch {
+    // Ignore DOM/storage access errors.
+  }
+}
 
 function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') {
@@ -152,20 +179,24 @@ const OmniSearchTrigger: React.FC<IOmniSearchProps> = ({
 
 interface IQuickActionsProps {
   isDarkTheme: boolean;
+  uiTheme: OrbitUiTheme;
   isZenMode: boolean;
   onNewTerminal: () => void;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
+  onToggleUiTheme: () => void;
   onToggleZen: () => void;
   trans: TranslationBundle;
 }
 
 const QuickActionsBar: React.FC<IQuickActionsProps> = ({
   isDarkTheme,
+  uiTheme,
   isZenMode,
   onNewTerminal,
   onToggleSidebar,
   onToggleTheme,
+  onToggleUiTheme,
   onToggleZen,
   trans
 }) => {
@@ -287,6 +318,49 @@ const QuickActionsBar: React.FC<IQuickActionsProps> = ({
 
       <button
         type="button"
+        className={`jp-CommandHeader-pill jp-CommandHeader-styleBtn${
+          uiTheme === 'rex' ? ' jp-mod-active' : ''
+        }`}
+        aria-label={trans.__('Switch Page Style (Orbit Classic / Rex Studio)')}
+        title={
+          uiTheme === 'rex'
+            ? trans.__('Page Style: Rex Studio — click to switch to Orbit Classic')
+            : trans.__('Page Style: Orbit Classic — click to switch to Rex Studio')
+        }
+        onClick={event => {
+          event.preventDefault();
+          event.currentTarget.blur();
+          onToggleUiTheme();
+        }}
+      >
+        <svg
+          className="jp-CommandHeader-icon"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="2"
+            y="2.5"
+            width="12"
+            height="11"
+            rx="2.2"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+          <path
+            d="M2 6h12M6 6v7.5"
+            stroke="currentColor"
+            strokeWidth="1.25"
+          />
+        </svg>
+        <span>
+          {uiTheme === 'rex' ? trans.__('Rex') : trans.__('Classic')}
+        </span>
+      </button>
+
+      <button
+        type="button"
         className={`jp-CommandHeader-pill jp-CommandHeader-zenBtn${
           isZenMode ? ' jp-mod-active' : ''
         }`}
@@ -371,12 +445,14 @@ class CommandHeaderActionsWidget extends ReactWidget {
   constructor(
     private readonly _getState: () => {
       isDarkTheme: boolean;
+      uiTheme: OrbitUiTheme;
       isZenMode: boolean;
     },
     private readonly _handlers: {
       onNewTerminal: () => void;
       onToggleSidebar: () => void;
       onToggleTheme: () => void;
+      onToggleUiTheme: () => void;
       onToggleZen: () => void;
     },
     private readonly _trans: TranslationBundle
@@ -387,14 +463,16 @@ class CommandHeaderActionsWidget extends ReactWidget {
   }
 
   protected render(): React.ReactElement {
-    const { isDarkTheme, isZenMode } = this._getState();
+    const { isDarkTheme, uiTheme, isZenMode } = this._getState();
     return (
       <QuickActionsBar
         isDarkTheme={isDarkTheme}
+        uiTheme={uiTheme}
         isZenMode={isZenMode}
         onNewTerminal={this._handlers.onNewTerminal}
         onToggleSidebar={this._handlers.onToggleSidebar}
         onToggleTheme={this._handlers.onToggleTheme}
+        onToggleUiTheme={this._handlers.onToggleUiTheme}
         onToggleZen={this._handlers.onToggleZen}
         trans={this._trans}
       />
@@ -891,6 +969,21 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
       }
     };
 
+    const syncColorSchemeAttr = (): void => {
+      const scheme = isDarkTheme() ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-orbit-color-scheme', scheme);
+    };
+
+    let uiTheme: OrbitUiTheme = readStoredUiTheme();
+    document.documentElement.setAttribute('data-orbit-ui-theme', uiTheme);
+    syncColorSchemeAttr();
+
+    const toggleUiTheme = (): void => {
+      uiTheme = uiTheme === 'rex' ? 'classic' : 'rex';
+      applyUiTheme(uiTheme);
+      actionsWidget.update();
+    };
+
     const toggleTheme = (): void => {
       const targetTheme = isDarkTheme() ? LIGHT_THEME_NAME : DARK_THEME_NAME;
       if (themeManager) {
@@ -915,12 +1008,14 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
     const actionsWidget = new CommandHeaderActionsWidget(
       () => ({
         isDarkTheme: isDarkTheme(),
+        uiTheme,
         isZenMode: zenMode
       }),
       {
         onNewTerminal: createTerminal,
         onToggleSidebar: toggleSidebar,
         onToggleTheme: toggleTheme,
+        onToggleUiTheme: toggleUiTheme,
         onToggleZen: toggleZen
       },
       trans
@@ -933,7 +1028,42 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
     syncMenuState();
 
     themeManager?.themeChanged.connect(() => {
+      syncColorSchemeAttr();
       actionsWidget.update();
+    });
+
+    const bodySchemeObserver = new MutationObserver(() => {
+      syncColorSchemeAttr();
+      actionsWidget.update();
+    });
+    bodySchemeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-jp-theme-light']
+    });
+    void app.restored.then(() => {
+      syncColorSchemeAttr();
+      actionsWidget.update();
+    });
+
+    window.addEventListener(UI_THEME_EVENT, (event: Event) => {
+      const detail = (event as CustomEvent<OrbitUiTheme>).detail;
+      if (detail === 'rex' || detail === 'classic') {
+        uiTheme = detail;
+        actionsWidget.update();
+      }
+    });
+
+    app.commands.addCommand('application:toggle-ui-style', {
+      label: trans.__('Switch Page Style (Orbit Classic / Rex Studio)'),
+      describedBy: {
+        args: {
+          type: 'object',
+          properties: {}
+        }
+      },
+      execute: () => {
+        toggleUiTheme();
+      }
     });
 
     app.commands.addCommand('application:toggle-classic-menu', {

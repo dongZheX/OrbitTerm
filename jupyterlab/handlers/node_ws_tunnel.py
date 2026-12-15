@@ -245,11 +245,65 @@ async def _handle_local_rpc(
         name = str(params.get("name") or "")
         text = str(params.get("text") or "")
         enter = bool(params.get("enter", True))
+        target_mode = str(params.get("targetMode") or "auto").strip().lower()
+        if target_mode != "auto":
+            from .terminal_mesh_handler import check_local_foreground_guard
+
+            allowed, guard_err, _ = await asyncio.to_thread(
+                check_local_foreground_guard, settings, name, target_mode
+            )
+            if not allowed:
+                raise PermissionError(guard_err or "Foreground Guard rejected input")
         payload = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
         ok = await _send_input_to_local_terminal(settings, name, payload)
         if not ok:
             raise FileNotFoundError(f"Terminal not found: {name}")
         return {"ok": True, "terminal": name}
+
+    if method == "terminal_context":
+        from .terminal_mesh_handler import collect_local_terminal_context
+
+        name = str(params.get("name") or "")
+        max_turns = max(1, min(30, int(params.get("turns", 8))))
+        max_lines = max(10, min(300, int(params.get("lines", 50))))
+        return await asyncio.to_thread(
+            collect_local_terminal_context,
+            settings,
+            name,
+            max_turns=max_turns,
+            max_lines=max_lines,
+        )
+
+    if method == "upload_file":
+        import base64
+        from .rex_features_handler import save_local_upload
+        from .terminal_mesh_handler import collect_local_terminal_context
+
+        term_name = str(params.get("terminal") or "")
+        fname = str(params.get("filename") or "upload.bin")
+        raw_bytes = base64.b64decode(str(params.get("contentB64") or ""))
+        pref_dir = None
+        if term_name:
+            try:
+                ctx = await asyncio.to_thread(
+                    collect_local_terminal_context, settings, term_name, max_turns=1, max_lines=5
+                )
+                if isinstance(ctx.get("cwd"), str):
+                    pref_dir = ctx["cwd"]
+            except Exception:
+                pass
+        return await asyncio.to_thread(save_local_upload, fname, raw_bytes, pref_dir)
+
+    if method == "http_proxy":
+        import base64
+        from .rex_features_handler import proxy_local_http_sync
+
+        port_i = int(params.get("port") or 0)
+        m_http = str(params.get("method") or "GET")
+        p_http = str(params.get("path") or "/")
+        hdrs_in = params.get("headers") if isinstance(params.get("headers"), dict) else {}
+        body_b = base64.b64decode(str(params.get("bodyB64") or "")) if params.get("bodyB64") else None
+        return await asyncio.to_thread(proxy_local_http_sync, port_i, m_http, p_http, hdrs_in, body_b)
 
     if method == "terminal_history":
         name = str(params.get("name") or "")

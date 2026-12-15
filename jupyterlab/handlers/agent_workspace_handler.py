@@ -469,7 +469,9 @@ def enhance_terminal_manager(term_manager: Any, serverapp: Any) -> None:
         # Peek at the name terminado will assign when not explicitly supplied.
         term_name = kwargs.get("name")
         if term_name is None:
-            next_name = getattr(term_manager, "next_available_name", None)
+            next_name = getattr(term_manager, "_next_available_name", None) or getattr(
+                term_manager, "next_available_name", None
+            )
             if callable(next_name):
                 term_name = next_name()
                 kwargs["name"] = term_name

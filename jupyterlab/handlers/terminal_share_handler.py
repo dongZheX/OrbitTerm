@@ -14,6 +14,7 @@ or any other Hub API. Revoking a share immediately kicks all live guest sockets.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import hmac
 import html
@@ -49,12 +50,18 @@ terminal_shares_path = r"/lab/api/terminal-shares"
 terminal_share_item_path = r"/lab/api/terminal-shares/(?P<share_id>[A-Za-z0-9_-]+)"
 shared_terminal_page_path = r"/lab/share/t/(?P<token>[A-Za-z0-9_-]+)"
 shared_terminal_ws_path = r"/lab/share/ws/(?P<token>[A-Za-z0-9_-]+)"
-shared_terminal_agent_api_path = r"/lab/share/api/(?P<token>[A-Za-z0-9_-]+)/(?P<action>status|read|input|wait|schema)"
+shared_terminal_agent_api_path = r"/lab/share/api/(?P<token>[A-Za-z0-9_-]+)/(?P<action>status|read|input|wait|schema|context)"
 shared_terminal_agent_ws_path = r"/lab/share/agent-ws/(?P<token>[A-Za-z0-9_-]+)"
 shared_terminal_asset_path = r"/lab/share/assets/(?P<filename>xterm\.js|xterm\.css|addon-fit\.js)"
 
 WS_CLOSE_SHARE_REVOKED = 4010
 _WS_MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+_MAX_ACTIVE_SHARES = 200
+_MAX_SOCKETS_PER_SHARE = 16
+_MAX_WAITERS_PER_SHARE = 8
+_MAX_INPUT_TEXT_CHARS = 65536
+_MAX_KEYS_PER_REQUEST = 64
+_PONG_TIMEOUT_SECONDS = 60.0
 _SHARES_LOCK = threading.RLock()
 _SHARE_ASSETS_DIR = Path(__file__).resolve().parent.parent / "share_assets"
 _ALLOWED_ASSETS: dict[str, str] = {
@@ -62,6 +69,47 @@ _ALLOWED_ASSETS: dict[str, str] = {
     "addon-fit.js": "application/javascript; charset=utf-8",
     "xterm.css": "text/css; charset=utf-8",
 }
+_SHARE_LOG_TOKEN_RE = re.compile(
+    r"(/lab/share/(?:t|ws|api|agent-ws)/)[A-Za-z0-9_-]+"
+)
+
+
+class ShareTokenLogFilter(logging.Filter):
+    """Scrub share capability tokens from Tornado / Jupyter Server access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if isinstance(record.msg, str) and "/lab/share/" in record.msg:
+                record.msg = _SHARE_LOG_TOKEN_RE.sub(r"\1[REDACTED]", record.msg)
+            if record.args:
+                if isinstance(record.args, tuple):
+                    record.args = tuple(
+                        _SHARE_LOG_TOKEN_RE.sub(r"\1[REDACTED]", a)
+                        if isinstance(a, str) and "/lab/share/" in a
+                        else a
+                        for a in record.args
+                    )
+                elif isinstance(record.args, dict):
+                    record.args = {
+                        k: (
+                            _SHARE_LOG_TOKEN_RE.sub(r"\1[REDACTED]", v)
+                            if isinstance(v, str) and "/lab/share/" in v
+                            else v
+                        )
+                        for k, v in record.args.items()
+                    }
+        except Exception:
+            pass
+        return True
+
+
+def install_share_log_scrubber() -> None:
+    """Attach `ShareTokenLogFilter` to Tornado and Jupyter Server loggers."""
+    flt = ShareTokenLogFilter()
+    for name in ("tornado.access", "tornado.application", "tornado.general", "ServerApp"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, ShareTokenLogFilter) for f in logger.filters):
+            logger.addFilter(flt)
 
 _NAMED_KEYS: dict[str, str] = {
     "enter": "\r",
@@ -139,8 +187,9 @@ class TerminalShareRegistry:
         self._cache_mtime_ns: int = -1
         self._records: list[dict[str, Any]] = []
         self._active_sockets: dict[str, set[Any]] = {}
+        self._active_waiters: dict[str, int] = {}
 
-    def _load_records(self) -> list[dict[str, Any]]:
+    def _load_records(self, *, strict: bool = False) -> list[dict[str, Any]]:
         path = _shares_file_path()
         with _SHARES_LOCK:
             try:
@@ -168,7 +217,9 @@ class TerminalShareRegistry:
                 self._records = clean
                 return [dict(r) for r in clean]
             except Exception:
-                return []
+                if strict:
+                    raise
+                return [dict(r) for r in self._records]
 
     def _save_records(self, records: list[dict[str, Any]]) -> None:
         path = _shares_file_path()
@@ -200,14 +251,19 @@ class TerminalShareRegistry:
         mode: str = "rw",
         ttl_seconds: int = 86400,
         label: str = "",
+        session_key: str = "",
     ) -> dict[str, Any]:
-        clean_mode = "ro" if str(mode).lower() == "ro" else "rw"
-        ttl = max(0, min(int(ttl_seconds), 365 * 86400))
+        clean_mode = "rw" if str(mode).lower() == "rw" else "ro"
+        ttl_int = int(ttl_seconds)
+        if ttl_int < 0:
+            raise ValueError("ttlSeconds must be >= 0")
+        ttl = min(ttl_int, 365 * 86400)
         now = time.time()
         rec: dict[str, Any] = {
             "id": secrets.token_hex(5),
             "token": secrets.token_urlsafe(32),
             "terminal": terminal.strip(),
+            "sessionKey": session_key,
             "mode": clean_mode,
             "label": (label.strip() or terminal.strip())[:80],
             "createdAt": now,
@@ -215,7 +271,9 @@ class TerminalShareRegistry:
             "revoked": False,
         }
         with _SHARES_LOCK:
-            records = [r for r in self._load_records() if _is_share_active(r, now)]
+            records = [r for r in self._load_records(strict=True) if _is_share_active(r, now)]
+            if len(records) >= _MAX_ACTIVE_SHARES:
+                raise ValueError(f"Maximum active share links ({_MAX_ACTIVE_SHARES}) reached")
             records.append(rec)
             self._save_records(records)
         return self._format_for_owner(rec)
@@ -263,9 +321,41 @@ class TerminalShareRegistry:
             ws.kick_revoked("Share link revoked by host")
         return True
 
-    def register_socket(self, share_id: str, ws: Any) -> None:
+    def revoke_for_terminal(self, terminal: str, reason: str = "Shared terminal closed") -> int:
+        """Automatically revoke all shares bound to a shut-down terminal (prevents name-reuse hijack)."""
+        revoked_ids: list[str] = []
+        sockets_to_kick: list[Any] = []
         with _SHARES_LOCK:
-            self._active_sockets.setdefault(share_id, set()).add(ws)
+            records = self._load_records()
+            next_records: list[dict[str, Any]] = []
+            for rec in records:
+                if rec.get("terminal") == terminal:
+                    revoked_ids.append(rec["id"])
+                else:
+                    next_records.append(rec)
+            if not revoked_ids:
+                return 0
+            self._save_records(next_records)
+            for sid in revoked_ids:
+                sockets_to_kick.extend(self._active_sockets.pop(sid, set()))
+
+        for ws in sockets_to_kick:
+            ws.kick_revoked(reason)
+        return len(revoked_ids)
+
+    def register_socket_if_active(
+        self, share_id: str, token: str, ws: Any
+    ) -> tuple[bool, str]:
+        """Atomically verify share is still active & under viewer cap, then register socket."""
+        with _SHARES_LOCK:
+            rec = self.find_by_token(token)
+            if rec is None or rec.get("id") != share_id:
+                return False, "Share link expired or revoked"
+            group = self._active_sockets.setdefault(share_id, set())
+            if len(group) >= _MAX_SOCKETS_PER_SHARE:
+                return False, "Too many concurrent viewers on this share link"
+            group.add(ws)
+            return True, ""
 
     def unregister_socket(self, share_id: str, ws: Any) -> None:
         with _SHARES_LOCK:
@@ -274,6 +364,22 @@ class TerminalShareRegistry:
                 s.discard(ws)
                 if not s:
                     self._active_sockets.pop(share_id, None)
+
+    def acquire_waiter(self, share_id: str) -> bool:
+        with _SHARES_LOCK:
+            cur = self._active_waiters.get(share_id, 0)
+            if cur >= _MAX_WAITERS_PER_SHARE:
+                return False
+            self._active_waiters[share_id] = cur + 1
+            return True
+
+    def release_waiter(self, share_id: str) -> None:
+        with _SHARES_LOCK:
+            cur = self._active_waiters.get(share_id, 0)
+            if cur <= 1:
+                self._active_waiters.pop(share_id, None)
+            else:
+                self._active_waiters[share_id] = cur - 1
 
     def viewer_count(self, share_id: str) -> int:
         with _SHARES_LOCK:
@@ -309,18 +415,69 @@ def get_terminal_share_registry(settings: dict[str, Any]) -> TerminalShareRegist
     return reg
 
 
+def _get_terminal_session_key(settings: dict[str, Any], name: str) -> str:
+    """Return an immutable per-session key (PID for local terminals) to prevent recycled-name hijacks."""
+    if parse_remote_terminal_name(name) is not None:
+        return ""
+    term_manager = settings.get("terminal_manager")
+    term = (getattr(term_manager, "terminals", {}) or {}).get(name) if term_manager else None
+    if term is None:
+        return ""
+    pid = getattr(getattr(term, "ptyproc", None), "pid", None)
+    return f"pid:{pid}" if isinstance(pid, int) and pid > 0 else ""
+
+
 def _terminal_exists(settings: dict[str, Any], name: str) -> bool:
     parsed = parse_remote_terminal_name(name)
     if parsed is not None:
-        node_id, _remote_name = parsed
+        node_id, remote_name = parsed
         ws_ch = get_node_ws_manager(settings).get_channel(node_id)
         if ws_ch is not None:
-            return True
-        return get_remote_node_registry(settings).get_node(node_id) is not None
+            if not ws_ch.terminals:
+                return False
+            return any(str(t.get("name") or "") == remote_name for t in ws_ch.terminals)
+        reg = get_remote_node_registry(settings)
+        if reg.get_node(node_id) is None:
+            return False
+        cached = reg.list_cached_remote_terminals()
+        return any(str(t.get("name") or "") == name for t in cached)
     term_manager = settings.get("terminal_manager")
     if term_manager is None:
         return False
     return name in (getattr(term_manager, "terminals", {}) or {})
+
+
+def _validate_share_terminal(settings: dict[str, Any], share: dict[str, Any]) -> bool:
+    """Check that the bound terminal exists AND has not been recycled into a different session."""
+    term_name = str(share.get("terminal") or "")
+    if not _terminal_exists(settings, term_name):
+        return False
+    expected_key = str(share.get("sessionKey") or "")
+    if expected_key:
+        current_key = _get_terminal_session_key(settings, term_name)
+        if current_key and current_key != expected_key:
+            get_terminal_share_registry(settings).revoke_share(str(share["id"]))
+            return False
+    return True
+
+
+def attach_terminal_share_cleanup(term_manager: Any, serverapp: Any) -> None:
+    """Wrap `term_manager.terminate` so closing a terminal auto-revokes all its share links."""
+    if term_manager is None or getattr(term_manager, "_share_cleanup_attached", False):
+        return
+    orig_terminate = term_manager.terminate
+
+    async def share_aware_terminate(name: str, force: bool = False) -> None:
+        try:
+            get_terminal_share_registry(serverapp.web_app.settings).revoke_for_terminal(
+                name, reason="Shared terminal was closed by host"
+            )
+        except Exception:
+            pass
+        await orig_terminate(name, force=force)
+
+    term_manager.terminate = share_aware_terminate
+    term_manager._share_cleanup_attached = True
 
 
 class TerminalSharesHandler(APIHandler):
@@ -338,7 +495,11 @@ class TerminalSharesHandler(APIHandler):
     @web.authenticated
     @authorized
     async def post(self) -> None:
-        body = self.get_json_body() or {}
+        body = self.get_json_body()
+        if not isinstance(body, dict):
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "Expected JSON object body"}))
+            return
         terminal = str(body.get("terminal") or "").strip()
         if not terminal:
             self.set_status(400)
@@ -350,14 +511,34 @@ class TerminalSharesHandler(APIHandler):
             return
         mode = str(body.get("mode") or "rw").strip().lower()
         if mode not in ("rw", "ro"):
-            mode = "rw"
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "mode must be 'rw' or 'ro'"}))
+            return
         try:
             ttl = int(body.get("ttlSeconds", 86400))
         except (TypeError, ValueError):
-            ttl = 86400
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "ttlSeconds must be an integer >= 0"}))
+            return
+        if ttl < 0:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "ttlSeconds must be >= 0"}))
+            return
         label = str(body.get("label") or "").strip()
+        session_key = _get_terminal_session_key(self.settings, terminal)
         reg = get_terminal_share_registry(self.settings)
-        share = reg.create_share(terminal=terminal, mode=mode, ttl_seconds=ttl, label=label)
+        try:
+            share = reg.create_share(
+                terminal=terminal,
+                mode=mode,
+                ttl_seconds=ttl,
+                label=label,
+                session_key=session_key,
+            )
+        except ValueError as err:
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": str(err)}))
+            return
         self.finish(json.dumps({"ok": True, "share": share}))
 
 
@@ -662,7 +843,12 @@ def _render_shared_terminal_page(
           const bytes = new Uint8Array(ev.data);
           if (bytes.length === 0) return;
           const op = bytes[0];
-          if (op === 0 || op === 2) {{
+          if (op === 2) {{
+            term.reset();
+            if (bytes.length > 1) {{
+              term.write(bytes.subarray(1));
+            }}
+          }} else if (op === 0) {{
             if (bytes.length > 1) {{
               term.write(bytes.subarray(1));
             }}
@@ -691,7 +877,26 @@ def _render_shared_terminal_page(
           setStatus('err', 'Reconnecting…');
           const wait = retryMs;
           retryMs = Math.min(retryMs * 2, 10000);
-          setTimeout(connect, wait);
+          // Probe share status on 1006 so revoked/stopped shares stop reconnecting cleanly.
+          fetch(window.location.pathname + '?format=json', {{ cache: 'no-store' }})
+            .then(function (r) {{
+              if (r.status === 410) {{
+                stopped = true;
+                setStatus('err', 'Revoked');
+                showBanner('Share Link Revoked', 'The host revoked or expired this share link.');
+                return;
+              }}
+              if (r.status === 404) {{
+                stopped = true;
+                setStatus('err', 'Closed');
+                showBanner('Terminal Not Running', 'The shared terminal session is no longer active.');
+                return;
+              }}
+              setTimeout(connect, wait);
+            }})
+            .catch(function () {{
+              setTimeout(connect, wait);
+            }});
         }};
       }}
 
@@ -734,7 +939,7 @@ class SharedTerminalPageHandler(web.RequestHandler):
             )
             return
 
-        if not _terminal_exists(self.settings, share["terminal"]):
+        if not _validate_share_terminal(self.settings, share):
             if self._wants_json():
                 self.set_status(404)
                 self.set_header("Content-Type", "application/json; charset=utf-8")
@@ -791,6 +996,10 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
         self._tunnel_out_queue: asyncio.Queue[bytes | None] | None = None
         self._tunnel_writer_task: asyncio.Task[None] | None = None
         self._pending_in: list[bytes] = []
+        self._last_pong: float = time.monotonic()
+
+    def on_pong(self, data: bytes) -> None:
+        self._last_pong = time.monotonic()
 
     def get_compression_options(self) -> dict[str, Any] | None:
         return None
@@ -808,13 +1017,14 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
         if share is None:
             raise web.HTTPError(403, "Invalid or revoked share link")
         term_name = str(share["terminal"])
-        if not _terminal_exists(self.settings, term_name):
+        if not _validate_share_terminal(self.settings, share):
             raise web.HTTPError(404, "Shared terminal is not running")
 
         self._share_id = str(share["id"])
         self._share_token = token
         self._term_name = term_name
-        self._read_only = str(share.get("mode") or "rw") == "ro"
+        # Fail closed: anything other than explicit "rw" is treated as view-only.
+        self._read_only = str(share.get("mode") or "").lower() != "rw"
         self._expires_at = float(share.get("expiresAt") or 0)
         resp = super().get(token, *args, **kwargs)
         if resp is not None:
@@ -822,8 +1032,13 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
 
     async def open(self, token: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
         _set_ws_nodelay(self)
+        self._last_pong = time.monotonic()
         reg = get_terminal_share_registry(self.settings)
-        reg.register_socket(self._share_id, self)
+        ok, err_reason = reg.register_socket_if_active(self._share_id, self._share_token, self)
+        if not ok:
+            self._closed = True
+            self.close(code=WS_CLOSE_SHARE_REVOKED, reason=err_reason[:120])
+            return
 
         term_name = self._term_name
         remote_parsed = parse_remote_terminal_name(term_name)
@@ -943,11 +1158,14 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
     def kick_revoked(self, reason: str = "Share link revoked") -> None:
         if self._closed:
             return
-        self._closed = True
+        self._cleanup()
         try:
             self.close(code=WS_CLOSE_SHARE_REVOKED, reason=reason[:120])
         except Exception:
             pass
+
+    def _is_expired(self) -> bool:
+        return self._expires_at > 0 and time.time() >= self._expires_at
 
     def _forward_to_upstream(self, payload: bytes) -> None:
         if self._read_only or self._upstream is None or not payload:
@@ -967,11 +1185,25 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
     async def _keepalive_and_expiry(self) -> None:
         try:
             while not self._closed:
-                await asyncio.sleep(15.0)
+                sleep_s = 15.0
+                if self._expires_at > 0:
+                    rem = self._expires_at - time.time()
+                    if rem <= 0:
+                        self.kick_revoked("Share link expired")
+                        break
+                    sleep_s = max(0.2, min(15.0, rem))
+                await asyncio.sleep(sleep_s)
                 if self._closed or self.ws_connection is None:
                     break
-                if self._expires_at > 0 and time.time() >= self._expires_at:
+                if self._is_expired():
                     self.kick_revoked("Share link expired")
+                    break
+                if (time.monotonic() - self._last_pong) > _PONG_TIMEOUT_SECONDS:
+                    self._cleanup()
+                    try:
+                        self.close(code=1001, reason="Ping timeout")
+                    except Exception:
+                        pass
                     break
                 try:
                     self.ping(b"")
@@ -1020,11 +1252,16 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
                     pass
 
     def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
-        if self._closed or self._read_only:
+        if self._closed:
+            return
+        if self._is_expired():
+            self.kick_revoked("Share link expired")
+            return
+        if self._read_only:
             # Server-side enforcement: view-only guests can NEVER send stdin or resize.
             return
         payload = message if isinstance(message, bytes) else message.encode("utf-8")
-        if not payload or payload[0] not in (0, 1):
+        if not payload or payload[0] not in (0, 1) or len(payload) > _MAX_INPUT_TEXT_CHARS + 1:
             return
         if self._tunnel_channel is not None and self._tunnel_sid is not None:
             try:
@@ -1041,7 +1278,7 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
         except Exception:
             pass
 
-    def on_close(self) -> None:
+    def _cleanup(self) -> None:
         self._closed = True
         self._pending_in.clear()
         if self._share_id:
@@ -1069,6 +1306,9 @@ class SharedTerminalWebSocketHandler(WebSocketHandler):
         if self._ping_task is not None and not self._ping_task.done():
             self._ping_task.cancel()
             self._ping_task = None
+
+    def on_close(self) -> None:
+        self._cleanup()
 
 
 # =============================================================================
@@ -1182,6 +1422,11 @@ async def _dispatch_agent_input(
     keys: list[str] | None = None,
     delay_ms: int = 40,
 ) -> dict[str, Any]:
+    if len(text) > _MAX_INPUT_TEXT_CHARS:
+        raise ValueError(f"text exceeds maximum length ({_MAX_INPUT_TEXT_CHARS} chars)")
+    key_list = keys or []
+    if len(key_list) > _MAX_KEYS_PER_REQUEST:
+        raise ValueError(f"keys array exceeds maximum length ({_MAX_KEYS_PER_REQUEST})")
     delay_s = max(0.0, min(float(delay_ms), 500.0)) / 1000.0
     sent_steps = 0
     if text:
@@ -1197,7 +1442,7 @@ async def _dispatch_agent_input(
         sent_steps += 1
 
     resolved_keys: list[str] = []
-    for raw_key in keys or []:
+    for raw_key in key_list:
         k = str(raw_key).strip().lower()
         if not k:
             continue
@@ -1213,6 +1458,23 @@ async def _dispatch_agent_input(
         sent_steps += 1
 
     return {"ok": True, "sentSteps": sent_steps, "keys": resolved_keys}
+
+
+_NESTED_QUANTIFIER_RE = re.compile(
+    r"(\([^)]*[+*?][^)]*\)[+*?{])|(\(\?)|(\\[1-9])"
+)
+
+
+def _compile_safe_wait_pattern(pattern_str: str) -> re.Pattern[str]:
+    """Reject ReDoS-prone regex constructs (nested quantifiers, lookarounds, backrefs)."""
+    if not pattern_str or len(pattern_str) > 128:
+        raise ValueError("Valid 'pattern' (1..128 chars) is required")
+    if _NESTED_QUANTIFIER_RE.search(pattern_str):
+        raise ValueError(
+            "Unsafe regex construct rejected (nested quantifiers, lookarounds, or backreferences). "
+            "Use simple regex or until='contains' for literal substring matching."
+        )
+    return re.compile(pattern_str)
 
 
 async def _collect_single_terminal_telemetry(
@@ -1265,6 +1527,7 @@ def _build_stap_endpoints(handler: web.RequestHandler, token: str) -> dict[str, 
     return {
         "page": f"{http_root}/lab/share/t/{tok}",
         "status": f"{http_root}/lab/share/api/{tok}/status",
+        "context": f"{http_root}/lab/share/api/{tok}/context",
         "read": f"{http_root}/lab/share/api/{tok}/read",
         "input": f"{http_root}/lab/share/api/{tok}/input",
         "wait": f"{http_root}/lab/share/api/{tok}/wait",
@@ -1278,7 +1541,7 @@ def _build_stap_schema(
 ) -> dict[str, Any]:
     mode = str(share.get("mode") or "rw")
     endpoints = _build_stap_endpoints(handler, token)
-    caps = ["status", "read", "wait", "agentWs"]
+    caps = ["status", "context", "read", "wait", "agentWs"]
     if mode == "rw":
         caps.extend(["input", "keys"])
     return {
@@ -1332,7 +1595,7 @@ async def _build_stap_status_payload(
     )
     tail_lines, recent_output, total_lines = _clean_plain_lines(raw_hist, max_lines=lines)
     state = _infer_semantic_state(telem, tail_lines)
-    caps = ["status", "read", "wait", "agentWs"] + (["input", "keys"] if mode == "rw" else [])
+    caps = ["status", "context", "read", "wait", "agentWs"] + (["input", "keys"] if mode == "rw" else [])
     return {
         "protocol": "orbitterm-stap/1.0",
         "label": str(share.get("label") or term_name),
@@ -1356,6 +1619,12 @@ async def _build_stap_status_payload(
 class SharedTerminalAgentApiHandler(web.RequestHandler):
     """Scoped Agent-to-Agent HTTP JSON API (`/lab/share/api/<token>/<action>`)."""
 
+    def initialize(self) -> None:
+        self._client_closed: bool = False
+
+    def on_connection_close(self) -> None:
+        self._client_closed = True
+
     def check_xsrf_cookie(self) -> None:
         # Authenticated solely by the 256-bit capability token in the path (no cookies used).
         return None
@@ -1373,7 +1642,7 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
             self.set_status(410)
             self.finish(json.dumps({"ok": False, "error": "Share link expired or revoked"}))
             return None
-        if not _terminal_exists(self.settings, share["terminal"]):
+        if not _validate_share_terminal(self.settings, share):
             self.set_status(404)
             self.finish(json.dumps({"ok": False, "error": "Shared terminal is not running"}))
             return None
@@ -1395,6 +1664,59 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
             try:
                 payload = await _build_stap_status_payload(self, share, token, lines=lines)
                 self.finish(json.dumps(payload))
+            except Exception as err:
+                self.set_status(502)
+                self.finish(json.dumps({"ok": False, "error": str(err)}))
+            return
+        if action == "context":
+            try:
+                max_turns = max(1, min(int(self.get_query_argument("turns", "8")), 30))
+            except ValueError:
+                max_turns = 8
+            try:
+                max_lines = max(10, min(int(self.get_query_argument("lines", "50")), 300))
+            except ValueError:
+                max_lines = 50
+            try:
+                term_name = str(share["terminal"])
+                parsed = parse_remote_terminal_name(term_name)
+                if parsed is not None:
+                    node_id, remote_name = parsed
+                    ch = get_node_ws_manager(self.settings).get_channel(node_id)
+                    if ch is not None:
+                        ctx = await ch.rpc(
+                            "terminal_context",
+                            {"name": remote_name, "turns": max_turns, "lines": max_lines},
+                            timeout=10.0,
+                        )
+                    else:
+                        node_reg = get_remote_node_registry(self.settings)
+                        node = node_reg.get_node(node_id)
+                        if node is None:
+                            raise FileNotFoundError(f"Remote node not found: {node_id}")
+                        ctx = await asyncio.to_thread(
+                            node_reg.request_json,
+                            node,
+                            "GET",
+                            f"/lab/api/terminal-context/{urllib.parse.quote(remote_name, safe='')}?turns={max_turns}&lines={max_lines}",
+                            None,
+                            10.0,
+                        )
+                else:
+                    from .terminal_mesh_handler import collect_local_terminal_context
+
+                    ctx = await asyncio.to_thread(
+                        collect_local_terminal_context,
+                        self.settings,
+                        term_name,
+                        max_turns=max_turns,
+                        max_lines=max_lines,
+                    )
+                if isinstance(ctx, dict):
+                    ctx["label"] = str(share.get("label") or term_name)
+                    ctx["mode"] = str(share.get("mode") or "rw")
+                    ctx["readOnly"] = True
+                self.finish(json.dumps(ctx))
             except Exception as err:
                 self.set_status(502)
                 self.finish(json.dumps({"ok": False, "error": str(err)}))
@@ -1447,7 +1769,7 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
             return
 
         if action == "input":
-            if str(share.get("mode") or "rw") == "ro":
+            if str(share.get("mode") or "").lower() != "rw":
                 self.set_status(403)
                 self.finish(
                     json.dumps({"ok": False, "error": "Share link is view-only (ro); input denied"})
@@ -1465,6 +1787,48 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
                 delay_ms = int(body.get("delayMs", 40))
             except (TypeError, ValueError):
                 delay_ms = 40
+            target_mode = str(body.get("targetMode") or "auto").strip().lower()
+            if target_mode not in ("auto", "shell", "agent"):
+                self.set_status(400)
+                self.finish(
+                    json.dumps(
+                        {"ok": False, "error": "targetMode must be 'auto', 'shell', or 'agent'"}
+                    )
+                )
+                return
+            if target_mode != "auto":
+                telem = await _collect_single_terminal_telemetry(
+                    self.settings, str(share["terminal"])
+                )
+                ak = telem.get("agentKind")
+                if target_mode == "shell" and ak:
+                    self.set_status(409)
+                    self.finish(
+                        json.dumps(
+                            {
+                                "ok": False,
+                                "guardBlocked": True,
+                                "detectedAgentKind": ak,
+                                "error": (
+                                    f"Foreground Guard blocked shell write: shared terminal is running "
+                                    f"interactive agent '{ak}'. Pass targetMode='agent' to message the agent."
+                                ),
+                            }
+                        )
+                    )
+                    return
+                if target_mode == "agent" and not ak:
+                    self.set_status(409)
+                    self.finish(
+                        json.dumps(
+                            {
+                                "ok": False,
+                                "guardBlocked": True,
+                                "error": "Foreground Guard blocked agent write: no interactive agent detected.",
+                            }
+                        )
+                    )
+                    return
             try:
                 res = await _dispatch_agent_input(
                     self.settings,
@@ -1478,6 +1842,9 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
             except ValueError as err:
                 self.set_status(400)
                 self.finish(json.dumps({"ok": False, "error": str(err)}))
+            except FileNotFoundError as err:
+                self.set_status(404)
+                self.finish(json.dumps({"ok": False, "error": str(err)}))
             except Exception as err:
                 self.set_status(502)
                 self.finish(json.dumps({"ok": False, "error": str(err)}))
@@ -1485,26 +1852,32 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
 
         if action == "wait":
             until = str(body.get("until") or "idle").strip().lower()
-            if until not in ("idle", "pattern", "change"):
+            if until not in ("idle", "pattern", "contains", "change"):
                 self.set_status(400)
                 self.finish(
-                    json.dumps({"ok": False, "error": "'until' must be 'idle', 'pattern', or 'change'"})
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "error": "'until' must be 'idle', 'pattern', 'contains', or 'change'",
+                        }
+                    )
                 )
                 return
             pattern_str = str(body.get("pattern") or "")
             pattern_re: re.Pattern[str] | None = None
             if until == "pattern":
+                try:
+                    pattern_re = _compile_safe_wait_pattern(pattern_str)
+                except (ValueError, re.error) as err:
+                    self.set_status(400)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+                    return
+            elif until == "contains":
                 if not pattern_str or len(pattern_str) > 256:
                     self.set_status(400)
                     self.finish(
-                        json.dumps({"ok": False, "error": "Valid 'pattern' (<=256 chars) is required"})
+                        json.dumps({"ok": False, "error": "Valid 'pattern' (1..256 chars) is required"})
                     )
-                    return
-                try:
-                    pattern_re = re.compile(pattern_str, re.MULTILINE)
-                except re.error as err:
-                    self.set_status(400)
-                    self.finish(json.dumps({"ok": False, "error": f"Invalid regex: {err}"}))
                     return
             try:
                 idle_sec = max(0.3, min(float(body.get("idleSeconds", 2.0)), 60.0))
@@ -1516,59 +1889,91 @@ class SharedTerminalAgentApiHandler(web.RequestHandler):
             require_change = bool(body.get("requireChange", False))
 
             reg = get_terminal_share_registry(self.settings)
+            share_id = str(share["id"])
+            if not reg.acquire_waiter(share_id):
+                self.set_status(429)
+                self.finish(
+                    json.dumps({"ok": False, "error": "Too many concurrent wait requests on this share"})
+                )
+                return
+
             term_name = str(share["terminal"])
             started = time.monotonic()
             deadline = started + timeout_sec
             last_change_at = started
             saw_change = False
-
-            initial_raw = await _read_shared_terminal_plain(self.settings, term_name)
-            _, initial_content, _ = _clean_plain_lines(initial_raw, max_lines=lines)
-            baseline_digest = since_digest or _text_digest(initial_content)
-            last_digest = _text_digest(initial_content)
-            if since_digest and last_digest != since_digest:
-                saw_change = True
-
-            matched = False
-            reason = "timeout"
-            while time.monotonic() < deadline:
-                if reg.find_by_token(token) is None:
-                    self.set_status(410)
-                    self.finish(json.dumps({"ok": False, "error": "Share link revoked while waiting"}))
-                    return
-                raw = await _read_shared_terminal_plain(self.settings, term_name)
-                tail, content, _ = _clean_plain_lines(raw, max_lines=lines)
-                cur_digest = _text_digest(content)
-                now = time.monotonic()
-                if cur_digest != last_digest:
-                    last_digest = cur_digest
-                    last_change_at = now
-                    saw_change = True
-                if cur_digest != baseline_digest:
+            try:
+                initial_raw = await _read_shared_terminal_plain(self.settings, term_name)
+                _, initial_content, _ = _clean_plain_lines(initial_raw, max_lines=lines)
+                baseline_digest = since_digest or _text_digest(initial_content)
+                last_digest = _text_digest(initial_content)
+                if since_digest and last_digest != since_digest:
                     saw_change = True
 
-                if until == "change" and saw_change:
-                    matched, reason = True, "change"
-                    break
-                if until == "pattern" and pattern_re is not None and pattern_re.search(content):
-                    matched, reason = True, "pattern"
-                    break
-                if until == "idle":
-                    if (not require_change or saw_change) and (now - last_change_at) >= idle_sec:
-                        matched, reason = True, "idle"
+                matched = False
+                reason = "timeout"
+                while time.monotonic() < deadline and not self._client_closed:
+                    if reg.find_by_token(token) is None:
+                        self.set_status(410)
+                        self.finish(
+                            json.dumps({"ok": False, "error": "Share link revoked while waiting"})
+                        )
+                        return
+                    if not _validate_share_terminal(self.settings, share):
+                        self.set_status(404)
+                        self.finish(
+                            json.dumps({"ok": False, "error": "Shared terminal closed while waiting"})
+                        )
+                        return
+                    raw = await _read_shared_terminal_plain(self.settings, term_name)
+                    tail, content, _ = _clean_plain_lines(raw, max_lines=lines)
+                    cur_digest = _text_digest(content)
+                    now = time.monotonic()
+                    if cur_digest != last_digest:
+                        last_digest = cur_digest
+                        last_change_at = now
+                        saw_change = True
+                    if cur_digest != baseline_digest:
+                        saw_change = True
+
+                    if until == "change" and saw_change:
+                        matched, reason = True, "change"
                         break
-                await asyncio.sleep(0.25)
+                    if until == "contains" and pattern_str in content:
+                        matched, reason = True, "contains"
+                        break
+                    if until == "pattern" and pattern_re is not None:
+                        if any(pattern_re.search(ln[:2048]) for ln in tail):
+                            matched, reason = True, "pattern"
+                            break
+                    if until == "idle":
+                        if (not require_change or saw_change) and (now - last_change_at) >= idle_sec:
+                            matched, reason = True, "idle"
+                            break
+                    await asyncio.sleep(0.25)
 
-            payload = await _build_stap_status_payload(self, share, token, lines=lines)
-            payload.update(
-                {
-                    "ok": True,
-                    "matched": matched,
-                    "reason": reason,
-                    "elapsedMs": int((time.monotonic() - started) * 1000),
-                }
-            )
-            self.finish(json.dumps(payload))
+                if self._client_closed:
+                    return
+                payload = await _build_stap_status_payload(self, share, token, lines=lines)
+                payload.update(
+                    {
+                        "ok": True,
+                        "matched": matched,
+                        "reason": reason,
+                        "elapsedMs": int((time.monotonic() - started) * 1000),
+                    }
+                )
+                self.finish(json.dumps(payload))
+            except FileNotFoundError as err:
+                if not self._client_closed:
+                    self.set_status(404)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+            except Exception as err:
+                if not self._client_closed:
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+            finally:
+                reg.release_waiter(share_id)
             return
 
         self.set_status(405)
@@ -1594,6 +1999,14 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
         self._tunnel_sid: str | None = None
         self._tunnel_out_queue: asyncio.Queue[bytes | None] | None = None
         self._tunnel_writer_task: asyncio.Task[None] | None = None
+        self._cmd_tasks: set[asyncio.Task[None]] = set()
+        self._cmd_sem: asyncio.Semaphore = asyncio.Semaphore(4)
+        self._input_lock: asyncio.Lock = asyncio.Lock()
+        self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._last_pong: float = time.monotonic()
+
+    def on_pong(self, data: bytes) -> None:
+        self._last_pong = time.monotonic()
 
     def get_compression_options(self) -> dict[str, Any] | None:
         return None
@@ -1613,13 +2026,14 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
         if share is None:
             raise web.HTTPError(403, "Invalid or revoked share link")
         term_name = str(share["terminal"])
-        if not _terminal_exists(self.settings, term_name):
+        if not _validate_share_terminal(self.settings, share):
             raise web.HTTPError(404, "Shared terminal is not running")
         self._share = share
         self._share_id = str(share["id"])
         self._share_token = token
         self._term_name = term_name
-        self._read_only = str(share.get("mode") or "rw") == "ro"
+        # Fail closed: anything other than explicit "rw" is view-only.
+        self._read_only = str(share.get("mode") or "").lower() != "rw"
         self._expires_at = float(share.get("expiresAt") or 0)
         resp = super().get(token, *args, **kwargs)
         if resp is not None:
@@ -1627,14 +2041,26 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
 
     async def open(self, token: str, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
         _set_ws_nodelay(self)
-        get_terminal_share_registry(self.settings).register_socket(self._share_id, self)
+        self._last_pong = time.monotonic()
+        reg = get_terminal_share_registry(self.settings)
+        ok, err_reason = reg.register_socket_if_active(self._share_id, self._share_token, self)
+        if not ok:
+            self._closed = True
+            self.close(code=WS_CLOSE_SHARE_REVOKED, reason=err_reason[:120])
+            return
 
         try:
             snap = await _build_stap_status_payload(self, self._share, token, lines=60)
+            if self._closed:
+                return
             snap["type"] = "snapshot"
             await self.write_message(json.dumps(snap), binary=False)
         except Exception:
-            pass
+            if self._closed:
+                return
+
+        if self._closed:
+            return
 
         # Attach live PTY stream and forward clean ANSI-stripped text chunks as JSON events.
         term_name = self._term_name
@@ -1653,21 +2079,38 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
                     try:
                         out_q.put_nowait(pkt)
                     except asyncio.QueueFull:
-                        pass
+                        self._cleanup()
+                        try:
+                            self.close(code=1011, reason="Slow consumer")
+                        except Exception:
+                            pass
 
                 async def _writer() -> None:
+                    clean_exit = False
                     try:
                         while not self._closed:
                             pkt = await out_q.get()
                             if pkt is None or self._closed or self.ws_connection is None:
                                 break
+                            if pkt and pkt[0] == 3:
+                                clean_exit = True
                             await self._emit_pty_packet(pkt)
+                            if clean_exit:
+                                break
                     except Exception:
                         pass
+                    finally:
+                        if not self._closed:
+                            self._cleanup()
+                            try:
+                                self.close(code=1000 if clean_exit else 1011)
+                            except Exception:
+                                pass
 
                 try:
                     self._tunnel_sid = ws_ch.open_pty_stream(remote_name, _on_tunnel_frame)
                 except Exception:
+                    self._cleanup()
                     self.close(code=1011, reason="Reverse tunnel closed")
                     return
                 self._tunnel_writer_task = asyncio.create_task(_writer())
@@ -1709,6 +2152,15 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
                 except Exception:
                     self._upstream = None
 
+        if self._closed:
+            if self._upstream is not None:
+                try:
+                    self._upstream.close()
+                except Exception:
+                    pass
+                self._upstream = None
+            return
+
         if self._upstream is not None:
             _set_ws_nodelay(self._upstream)
             self._pump_task = asyncio.create_task(self._pump_upstream())
@@ -1719,20 +2171,28 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
             return
         op = pkt[0]
         if op == 0 and len(pkt) > 1:
-            raw = pkt[1:].decode("utf-8", errors="replace")
+            raw = self._utf8_decoder.decode(pkt[1:], final=False)
             plain = _ANSI_ESCAPE_RE.sub("", raw).replace("\r\n", "\n")
+            plain = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", plain)
             if plain:
                 await self.write_message(
                     json.dumps({"type": "output", "text": plain}), binary=False
                 )
         elif op == 3:
+            tail = self._utf8_decoder.decode(b"", final=True)
+            if tail:
+                await self.write_message(
+                    json.dumps({"type": "output", "text": tail}), binary=False
+                )
             await self.write_message(json.dumps({"type": "exit"}), binary=False)
+            self._cleanup()
             self.close(code=1000, reason="Terminal exited")
 
     async def _pump_upstream(self) -> None:
         upstream = self._upstream
         if upstream is None:
             return
+        clean_exit = False
         try:
             while not self._closed:
                 msg = await upstream.read_message()
@@ -1743,28 +2203,58 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
                         parsed = json.loads(msg)
                         if isinstance(parsed, list) and len(parsed) >= 2 and parsed[0] == "stdout":
                             plain = _ANSI_ESCAPE_RE.sub("", str(parsed[1])).replace("\r\n", "\n")
+                            plain = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", plain)
                             if plain:
                                 await self.write_message(
                                     json.dumps({"type": "output", "text": plain}), binary=False
                                 )
                         elif isinstance(parsed, list) and parsed and parsed[0] == "disconnect":
+                            clean_exit = True
                             await self.write_message(json.dumps({"type": "exit"}), binary=False)
                             break
                     except Exception:
                         pass
                 elif isinstance(msg, bytes):
+                    if msg and msg[0] == 3:
+                        clean_exit = True
                     await self._emit_pty_packet(msg)
+                    if clean_exit:
+                        break
         except Exception:
             pass
+        finally:
+            if not self._closed:
+                self._cleanup()
+                try:
+                    self.close(code=1000 if clean_exit else 1011)
+                except Exception:
+                    pass
+
+    def _is_expired(self) -> bool:
+        return self._expires_at > 0 and time.time() >= self._expires_at
 
     async def _keepalive_and_expiry(self) -> None:
         try:
             while not self._closed:
-                await asyncio.sleep(15.0)
+                sleep_s = 15.0
+                if self._expires_at > 0:
+                    rem = self._expires_at - time.time()
+                    if rem <= 0:
+                        self.kick_revoked("Share link expired")
+                        break
+                    sleep_s = max(0.2, min(15.0, rem))
+                await asyncio.sleep(sleep_s)
                 if self._closed or self.ws_connection is None:
                     break
-                if self._expires_at > 0 and time.time() >= self._expires_at:
+                if self._is_expired():
                     self.kick_revoked("Share link expired")
+                    break
+                if (time.monotonic() - self._last_pong) > _PONG_TIMEOUT_SECONDS:
+                    self._cleanup()
+                    try:
+                        self.close(code=1001, reason="Ping timeout")
+                    except Exception:
+                        pass
                     break
                 try:
                     self.ping(b"")
@@ -1776,7 +2266,7 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
     def kick_revoked(self, reason: str = "Share link revoked") -> None:
         if self._closed:
             return
-        self._closed = True
+        self._cleanup()
         try:
             self.close(code=WS_CLOSE_SHARE_REVOKED, reason=reason[:120])
         except Exception:
@@ -1785,79 +2275,107 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
     def on_message(self, message: str | bytes) -> None:  # type: ignore[override]
         if self._closed:
             return
+        if self._is_expired():
+            self.kick_revoked("Share link expired")
+            return
+        if len(self._cmd_tasks) >= 16:
+            return
         try:
             raw = message.decode("utf-8") if isinstance(message, bytes) else message
             msg = json.loads(raw)
         except Exception:
             return
         if isinstance(msg, dict):
-            asyncio.create_task(self._handle_command(msg))
+            task = asyncio.create_task(self._handle_command(msg))
+            self._cmd_tasks.add(task)
+            task.add_done_callback(self._cmd_tasks.discard)
 
     async def _handle_command(self, msg: dict[str, Any]) -> None:
-        mtype = str(msg.get("type") or "").strip().lower()
-        req_id = msg.get("reqId")
-        try:
-            if mtype == "ping":
-                await self.write_message(json.dumps({"type": "pong", "reqId": req_id}), binary=False)
+        async with self._cmd_sem:
+            if self._closed or self.ws_connection is None:
                 return
-            if mtype == "status":
-                lines = max(1, min(int(msg.get("lines", 40)), 500))
-                payload = await _build_stap_status_payload(
-                    self, self._share, self._share_token, lines=lines
-                )
-                payload["type"] = "status"
-                if req_id is not None:
-                    payload["reqId"] = req_id
-                await self.write_message(json.dumps(payload), binary=False)
+            if self._is_expired():
+                self.kick_revoked("Share link expired")
                 return
-            if mtype == "input":
-                if self._read_only:
+            mtype = str(msg.get("type") or "").strip().lower()
+            req_id = msg.get("reqId")
+            try:
+                if mtype == "ping":
                     await self.write_message(
-                        json.dumps(
-                            {
-                                "type": "error",
-                                "reqId": req_id,
-                                "error": "Share link is view-only (ro); input denied",
-                            }
-                        ),
-                        binary=False,
+                        json.dumps({"type": "pong", "reqId": req_id}), binary=False
                     )
                     return
-                raw_keys = msg.get("keys")
-                keys = [str(k) for k in raw_keys] if isinstance(raw_keys, list) else []
-                res = await _dispatch_agent_input(
-                    self.settings,
-                    self._term_name,
-                    text=str(msg.get("text") or ""),
-                    enter=bool(msg.get("enter", False)),
-                    keys=keys,
-                    delay_ms=int(msg.get("delayMs", 40)),
-                )
-                res["type"] = "ack"
-                if req_id is not None:
-                    res["reqId"] = req_id
-                await self.write_message(json.dumps(res), binary=False)
-                return
-            await self.write_message(
-                json.dumps(
-                    {"type": "error", "reqId": req_id, "error": f"Unknown message type: {mtype}"}
-                ),
-                binary=False,
-            )
-        except Exception as err:
-            if not self._closed and self.ws_connection is not None:
-                try:
-                    await self.write_message(
-                        json.dumps({"type": "error", "reqId": req_id, "error": str(err)}),
-                        binary=False,
+                if mtype == "status":
+                    lines = max(1, min(int(msg.get("lines", 40)), 500))
+                    payload = await _build_stap_status_payload(
+                        self, self._share, self._share_token, lines=lines
                     )
-                except Exception:
-                    pass
+                    if self._closed or self.ws_connection is None:
+                        return
+                    payload["type"] = "status"
+                    if req_id is not None:
+                        payload["reqId"] = req_id
+                    await self.write_message(json.dumps(payload), binary=False)
+                    return
+                if mtype == "input":
+                    if self._read_only:
+                        await self.write_message(
+                            json.dumps(
+                                {
+                                    "type": "error",
+                                    "reqId": req_id,
+                                    "error": "Share link is view-only (ro); input denied",
+                                }
+                            ),
+                            binary=False,
+                        )
+                        return
+                    raw_keys = msg.get("keys")
+                    keys = [str(k) for k in raw_keys] if isinstance(raw_keys, list) else []
+                    async with self._input_lock:
+                        if self._closed:
+                            return
+                        res = await _dispatch_agent_input(
+                            self.settings,
+                            self._term_name,
+                            text=str(msg.get("text") or ""),
+                            enter=bool(msg.get("enter", False)),
+                            keys=keys,
+                            delay_ms=int(msg.get("delayMs", 40)),
+                        )
+                    if self._closed or self.ws_connection is None:
+                        return
+                    res["type"] = "ack"
+                    if req_id is not None:
+                        res["reqId"] = req_id
+                    await self.write_message(json.dumps(res), binary=False)
+                    return
+                await self.write_message(
+                    json.dumps(
+                        {"type": "error", "reqId": req_id, "error": f"Unknown message type: {mtype}"}
+                    ),
+                    binary=False,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                if not self._closed and self.ws_connection is not None:
+                    try:
+                        await self.write_message(
+                            json.dumps({"type": "error", "reqId": req_id, "error": str(err)}),
+                            binary=False,
+                        )
+                    except Exception:
+                        pass
 
-    def on_close(self) -> None:
+    def _cleanup(self) -> None:
         self._closed = True
         if self._share_id:
             get_terminal_share_registry(self.settings).unregister_socket(self._share_id, self)
+        for task in list(self._cmd_tasks):
+            if not task.done():
+                task.cancel()
+        self._cmd_tasks.clear()
         if self._tunnel_channel is not None and self._tunnel_sid is not None:
             try:
                 self._tunnel_channel.close_pty_stream(self._tunnel_sid)
@@ -1881,3 +2399,6 @@ class SharedTerminalAgentWebSocketHandler(WebSocketHandler):
         if self._ping_task is not None and not self._ping_task.done():
             self._ping_task.cancel()
             self._ping_task = None
+
+    def on_close(self) -> None:
+        self._cleanup()
