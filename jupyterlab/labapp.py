@@ -124,6 +124,19 @@ from .handlers.terminal_paste_handler import (
     TerminalPasteImageHandler,
     terminal_paste_image_path,
 )
+from .handlers.agent_router_handler import (
+    AgentRouterAgentsHandler,
+    AgentRouterOperateHandler,
+    AgentRouterPeerItemHandler,
+    AgentRouterPeersHandler,
+    AgentRouterRegisterHandler,
+    router_agents_path,
+    router_operate_path,
+    router_peer_item_path,
+    router_peers_path,
+    router_register_path,
+)
+from .handlers.harness_setup import HarnessSetupHandler, harness_setup_path
 from .handlers.mcp_handler import OrbitTermMcpHandler, mcp_endpoint_path
 from .handlers.rex_features_handler import (
     PortProxyHandler,
@@ -142,19 +155,23 @@ from .handlers.terminal_mesh_handler import (
     BusKvItemHandler,
     BusMessagesHandler,
     BusRolesHandler,
+    NodeInstallScriptHandler,
     NodeJoinAgentScriptHandler,
     NodeJoinInfoHandler,
     NodeJoinScriptHandler,
     SiblingTerminalHandler,
+    SshDeployNodeHandler,
     TerminalContextHandler,
     bus_events_path,
     bus_kv_item_path,
     bus_kv_path,
     bus_messages_path,
     bus_roles_path,
+    node_install_script_path,
     node_join_agent_py_path,
     node_join_info_path,
     node_join_script_path,
+    node_ssh_deploy_path,
     sibling_terminal_path,
     terminal_context_path,
 )
@@ -1043,6 +1060,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((node_join_info_path, NodeJoinInfoHandler))
         handlers.append((node_join_script_path, NodeJoinScriptHandler))
         handlers.append((node_join_agent_py_path, NodeJoinAgentScriptHandler))
+        handlers.append((node_install_script_path, NodeInstallScriptHandler))
+        handlers.append((node_ssh_deploy_path, SshDeployNodeHandler))
+        handlers.append((harness_setup_path, HarnessSetupHandler))
         handlers.append((remote_node_terminals_path, RemoteNodeTerminalsHandler))
         handlers.append((remote_node_item_path, RemoteNodeItemHandler))
         handlers.append((remote_nodes_path, RemoteNodesHandler))
@@ -1056,6 +1076,11 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((bus_kv_path, BusKvHandler))
         handlers.append((bus_roles_path, BusRolesHandler))
         handlers.append((mcp_endpoint_path, OrbitTermMcpHandler))
+        handlers.append((router_agents_path, AgentRouterAgentsHandler))
+        handlers.append((router_operate_path, AgentRouterOperateHandler))
+        handlers.append((router_register_path, AgentRouterRegisterHandler))
+        handlers.append((router_peer_item_path, AgentRouterPeerItemHandler))
+        handlers.append((router_peers_path, AgentRouterPeersHandler))
         handlers.append((terminal_upload_path, TerminalFileUploadHandler))
         handlers.append((port_proxy_path, PortProxyHandler))
         handlers.append((session_restore_path, SessionRestoreHandler))
@@ -1220,6 +1245,46 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         self.serverapp.web_app.settings["page_config_data"] = page_config
 
         # Extend Server handlers with jupyterlab handlers.
+        # Persist active Hub coordinates (0600) once the HTTP server binds its port,
+        # so external MCP clients (`jlab mcp` spawned by desktop Claude/agy/Cursor)
+        # discover this Hub reliably.
+        def _persist_last_hub() -> None:
+            try:
+                from pathlib import Path as _Path
+                import time as _time
+
+                conn_url = getattr(self.serverapp, "connection_url", "") or ""
+                hub_base = conn_url.split("?", 1)[0].rstrip("/")
+                if not hub_base:
+                    port = getattr(self.serverapp, "port", 0)
+                    if port:
+                        b_url = str(self.serverapp.web_app.settings.get("base_url") or "/").rstrip("/")
+                        hub_base = f"http://127.0.0.1:{port}{b_url}"
+                hub_token = getattr(getattr(self.serverapp, "identity_provider", None), "token", "") or ""
+                if hub_base:
+                    cfg_dir = os.environ.get("JUPYTER_CONFIG_DIR")
+                    hub_dir = _Path(cfg_dir).expanduser() if cfg_dir else (_Path.home() / ".jupyter")
+                    hub_dir.mkdir(parents=True, exist_ok=True)
+                    hub_file = hub_dir / "orbitterm_last_hub.json"
+                    tmp_hub = hub_dir / f".orbitterm_last_hub.{os.getpid()}.tmp"
+                    fd = os.open(tmp_hub, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        json.dump(
+                            {
+                                "url": hub_base,
+                                "token": hub_token,
+                                "pid": os.getpid(),
+                                "updatedAt": _time.time(),
+                            },
+                            fh,
+                        )
+                    os.replace(tmp_hub, hub_file)
+                    os.chmod(hub_file, 0o600)
+            except Exception as err:
+                self.log.warning("Failed to persist orbitterm_last_hub.json: %s", err)
+
+        IOLoop.current().add_callback(_persist_last_hub)
+
         self.handlers.extend(handlers)
         super().initialize_handlers()
 

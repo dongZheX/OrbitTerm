@@ -161,6 +161,8 @@ export interface ITerminalSidebarActions {
   previewPortForTerminal?: (name: string) => Promise<void>;
   openSessionPicker?: () => void;
   restorePreviousSessions?: () => Promise<void>;
+  openHarnessSetup?: () => Promise<void>;
+  openAgentRouter?: () => Promise<void>;
   openRemoteMachines?: () => Promise<void>;
   tileGroup: (groupId: string) => Promise<void>;
   applyTilePreset: (preset: TerminalTilePreset) => Promise<void>;
@@ -2119,6 +2121,32 @@ function TerminalSidebarComponent({
                   </button>
                 </div>
               </div>
+
+              {actions.openHarnessSetup && (
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitActionBtn"
+                  onClick={() => {
+                    setShowPrefs(false);
+                    void actions.openHarnessSetup?.();
+                  }}
+                >
+                  {trans.__('⚡ One-Click Agent Setup (MCP + Skill)…')}
+                </button>
+              )}
+
+              {actions.openAgentRouter && (
+                <button
+                  type="button"
+                  className="jp-TerminalSidebar-splitActionBtn"
+                  onClick={() => {
+                    setShowPrefs(false);
+                    void actions.openAgentRouter?.();
+                  }}
+                >
+                  {trans.__('🔀 OrbitSwitch Agent Router…')}
+                </button>
+              )}
 
               {actions.restorePreviousSessions && (
                 <button

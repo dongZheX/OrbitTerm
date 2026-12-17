@@ -67,6 +67,33 @@ def _discover_server() -> tuple[str, str]:
     except Exception:
         pass
 
+    # Fallback: OrbitTerm's last active Hub pointer (helps external desktop agents
+    # like agy/Claude/Cursor when `jlab mcp` runs outside a JupyterLab terminal).
+    try:
+        cfg_dir = os.environ.get("JUPYTER_CONFIG_DIR")
+        hub_file = (
+            Path(cfg_dir).expanduser() / "orbitterm_last_hub.json"
+            if cfg_dir
+            else Path.home() / ".jupyter" / "orbitterm_last_hub.json"
+        )
+        if hub_file.is_file():
+            info = json.loads(hub_file.read_text(encoding="utf-8"))
+            url = str(info.get("url") or "").strip().rstrip("/")
+            token = str(info.get("token") or "").strip()
+            pid = info.get("pid")
+            alive = True
+            if isinstance(pid, int) and pid > 0:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    alive = False
+                except PermissionError:
+                    alive = True
+            if url and alive:
+                return url, token
+    except Exception:
+        pass
+
     raise RuntimeError(
         "Could not locate a running JupyterLab server. "
         "Run inside a JupyterLab terminal or set JLAB_SERVER_URL and JLAB_TOKEN."
@@ -1603,6 +1630,329 @@ def _cmd_upload(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_setup(args: argparse.Namespace) -> int:
+    """One-click configure OrbitTerm MCP + Skill for installed AI Agent harnesses."""
+    from jupyterlab.handlers.harness_setup import (
+        configure_harnesses,
+        detect_harnesses,
+        resolve_jlab_mcp_invocation,
+        uninstall_harnesses,
+    )
+
+    if args.list:
+        cmd, cmd_args = resolve_jlab_mcp_invocation()
+        items = detect_harnesses()
+        if args.json:
+            print(json.dumps({"ok": True, "jlabCommand": [cmd, *cmd_args], "harnesses": items}, ensure_ascii=False, indent=2))
+            return 0
+        print(f"MCP command: {' '.join([cmd, *cmd_args])}")
+        for it in items:
+            det = "detected" if it["detected"] else "not-found"
+            mcp_s = "MCP:ON " if it["mcpConfigured"] else "MCP:off"
+            sk_s = "Skill:ON " if it["skillInstalled"] else "Skill:off"
+            print(f"  {it['id']:<10} {it['name']:<20} [{det:<9}] {mcp_s} {sk_s}  ({it['configPath']})")
+        return 0
+
+    targets: list[str] | None
+    if args.all:
+        targets = ["all"]
+    elif args.harnesses:
+        targets = [t.strip() for part in args.harnesses for t in part.split(",") if t.strip()]
+    else:
+        targets = ["auto"]
+
+    if args.uninstall:
+        res = uninstall_harnesses(targets, remove_skill=not args.keep_skill)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("ok") else 1
+        for r in res.get("removed") or []:
+            if r.get("changed"):
+                print(f"  removed orbitterm from {r.get('id')}")
+        print("Uninstall complete.")
+        return 0 if res.get("ok") else 1
+
+    hub_url = None
+    token = None
+    if args.pin_hub:
+        try:
+            hub_url, token = _discover_server()
+        except Exception as err:
+            print(f"Warning: --pin-hub could not discover running Hub ({err}); using auto-discovery.", file=sys.stderr)
+
+    res = configure_harnesses(
+        targets,
+        install_skill=not args.no_skill,
+        hub_url=hub_url,
+        token=token,
+        dry_run=bool(args.dry_run),
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+
+    configured = res.get("configured") or []
+    if not configured:
+        print("No installed AI Agent harnesses detected automatically. Pass --all or --harnesses claude,agy,codex to configure explicitly.")
+        return 0
+    prefix = "[dry-run] " if args.dry_run else ""
+    for r in configured:
+        if r.get("ok"):
+            print(f"  {prefix}✓ {r['name']:<20} -> {r['configPath']}")
+        else:
+            print(f"  {prefix}✗ {r['name']:<20} -> {r.get('error')}", file=sys.stderr)
+    if not args.dry_run and not args.no_skill:
+        print("  ✓ Installed shared Agent Skill (~/.agents/skills/orbitterm/SKILL.md)")
+    print("Restart your Agent CLI/app once to load the 10 `orbitterm_*` MCP tools.")
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_deploy(args: argparse.Namespace) -> int:
+    """One-click push deploy a zero-install OrbitTerm Worker (or full OrbitTerm) over SSH."""
+    payload: dict[str, Any] = {
+        "target": args.target,
+        "port": int(args.port),
+        "installFull": bool(args.install_full),
+    }
+    if args.node_id:
+        payload["nodeId"] = args.node_id
+    if args.name:
+        payload["name"] = args.name
+    if args.hub:
+        payload["hubUrl"] = args.hub
+    res = _api_request("POST", "/lab/api/nodes/ssh-deploy", payload, timeout=200.0 if args.install_full else 45.0)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        print(f"Deploy failed: {res.get('error')}", file=sys.stderr)
+        if res.get("hint"):
+            print(f"Hint: {res['hint']}", file=sys.stderr)
+        return 1
+    if args.install_full:
+        print(f"Installed full OrbitTerm on {args.target}.")
+    else:
+        status = "ONLINE" if res.get("online") else "started (connecting…)"
+        print(f"Deployed zero-install worker '{res.get('nodeId')}' on {args.target} [{status}]")
+        if res.get("logPath"):
+            print(f"  Remote PID: {res.get('pid')} | Log: {res.get('logPath')}")
+    return 0
+
+
+def _cmd_router(args: argparse.Namespace) -> int:
+    """Interact with OrbitSwitch Agent Router (`orbitterm-router/1.0`)."""
+    sub = args.router_action
+
+    if sub == "ls":
+        params: list[tuple[str, str]] = []
+        if args.ready:
+            params.append(("ready", "1"))
+        if args.agents:
+            params.append(("isAgent", "1"))
+        if args.kind:
+            params.append(("kind", args.kind))
+        if args.node:
+            params.append(("node", args.node))
+        if args.owner:
+            params.append(("owner", args.owner))
+        for t in args.tag or []:
+            params.append(("tag", t))
+        q = ("?" + urllib.parse.urlencode(params)) if params else ""
+        res = _api_request("GET", f"/lab/api/router/agents{q}")
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        agents = res.get("agents") or []
+        print(
+            f"OrbitSwitch ({res.get('protocol', 'orbitterm-router/1.0')}): "
+            f"{res.get('readyAgentsCount', 0)} ready agent(s), "
+            f"{res.get('readyShellsCount', 0)} ready shell(s), "
+            f"{res.get('totalCount', len(agents))} total"
+        )
+        for a in agents:
+            status = str(a.get("readiness") or "?").upper()
+            kind = str(a.get("agentKind") or "shell")
+            alias = f" ({a['alias']})" if a.get("alias") else ""
+            tags = ",".join(a.get("tags") or [])
+            cwd = str(a.get("cwd") or "-")
+            lease = f" [leased:{a['lease']['owner']}]" if a.get("lease") else ""
+            print(
+                f"  [{status:<8}] {a['address']:<24}{alias:<18} kind={kind:<8} tags={tags:<24} cwd={cwd}{lease}"
+            )
+        return 0
+
+    if sub == "tag":
+        payload: dict[str, Any] = {"target": args.target}
+        if args.alias is not None:
+            payload["alias"] = args.alias
+        if args.tags is not None:
+            payload["tags"] = [t.strip() for t in args.tags.split(",") if t.strip()]
+        if args.kind is not None:
+            payload["agentKind"] = args.kind
+        if args.ready is not None:
+            payload["readyState"] = args.ready
+        if args.desc is not None:
+            payload["description"] = args.desc
+        res = _api_request("POST", "/lab/api/router/register", payload)
+        if args.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            reg = res.get("registration") or {}
+            print(
+                f"Registered {reg.get('address')} alias={reg.get('alias') or '-'} "
+                f"kind={reg.get('agentKind') or '-'} tags={','.join(reg.get('tags') or [])}"
+            )
+        return 0
+
+    if sub == "peer":
+        p_act = args.peer_action
+        if p_act == "ls":
+            res = _api_request("GET", "/lab/api/router/peers")
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+                return 0
+            peers = res.get("peers") or []
+            if not peers:
+                print("No federated peers configured.")
+                return 0
+            for p in peers:
+                u = p.get("url") or p.get("shareUrl") or "-"
+                print(f"  {p['id']:<16} kind={p['kind']:<5} tags={','.join(p.get('tags') or []):<20} {u}")
+            return 0
+        if p_act == "add":
+            url_str = args.url.strip()
+            p_kind = args.kind or ("stap" if "/lab/share/t/" in url_str else "hub")
+            payload = {
+                "id": args.peer_id,
+                "kind": p_kind,
+                "url": url_str if p_kind == "hub" else None,
+                "shareUrl": url_str if p_kind == "stap" else None,
+                "token": args.token or "",
+                "alias": args.alias,
+                "tags": [t.strip() for t in (args.tags or "").split(",") if t.strip()],
+                "description": args.desc or "",
+            }
+            res = _api_request("POST", "/lab/api/router/peers", payload)
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            else:
+                p = res.get("peer") or {}
+                print(f"Added federated {p.get('kind')} peer '{p.get('id')}'")
+            return 0
+        if p_act == "rm":
+            res = _api_request("DELETE", f"/lab/api/router/peers/{urllib.parse.quote(args.peer_id, safe='')}")
+            print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else f"Removed peer '{args.peer_id}'")
+            return 0
+
+    # All remaining subcommands dispatch through `/lab/api/router/operate`.
+    op_map = {
+        "inspect": "inspect",
+        "read": "read",
+        "ask": "ask",
+        "sibling": "exec_sibling",
+        "exec": "exec",
+        "send": "send",
+        "keys": "keys",
+        "approve": "approve",
+        "interrupt": "interrupt",
+        "claim": "claim",
+        "release": "release",
+    }
+    op = op_map[sub]
+    body: dict[str, Any] = {"op": op}
+    target = getattr(args, "target", None)
+    if target and target != "auto":
+        body["target"] = target
+    else:
+        sel: dict[str, Any] = {"ready": True}
+        if getattr(args, "select_kind", None):
+            sel["kind"] = args.select_kind
+        if getattr(args, "select_node", None):
+            sel["node"] = args.select_node
+        if getattr(args, "select_tag", None):
+            sel["tags"] = [t.strip() for t in args.select_tag.split(",") if t.strip()]
+        body["selector"] = sel
+
+    if getattr(args, "owner", None):
+        body["owner"] = args.owner
+    if getattr(args, "force", False):
+        body["force"] = True
+
+    req_timeout = 35.0
+    if op == "inspect":
+        body["turns"] = int(args.turns)
+        body["lines"] = int(args.lines)
+    elif op == "read":
+        body["lines"] = int(args.lines)
+    elif op == "ask":
+        body["prompt"] = " ".join(args.prompt)
+        body["allowShell"] = bool(args.allow_shell)
+        body["autoClaim"] = bool(args.auto_claim)
+        if args.wait_idle is not None:
+            body["waitIdle"] = float(args.wait_idle)
+            body["timeout"] = float(args.timeout)
+            req_timeout = float(args.timeout) + 15.0
+    elif op == "exec_sibling":
+        body["command"] = " ".join(args.cmd).strip()
+        if args.alias:
+            body["alias"] = args.alias
+        if args.wait:
+            body["waitSeconds"] = float(args.wait)
+            req_timeout = float(args.wait) + 15.0
+    elif op == "exec":
+        body["command"] = " ".join(args.cmd).strip()
+        if args.cwd:
+            body["cwd"] = args.cwd
+        body["timeout"] = float(args.timeout)
+        req_timeout = float(args.timeout) + 15.0
+    elif op == "send":
+        body["command"] = " ".join(args.cmd)
+        body["enter"] = not args.no_enter
+    elif op == "keys":
+        body["keys"] = list(args.keys)
+    elif op == "approve":
+        if args.choice:
+            body["choice"] = args.choice
+    elif op == "interrupt":
+        body["useEsc"] = bool(args.esc)
+    elif op == "claim":
+        body["ttlSeconds"] = float(args.ttl)
+
+    res = _api_request("POST", "/lab/api/router/operate", body, timeout=req_timeout)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    routed = res.get("routedTo") or "-"
+    result = res.get("result") if isinstance(res.get("result"), dict) else res
+    if op == "inspect":
+        print(f"routedTo={routed}")
+        _print_context_human(result)
+    elif op == "read":
+        print(str(result.get("output") or ""))
+    elif op == "exec":
+        if result.get("stdout"):
+            sys.stdout.write(str(result["stdout"]))
+        if result.get("stderr"):
+            sys.stderr.write(str(result["stderr"]))
+        return int(result.get("returncode") or 0)
+    elif op == "ask":
+        print(f"Asked {routed}")
+        if result.get("reply"):
+            print(str(result["reply"]))
+    elif op == "exec_sibling":
+        print(f"Spawned sibling {result.get('siblingAddress')} (cwd={result.get('cwd') or '-'})")
+        if result.get("output"):
+            print(str(result["output"]))
+    elif op == "claim":
+        lease = res.get("lease") or {}
+        print(f"Claimed {routed} for owner={lease.get('owner')} ({lease.get('remainingSeconds')}s)")
+    elif op == "release":
+        print(f"Released {routed} (released={res.get('released')})")
+    else:
+        print(f"OK {op} -> {routed}")
+    return 0
+
+
 def _cmd_mcp(args: argparse.Namespace) -> int:
     """Stdio JSON-RPC 2.0 bridge forwarding MCP requests to OrbitTerm Hub `/lab/api/mcp`."""
     override_url = (args.url or "").strip().rstrip("/")
@@ -2182,6 +2532,178 @@ def main(argv: list[str] | None = None) -> int:
     p_join.add_argument("--jlab", action="store_true", help="Print short `jlab agent` command instead of zero-install curl|bash")
     p_join.add_argument("--json", action="store_true")
     p_join.set_defaults(func=_cmd_join_cmd)
+
+    p_setup = sub.add_parser(
+        "setup",
+        help="One-click configure OrbitTerm MCP + Skill for Claude Code, Codex, Antigravity (agy), Cursor, Gemini CLI, OpenCode",
+    )
+    p_setup.add_argument("--harnesses", "-H", action="append", default=None, help="Comma-separated harness IDs (claude,codex,agy,cursor,gemini,opencode)")
+    p_setup.add_argument("--all", action="store_true", help="Configure all supported harnesses even if not yet detected")
+    p_setup.add_argument("--list", action="store_true", help="Show detection and MCP/Skill configuration status")
+    p_setup.add_argument("--uninstall", action="store_true", help="Remove OrbitTerm MCP entries and Skill files")
+    p_setup.add_argument("--no-skill", action="store_true", help="Configure MCP only without writing SKILL.md")
+    p_setup.add_argument("--keep-skill", action="store_true", help="Keep SKILL.md when using --uninstall")
+    p_setup.add_argument("--pin-hub", action="store_true", help="Pin current Hub URL/token in MCP args (default: auto-discover)")
+    p_setup.add_argument("--dry-run", action="store_true", help="Preview targets without writing files")
+    p_setup.add_argument("--json", action="store_true")
+    p_setup.set_defaults(func=_cmd_setup)
+
+    p_deploy = sub.add_parser(
+        "deploy",
+        help="One-click SSH push deploy a zero-install worker connector (or full OrbitTerm) to another machine",
+    )
+    p_deploy.add_argument("target", help="SSH target (e.g. user@10.0.0.5 or an ~/.ssh/config alias)")
+    p_deploy.add_argument("--port", "-p", type=int, default=22, help="SSH port (default: 22)")
+    p_deploy.add_argument("--id", dest="node_id", default=None, help="Custom node ID (default: remote hostname)")
+    p_deploy.add_argument("--name", default=None, help="Display name in OrbitTerm sidebar")
+    p_deploy.add_argument("--hub", default=None, help="Override Hub URL reachable from the remote machine")
+    p_deploy.add_argument("--install-full", action="store_true", help="Install full OrbitTerm + auto-configure remote harnesses instead of worker-only")
+    p_deploy.add_argument("--json", action="store_true")
+    p_deploy.set_defaults(func=_cmd_deploy)
+
+    p_router = sub.add_parser(
+        "router",
+        help="OrbitSwitch Agent Router (`orbitterm-router/1.0`): discover all ready Agents & operate via unified protocol",
+    )
+    r_sub = p_router.add_subparsers(dest="router_action", required=True)
+
+    p_r_ls = r_sub.add_parser("ls", help="Discover all reachable Agents & terminals across local, cluster nodes, peer Hubs & STAP links")
+    p_r_ls.add_argument("--ready", action="store_true", help="Only show ready routes")
+    p_r_ls.add_argument("--agents", action="store_true", help="Only show interactive/registered Agents (exclude plain shells)")
+    p_r_ls.add_argument("--kind", default=None, help="Filter by agentKind (claude, codex, agy, gemini, shell)")
+    p_r_ls.add_argument("--tag", action="append", default=None, help="Filter by capability tag (repeatable)")
+    p_r_ls.add_argument("--node", default=None, help="Filter by nodeId or source (local, gpu01, stap, peer)")
+    p_r_ls.add_argument("--owner", default=None, help="Orchestrator ID for lease awareness")
+    p_r_ls.add_argument("--json", action="store_true")
+    p_r_ls.set_defaults(func=_cmd_router)
+
+    p_r_ins = r_sub.add_parser("inspect", help="Read-only context inspection via router (zero PTY writes)")
+    p_r_ins.add_argument("target", help="Route address (`agent://...`), terminal, `@alias`, or `auto`")
+    p_r_ins.add_argument("--turns", type=int, default=8)
+    p_r_ins.add_argument("--lines", type=int, default=50)
+    p_r_ins.add_argument("--select-kind", default=None)
+    p_r_ins.add_argument("--select-tag", default=None)
+    p_r_ins.add_argument("--select-node", default=None)
+    p_r_ins.add_argument("--json", action="store_true")
+    p_r_ins.set_defaults(func=_cmd_router)
+
+    p_r_rd = r_sub.add_parser("read", help="Read clean output tail via router")
+    p_r_rd.add_argument("target")
+    p_r_rd.add_argument("--lines", "-l", type=int, default=60)
+    p_r_rd.add_argument("--json", action="store_true")
+    p_r_rd.set_defaults(func=_cmd_router)
+
+    p_r_ask = r_sub.add_parser("ask", help="Send prompt to a ready Agent (use target `auto` with --select-* for dynamic routing)")
+    p_r_ask.add_argument("target", help="Route address, `@alias`, terminal, or `auto`")
+    p_r_ask.add_argument("--select-kind", default=None)
+    p_r_ask.add_argument("--select-tag", default=None)
+    p_r_ask.add_argument("--select-node", default=None)
+    p_r_ask.add_argument("--wait-idle", type=float, default=None, help="Wait N idle seconds and capture reply")
+    p_r_ask.add_argument("--timeout", type=float, default=30.0)
+    p_r_ask.add_argument("--owner", default=None)
+    p_r_ask.add_argument("--auto-claim", action="store_true")
+    p_r_ask.add_argument("--allow-shell", action="store_true")
+    p_r_ask.add_argument("--force", action="store_true")
+    p_r_ask.add_argument("--json", action="store_true")
+    p_r_ask.add_argument("prompt", nargs="+")
+    p_r_ask.set_defaults(func=_cmd_router)
+
+    p_r_sib = r_sub.add_parser("sibling", help="Spawn a clean sibling shell in target Agent's host & CWD without touching its PTY")
+    p_r_sib.add_argument("target")
+    p_r_sib.add_argument("--alias", default=None)
+    p_r_sib.add_argument("--wait", type=float, default=0.0)
+    p_r_sib.add_argument("--owner", default=None)
+    p_r_sib.add_argument("--force", action="store_true")
+    p_r_sib.add_argument("--json", action="store_true")
+    p_r_sib.add_argument("cmd", nargs="*")
+    p_r_sib.set_defaults(func=_cmd_router)
+
+    p_r_ex = r_sub.add_parser("exec", help="Run a one-shot command on the routed Agent's host & CWD")
+    p_r_ex.add_argument("target")
+    p_r_ex.add_argument("--cwd", default=None)
+    p_r_ex.add_argument("--timeout", type=float, default=60.0)
+    p_r_ex.add_argument("--owner", default=None)
+    p_r_ex.add_argument("--force", action="store_true")
+    p_r_ex.add_argument("--json", action="store_true")
+    p_r_ex.add_argument("cmd", nargs="+")
+    p_r_ex.set_defaults(func=_cmd_router)
+
+    p_r_send = r_sub.add_parser("send", help="Send a shell command to a shell route (Foreground Guard protected)")
+    p_r_send.add_argument("target")
+    p_r_send.add_argument("--no-enter", action="store_true")
+    p_r_send.add_argument("--owner", default=None)
+    p_r_send.add_argument("--force", action="store_true")
+    p_r_send.add_argument("--json", action="store_true")
+    p_r_send.add_argument("cmd", nargs="+")
+    p_r_send.set_defaults(func=_cmd_router)
+
+    p_r_keys = r_sub.add_parser("keys", help="Send named control keys (ctrl+c, esc, up, down, enter)")
+    p_r_keys.add_argument("target")
+    p_r_keys.add_argument("--owner", default=None)
+    p_r_keys.add_argument("--force", action="store_true")
+    p_r_keys.add_argument("--json", action="store_true")
+    p_r_keys.add_argument("keys", nargs="+")
+    p_r_keys.set_defaults(func=_cmd_router)
+
+    p_r_app = r_sub.add_parser("approve", help="Approve a waiting Agent prompt")
+    p_r_app.add_argument("target")
+    p_r_app.add_argument("--choice", default=None, help="Optional choice key before Enter (e.g. y)")
+    p_r_app.add_argument("--owner", default=None)
+    p_r_app.add_argument("--force", action="store_true")
+    p_r_app.add_argument("--json", action="store_true")
+    p_r_app.set_defaults(func=_cmd_router)
+
+    p_r_int = r_sub.add_parser("interrupt", help="Interrupt a busy Agent (Ctrl+C or Esc)")
+    p_r_int.add_argument("target")
+    p_r_int.add_argument("--esc", action="store_true")
+    p_r_int.add_argument("--owner", default=None)
+    p_r_int.add_argument("--force", action="store_true")
+    p_r_int.add_argument("--json", action="store_true")
+    p_r_int.set_defaults(func=_cmd_router)
+
+    p_r_cl = r_sub.add_parser("claim", help="Acquire an exclusive TTL lease lock on a route")
+    p_r_cl.add_argument("target")
+    p_r_cl.add_argument("--owner", required=True)
+    p_r_cl.add_argument("--ttl", type=float, default=120.0)
+    p_r_cl.add_argument("--json", action="store_true")
+    p_r_cl.set_defaults(func=_cmd_router)
+
+    p_r_rel = r_sub.add_parser("release", help="Release a lease lock on a route")
+    p_r_rel.add_argument("target")
+    p_r_rel.add_argument("--owner", default=None)
+    p_r_rel.add_argument("--force", action="store_true")
+    p_r_rel.add_argument("--json", action="store_true")
+    p_r_rel.set_defaults(func=_cmd_router)
+
+    p_r_tag = r_sub.add_parser("tag", help="Register capability tags, alias, kind, or readiness override for a route")
+    p_r_tag.add_argument("target")
+    p_r_tag.add_argument("--alias", default=None)
+    p_r_tag.add_argument("--tags", default=None, help="Comma-separated capability tags (e.g. gpu,pytorch)")
+    p_r_tag.add_argument("--kind", default=None, help="Agent kind override")
+    p_r_tag.add_argument("--ready", choices=("auto", "ready", "busy", "waiting", "error"), default=None)
+    p_r_tag.add_argument("--desc", default=None)
+    p_r_tag.add_argument("--json", action="store_true")
+    p_r_tag.set_defaults(func=_cmd_router)
+
+    p_r_peer = r_sub.add_parser("peer", help="Manage federated peer OrbitTerm Hubs and STAP share URLs")
+    rp_sub = p_r_peer.add_subparsers(dest="peer_action", required=True)
+    p_rp_ls = rp_sub.add_parser("ls", help="List federated peers")
+    p_rp_ls.add_argument("--json", action="store_true")
+    p_rp_ls.set_defaults(func=_cmd_router)
+    p_rp_add = rp_sub.add_parser("add", help="Add a peer Hub or STAP share link")
+    p_rp_add.add_argument("peer_id")
+    p_rp_add.add_argument("url", help="Peer Hub URL or STAP share URL (/lab/share/t/<token>)")
+    p_rp_add.add_argument("--kind", choices=("hub", "stap"), default=None)
+    p_rp_add.add_argument("--token", default="")
+    p_rp_add.add_argument("--tags", default="")
+    p_rp_add.add_argument("--alias", default=None)
+    p_rp_add.add_argument("--desc", default="")
+    p_rp_add.add_argument("--json", action="store_true")
+    p_rp_add.set_defaults(func=_cmd_router)
+    p_rp_rm = rp_sub.add_parser("rm", help="Remove a federated peer")
+    p_rp_rm.add_argument("peer_id")
+    p_rp_rm.add_argument("--json", action="store_true")
+    p_rp_rm.set_defaults(func=_cmd_router)
 
     p_mcp = sub.add_parser(
         "mcp",

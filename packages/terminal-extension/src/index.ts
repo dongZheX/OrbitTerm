@@ -1190,6 +1190,22 @@ function activate(
     });
   };
 
+  const openHarnessSetup = async (): Promise<void> => {
+    const { showHarnessSetupDialog } = await import('./harnesssetup');
+    await showHarnessSetupDialog(serviceManager.serverSettings, trans);
+  };
+
+  const openAgentRouter = async (): Promise<void> => {
+    const { showAgentRouterDialog } = await import('./agentrouter');
+    await showAgentRouterDialog(
+      serviceManager.serverSettings,
+      trans,
+      terminalName => {
+        void openOrCreateTerminalWidget(terminalName, 'tab-after');
+      }
+    );
+  };
+
   const openRemoteMachines = async (): Promise<void> => {
     const { showRemoteMachinesDialog } = await import('./nodes');
     await showRemoteMachinesDialog(serviceManager.serverSettings, trans, {
@@ -1224,6 +1240,9 @@ function activate(
         void serviceManager.terminals.refreshRunning().then(() => {
           notifySidebar();
         });
+      },
+      onOpenHarnessSetup: () => {
+        void openHarnessSetup();
       }
     });
   };
@@ -2321,6 +2340,8 @@ function activate(
       previewPortForTerminal,
       openSessionPicker,
       restorePreviousSessions,
+      openHarnessSetup,
+      openAgentRouter,
       openRemoteMachines,
       getPreferences: (): ITerminalPreferences => ({
         interceptShellShortcuts: options.interceptShellShortcuts ?? true,
@@ -2603,6 +2624,20 @@ function activate(
         'dual-review'
       ];
       await launchRecipe(map[idx] ?? 'agent-trio');
+    }
+  });
+  commands.addCommand('terminal:setup-agent-harnesses', {
+    label: trans.__('One-Click Agent Harness Setup (MCP + Skill)…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openHarnessSetup();
+    }
+  });
+  commands.addCommand('terminal:open-agent-router', {
+    label: trans.__('OrbitSwitch Agent Router…'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openAgentRouter();
     }
   });
   commands.addCommand(CommandIDs.configureAlerts, {

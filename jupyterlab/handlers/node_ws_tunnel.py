@@ -613,6 +613,25 @@ class NodeWsManager:
                 copied["nodeName"] = ch.name
                 copied["remoteName"] = rname
                 merged[cname] = copied
+            # Include newly spawned terminals before the next telemetry heartbeat arrives.
+            for item in list(ch.terminals):
+                rname = str(item.get("name") or "").strip()
+                if not rname or parse_remote_terminal_name(rname):
+                    continue
+                cname = make_remote_terminal_name(ch.node_id, rname)
+                if cname not in merged:
+                    merged[cname] = {
+                        "name": cname,
+                        "nodeId": ch.node_id,
+                        "nodeName": ch.name,
+                        "remoteName": rname,
+                        "cwd": None,
+                        "foregroundProcess": None,
+                        "hasActiveChild": False,
+                        "agentKind": None,
+                        "hook": None,
+                        "git": {"isRepo": False},
+                    }
         return merged
 
     def register_reverse_channel(self, channel: HubNodeChannel) -> str | None:

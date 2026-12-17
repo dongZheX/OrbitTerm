@@ -3221,3 +3221,203 @@
   border: none;
   background-color: #fff;
 }
+
+/* ============================================================================
+ * One-Click Multi-Harness Setup Dialog
+ * ============================================================================ */
+.jp-OrbitHarnessDialog {
+  min-width: 480px;
+  max-width: 560px;
+}
+
+.jp-OrbitHarnessDialog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.jp-OrbitHarnessDialog-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  background-color: var(
+    --md-sys-color-surface-container-low,
+    var(--jp-layout-color1)
+  );
+  cursor: pointer;
+}
+
+.jp-OrbitHarnessDialog-row:hover {
+  background-color: var(
+    --md-sys-color-surface-container,
+    var(--jp-layout-color2)
+  );
+}
+
+.jp-OrbitHarnessDialog-row input[type='checkbox'] {
+  margin-top: 3px;
+}
+
+.jp-OrbitHarnessDialog-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-OrbitHarnessDialog-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jp-OrbitHarnessDialog-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-OrbitHarnessDialog-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitHarnessDialog-badge {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--md-sys-color-outline-variant, var(--jp-border-color2));
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+}
+
+.jp-OrbitHarnessDialog-badge.jp-mod-ok {
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #10b981;
+}
+
+.jp-OrbitHarnessDialog-badge.jp-mod-detected {
+  background-color: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.42);
+  color: #3b82f6;
+}
+
+.jp-OrbitHarnessDialog-badge.jp-mod-skill {
+  background-color: rgba(168, 85, 247, 0.15);
+  border-color: rgba(168, 85, 247, 0.4);
+  color: #a855f7;
+}
+
+.jp-OrbitHarnessDialog-path {
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  color: var(--md-sys-color-on-surface-variant, var(--jp-ui-font-color2));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitHarnessDialog-skillToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  cursor: pointer;
+}
+
+.jp-OrbitHarnessDialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ============================================================================
+ * OrbitSwitch Agent Router Dialog
+ * ============================================================================ */
+.jp-OrbitRouterDialog {
+  min-width: 580px;
+  max-width: 680px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.jp-OrbitRouterDialog > * {
+  flex-shrink: 0;
+}
+
+.jp-OrbitRouterDialog .jp-OrbitHarnessDialog-list {
+  min-height: 120px;
+  max-height: 270px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitRouterDialog-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jp-OrbitRouterDialog-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color0));
+}
+
+.jp-OrbitRouterDialog-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.jp-OrbitRouterDialog-row {
+  align-items: center;
+  cursor: default;
+}
+
+.jp-OrbitRouterDialog-rowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitRouterDialog-peerList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jp-OrbitRouterDialog-peerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jp-OrbitRouterDialog-peerDetails {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-OrbitRouterDialog-peerSummary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--md-sys-color-primary, var(--jp-brand-color1));
+  cursor: pointer;
+  user-select: none;
+}

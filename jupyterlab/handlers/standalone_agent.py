@@ -1212,7 +1212,11 @@ async def run_standalone_agent(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OrbitTerm Standalone Reverse WS Tunnel Agent")
     parser.add_argument("--hub", required=True, help="OrbitTerm Hub HTTP/HTTPS URL")
-    parser.add_argument("--token", default=os.environ.get("JLAB_TOKEN", ""), help="Hub token")
+    parser.add_argument(
+        "--token",
+        default=os.environ.get("ORBITTERM_HUB_TOKEN") or os.environ.get("JLAB_TOKEN", ""),
+        help="Hub token (or set ORBITTERM_HUB_TOKEN / JLAB_TOKEN)",
+    )
     parser.add_argument("--id", dest="node_id", default="", help="Node ID (default: hostname)")
     parser.add_argument("--name", default="", help="Display name (default: hostname)")
     args = parser.parse_args(argv)

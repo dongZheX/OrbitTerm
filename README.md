@@ -2,15 +2,16 @@
 
 # OrbitTerm
 
-### I refused to quit JupyterLab. So I gave it a Rust heart and turned it into a Multi-Agent Cockpit.
+### I refused to quit JupyterLab. So I gave it a Rust heart, Rex Studio UI, and an Agent Switch.
 
-**Same `jupyter lab` command. Zero muscle-memory tax. 58× fewer WebSocket frames. Sessions survive restarts.**
+**Same `jupyter lab` command · 58× fewer WebSocket frames · 1-line install for 6 Agent Harnesses · Discover & drive every `ready` Agent across machines via OrbitSwitch.**
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [**Interactive Showcase & 1-Click Installer Site →**](https://dongzhex.github.io/OrbitTerm/)
 
-[![Release](https://img.shields.io/badge/release-v0.6.1--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.6.1-orbitterm)
+[![Showcase](https://img.shields.io/badge/Showcase_Site-Interactive_Installer-10b981?style=for-the-badge)](https://dongzhex.github.io/OrbitTerm/)
+[![Release](https://img.shields.io/badge/release-v0.7.0--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm)
 [![Rust PTY](https://img.shields.io/badge/PTY_Engine-Rust_Binary_WS-f97316?style=for-the-badge)](#-the-numbers-rust-pty-vs-stock-terminado)
-[![Platforms](https://img.shields.io/badge/macOS_ARM64_%7C_Linux_x86__64-Pre--bundled-10b981?style=for-the-badge)](#-30-second-install-still-just-jupyter-lab)
+[![OrbitSwitch](https://img.shields.io/badge/Agent_Router-orbitterm--router%2F1.0-38bdf8?style=for-the-badge)](#-orbitswitch-unified-agent-switch--router)
 [![License](https://img.shields.io/badge/BSD--3--Clause-Built_on_JupyterLab-3b82f6?style=for-the-badge)](LICENSE)
 
 <br />
@@ -23,52 +24,92 @@
 
 ---
 
-## The Confession
+## 30-Second One-Line Install (Still Just `jupyter lab`!)
 
-> **I am a stubborn JupyterLab devotee.**
->
-> Remote GPU boxes, single-port forwarding, instant file browsing, Markdown/HTML/Notebook previews — **JupyterLab is the only workspace I actually feel at home in.**
->
-> Then AI coding agents (`Claude Code`, `agy`, `Codex`, `Gemini CLI`) took over my terminal, and stock JupyterLab started hurting everywhere:
-> - Running `agy` or `Claude Code` in `terminado` felt like watching a strobe light through molasses.
-> - One `Ctrl+C` restart of `jupyter lab` nuked all 6 running agents and wiped my terminal groups.
-> - Six terminals all showed the exact same green dot — good luck guessing which agent was blocked waiting for you to press `y`.
-> - Trying to paste a bug screenshot into a remote server terminal greeted me with `Can't read your clipboard over SSH: install xclip`.
->
-> So instead of abandoning JupyterLab, **I kept the exact `jupyter lab` workflow I love and rebuilt the engine underneath it in Rust.**
+The single `.whl` ships pre-compiled **macOS Apple Silicon (`darwin-arm64`)** and **zero-dependency static Linux (`x86_64`)** Rust PTY binaries — no Rust toolchain required.
+
+### 1. Main Hub Machine (Install + Auto-Configure All 6 Agent Harnesses)
+```bash
+curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash
+```
+This single command creates an isolated `~/.orbitterm/venv` (`uv` preferred), installs `orbitterm` & `jlab` into `~/.local/bin`, and automatically runs `jlab setup` to wire **13 native MCP tools** + the **`orbitterm` Skill** into every detected local Agent harness:
+
+| Harness | Config File Updated (atomic + `.orbitterm.bak` backup) | Built-in Skill |
+| --- | --- | --- |
+| **Claude Code** | `~/.claude.json` (`mcpServers.orbitterm`) | `~/.claude/skills/orbitterm/SKILL.md` |
+| **OpenAI Codex** | `~/.codex/config.toml` (`[mcp_servers.orbitterm]`) | `~/.codex/skills/orbitterm/SKILL.md` |
+| **Antigravity (`agy`)** | `~/.gemini/config/mcp_config.json` | `~/.agents/skills/orbitterm/SKILL.md` |
+| **Cursor** | `~/.cursor/mcp.json` | `~/.agents/skills/orbitterm/SKILL.md` |
+| **Gemini CLI** | `~/.gemini/settings.json` | `~/.agents/skills/orbitterm/SKILL.md` |
+| **OpenCode** | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/orbitterm/SKILL.md` |
+
+Start OrbitTerm Hub (or just run `jupyter lab`):
+```bash
+orbitterm --port 8888
+```
+
+### 2. Join Any Remote GPU / NAT Server (Zero JupyterLab · Zero SSH · Zero Remote Agent)
+> **Do I need to install JupyterLab or launch an AI Agent on the remote GPU machine?**
+> **No.** Only Python 3 is needed. The worker opens a persistent outbound Reverse WebSocket Tunnel (`--daemon`) to your Hub — bypassing NAT/firewalls with zero inbound ports or SSH.
+
+Copy directly from OrbitTerm's **Cluster** modal (pre-filled with your Hub URL & token), or run:
+```bash
+curl -fsSL -H 'Authorization: token <HUB_TOKEN>' \
+  'http://<HUB_HOST>:8888/lab/api/nodes/join-script' \
+  | bash -s -- --daemon --hub 'http://<HUB_HOST>:8888' --token '<HUB_TOKEN>' --id "$(hostname -s)"
+```
+
+### 3. Or Push-Deploy Directly via SSH (Zero Manual Paste)
+If passwordless SSH works from your Hub, push & connect any remote box in ~3 seconds:
+```bash
+jlab deploy user@gpu-server --id gpu01                 # Zero-install worker daemon
+jlab deploy user@gpu-server --id gpu01 --install-full  # Or install full OrbitTerm + Harnesses
+```
+
+### Manual `.whl` Install (Alternative)
+```bash
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.7.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
+```
+
+---
+
+## OrbitSwitch: Unified Agent Switch & Router
+
+Instead of juggling SSH hosts, terminal IDs, and ad-hoc polling, any AI Agent talks to **one Switch (`orbitterm-router/1.0`)** built directly into OrbitTerm Hub (exposed over HTTP `/lab/api/router/*`, 3 native MCP tools, and `jlab router`):
+
+- **Discover all `ready` Agents everywhere**: aggregates local terminals (`agent://local/1`), Reverse-WS & HTTP worker nodes (`agent://gpu01/1`), federated **peer OrbitTerm Hubs** (`agent://peer:us/2`), and federated **STAP share links** (`agent://stap/partner`) with live `readiness` (`ready` / `busy` / `waiting` / `leased` / `readonly` / `error`), `agentKind`, capability `tags`, GPU info, and CWD.
+- **Operate by explicit address OR dynamic capability selector**: pick any `ready` `codex` agent tagged `gpu,pytorch` in one call.
+- **Read-Only + Sibling Shell Golden Rule**: `inspect` reads CWD, Git diff & inner Agent transcript with **zero PTY writes**; `exec_sibling` spawns a clean shell on the target Agent's host & CWD without touching its TUI; Foreground Guard protects `ask` vs `send`.
+- **Multi-Orchestrator TTL Lease Locks**: `claim` / `release` (and `autoClaim: true`) return `409 Conflict` if another orchestrator already holds the Agent.
+
+```bash
+jlab router ls --ready --tag gpu                                    # Discover ready GPU agents
+jlab router inspect @gpu/trainer --json                             # Read-only context (0 PTY writes)
+jlab router sibling @gpu/trainer "torchrun --nproc_per_node=8 train.py"  # Run in clean sibling shell
+jlab router ask auto --select-tag gpu,pytorch --wait-idle 2.5 "Eval ckpt-500"  # Dynamic route + reply
+jlab router claim agent://gpu01/1 --owner orch-main --ttl 180       # Exclusive lease lock
+jlab router peer add partner https://hub/lab/share/t/<token> --tags review     # Federate STAP link
+```
+
+<img src="docs/showcase/09-agent-router.png" alt="OrbitSwitch Agent Router Console" width="100%" />
 
 ---
 
 ## Stock JupyterLab vs. OrbitTerm
 
-| Everyday Pain Point | Stock JupyterLab | **OrbitTerm** |
+| Everyday Pain Point | Stock JupyterLab | **OrbitTerm v0.7.0** |
 | --- | --- | --- |
 | **CLI habit** | `jupyter lab` | **Still `jupyter lab`** — 100% drop-in replacement |
 | **PTY backend** | Python `terminado` + JSON text WS | **Native Rust PTY daemon** (`jupyterlab-pty-rs`) + raw binary `Uint8Array` WS |
 | **Full-screen TUI (`agy` / Claude)** | Flickering, tearing, Mac Space-switch flash | **DEC Mode 2026 atomic coalescing** · locked **60 FPS** · 0 ms idle keystroke |
-| **Restarting `jupyter lab`** | Kills every shell & agent 💀 | **Zero-loss survival** — detached Rust daemon keeps `claude-code` / `agy` alive |
-| **Sidebar groups & spaces** | Flat ungrouped tabs | **Arc-style Spaces** persisted server-side across tabs, ports & restarts |
-| **6 parallel AI agents** | 6 identical green dots | **4-state semantic radar** (`Running` / `Waiting Approval` / `Done` / `Error`) + **`⌥⌘A`** jump |
-| **Closing a pane (`×`)** | Kills the backend process | **Canvas `×` minimizes** (agent keeps running); **Sidebar `×` kills** |
-| **Pasting screenshots remotely** | `ssh -X` / `xclip` error | **`Cmd+V` / `Ctrl+V` / drag & drop / button** direct HTTP upload |
+| **Restarting `jupyter lab`** | Kills every shell & agent | **Zero-loss survival** + **Session Restore** for CWDs & trusted Agent resume cmds |
+| **UI theme & clarity** | Single dated layout | Whole-page **Orbit Classic** & **Rex Studio** themes (both **Dark & Light**) |
+| **6 parallel AI agents** | 6 identical green dots | **OSC 7501 Activity Mode** (`Waiting` / `Working` / `Done` / `Idle`) + **`⌥⌘A`** jump |
+| **Multi-machine & Multi-Agent** | Local host only | **Zero-SSH Reverse WS Mesh** + **OrbitSwitch Router** + **13 native MCP tools** |
+| **Remote web apps & files** | `ssh -L` & `scp` / `xclip` error | **In-pane Remote Port Preview** + **`Cmd+V` / drag-drop cross-machine upload** |
 | **Code review across agents** | `git diff` wall of text | **One-click Git Worktrees** + **Side-by-side Visual Git Diff** |
 | **Phone / iPad rescue** | Unusable | **Mobile drawer** + **15-key terminal accessory bar** |
-
----
-
-## Architecture: How It Stays Stupidly Fast
-
-```text
-Browser (xterm.js)                           JupyterLab Server (Single Port :8888)              Detached Rust Daemon (Survives Restarts!)
-┌───────────────────────────┐               ┌────────────────────────────────────┐             ┌────────────────────────────────────────────┐
-│ Uint8Array fast-path      │ ◀── Binary ──▶│ Tornado Zero-Copy Binary WS Proxy  │ ◀── Local ─▶│ jupyterlab-pty-rs (macOS ARM64 / Linux x64)│
-│ Zero JSON.parse           │   /lab/api/   │ 25s Native WS Ping Keepalive       │  Loopback   │ • DEC Mode 2026 Atomic Frame Coalescer     │
-│ Zero UTF-16 string alloc  │   pty-ws/<id> │ Detach-on-Ctrl+C (never kills PTY) │  X-PTY-Tok  │ • 0 ms idle echo / 8 ms burst batcher      │
-│ 256 KiB/frame UI guard    │               │ /lab/api/terminal-workspace (JSON) │             │ • 1 MiB UTF-8-safe Ring Buffer             │
-└───────────────────────────┘               └────────────────────────────────────┘             └────────────────────┬───────────────────────┘
-                                                                                                                    ▼
-                                                                                                claude-code · agy · codex · zsh (always alive)
-```
 
 ---
 
@@ -90,20 +131,49 @@ Apples-to-apples A/B benchmark in real headless Chromium (Playwright) on the exa
 
 ## Visual Tour
 
-### Split Terminal + Live Visual Git Diff
-Work in isolated **Git Worktrees**, inspect live `+added -deleted` counts in every pane header, and click once to review agent changes side by side — without ever leaving your browser tab.
-
-<img src="docs/showcase/03-visual-git-diff.png" alt="OrbitTerm Split Terminal and Visual Git Diff" width="100%" />
-
-### Minimal Terminal Launcher & Mobile Cockpit
-Stripped away legacy notebooks/consoles/TOC/Extension Manager/news popups so you land straight in a clean 4-card terminal launcher — and can approve a stuck agent from your phone with a 15-key touch bar.
+### Whole-Page Rex Studio Theme (Dark & Light) + OSC 7501 Activity Mode
+Toggle between **Orbit Classic** and **Rex Studio** right from the top bar — complete with live **Waiting on you / Working / Done / Idle** activity grouping, progress bars, and program icon capsules.
 
 <div align="center">
 <table>
   <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/05-rex-activity-dark.png" alt="Rex Studio Dark Activity Mode" width="100%" />
+      <br /><sub><em>Rex Studio Dark · OSC 7501 Activity Mode</em></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/06-rex-activity-light.png" alt="Rex Studio Light Activity Mode" width="100%" />
+      <br /><sub><em>Rex Studio Light · Crisp Daylight Contrast</em></sub>
+    </td>
+  </tr>
+</table>
+</div>
+
+### ⌘K Cross-Machine Session Picker & Zero-SSH Remote Port Preview
+Jump across local and remote GPU sessions with `⌘K` / `⌘1–9`, and preview remote TensorBoard / Vite / FastAPI ports directly in a split pane over Reverse WS Tunnel — zero `ssh -L`.
+
+<div align="center">
+<table>
+  <tr>
+    <td width="46%" align="center">
+      <img src="docs/showcase/07-session-picker.png" alt="Cross-Machine Session Picker" width="100%" />
+      <br /><sub><em>⌘K Cross-Machine Session Picker</em></sub>
+    </td>
+    <td width="54%" align="center">
+      <img src="docs/showcase/08-port-preview.png" alt="Remote Port Preview" width="100%" />
+      <br /><sub><em>In-Pane Remote Port Preview over Reverse WS Tunnel</em></sub>
+    </td>
+  </tr>
+</table>
+</div>
+
+### Split Terminal + Live Visual Git Diff & Mobile Cockpit
+<div align="center">
+<table>
+  <tr>
     <td width="68%" align="center">
-      <img src="docs/showcase/02-minimal-launcher.png" alt="Minimal Terminal Launcher" width="100%" />
-      <br /><sub><em>Minimal Terminal-Only Launcher</em></sub>
+      <img src="docs/showcase/03-visual-git-diff.png" alt="Visual Git Diff" width="100%" />
+      <br /><sub><em>Git Worktree + Side-by-Side Visual Git Diff</em></sub>
     </td>
     <td width="32%" align="center">
       <img src="docs/showcase/04-mobile-workspace.png" alt="Mobile Terminal Cockpit" width="100%" />
@@ -115,56 +185,29 @@ Stripped away legacy notebooks/consoles/TOC/Extension Manager/news popups so you
 
 ---
 
-## 30-Second Install (Still Just `jupyter lab`!)
-
-The single `.whl` ships pre-compiled **macOS Apple Silicon (`darwin-arm64`)** and **zero-dependency static Linux (`x86_64`)** Rust PTY binaries — no Rust toolchain required.
-
-### Fresh Install (Recommended: `uv`)
-```bash
-uv venv ~/orbitterm-env --python 3.12 && source ~/orbitterm-env/bin/activate
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
-jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
-```
-
-### Drop-in Upgrade on an Existing JupyterLab Setup
-```bash
-uv pip install --force-reinstall --no-deps https://github.com/dongZheX/OrbitTerm/releases/download/v0.6.1-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
-jupyter lab
-```
-*(No `uv`? Just swap `uv pip` for `pip`.)*
-
-You know the persistent Rust PTY engine is live when startup prints:
-```text
-Persistent Rust PTY daemon started (jupyterlab-pty-rs pid=... port=...)
-Reattached to persistent Rust PTY daemon (pid=... port=..., N session(s))
-```
-
----
-
 ## Power-User Cheat Sheet
 
 | Shortcut | Action |
 | --- | --- |
 | **`⌥⌘A`** | Jump straight to the next Agent waiting for approval / errored |
-| **`⌘K`** | Global Command Palette (files, terminals, spaces, actions) |
+| **`⌘K`** | Cross-Machine Session Picker (`⌘1–9` instant jump) / Global Command Palette |
 | **`⌘D` / `⌘⇧D`** | Split active terminal right / down |
 | **`⌘⇧↵`** | Zoom / unzoom active pane |
 | **`⌥⌘N`** | Flash pane numbers (`1–9`) to jump instantly |
 
-**Agent-to-UI CLI (`jlab`)** — call from inside any OrbitTerm shell:
+**Built-in `jlab` CLI:**
 ```bash
-jlab open report.html                         # Pop an HTML/Markdown/Notebook/Plot into an adjacent pane
-jlab diff                                     # Pop the Visual Git Diff panel right beside your agent
-jlab status waiting "Approve prod migration"  # Push explicit status + summary to sidebar & badge
-jlab notify "Benchmark complete"              # Fire a browser toast/notification
-jlab agent --hub http://<hub>:8888 --token <tok> --id gpu02  # Reverse WS tunnel from NAT/GPU box
-jlab nodes                                    # List connected machines (WS / WS-TUNNEL / HTTP)
-jlab run --node gpu02 "nvidia-smi"            # Stream command output live over WebSocket (no SSH)
-jlab send --node gpu02 --term 1 "ls -la"      # Inject command into a live remote terminal pane
-jlab read --node gpu02 --term 1 --lines 40    # Read recent output from a remote terminal pane
-jlab share --term 1                           # Create a scoped single-terminal share link (RW or --ro)
-jlab guest status <SHARE_URL>                 # Inspect a shared terminal's inner Agent (zero server token)
-jlab guest send <SHARE_URL> --wait-idle 2.5 "fix tests"  # Drive the inner Agent via STAP v1
+jlab setup                                     # One-click MCP + Skill setup for 6 Harnesses
+jlab deploy user@gpu01 --id gpu01              # Push zero-install worker via SSH
+jlab router ls --ready                         # Discover all ready Agents via OrbitSwitch
+jlab router ask auto --select-tag gpu "eval"   # Dynamic capability route + prompt
+jlab router sibling @gpu/agent "pytest"        # Clean sibling shell on same host & CWD
+jlab run --node gpu01 --label train --split below -- "python train.py"
+jlab wait train                                # Block until labeled job finishes (exact exit code)
+jlab upload --term n__gpu01__1 ./data.csv --paste  # Upload file to remote host
+jlab restore --run-resume                      # Restore saved CWDs & trusted Agent resume cmds
+jlab open report.html / jlab diff              # Open preview / Visual Git Diff beside terminal
+jlab share --term 1                            # Scoped single-terminal STAP share link (RW / --ro)
 ```
 
 ---

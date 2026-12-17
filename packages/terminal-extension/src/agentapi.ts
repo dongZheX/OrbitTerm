@@ -796,3 +796,204 @@ export async function revokeTerminalShare(
     { method: 'DELETE' }
   );
 }
+
+export interface IHarnessStatusItem {
+  id: string;
+  name: string;
+  description: string;
+  detected: boolean;
+  cliFound: boolean;
+  configPath: string;
+  skillPath: string;
+  mcpConfigured: boolean;
+  skillInstalled: boolean;
+}
+
+export interface IHarnessSetupResponse {
+  ok: boolean;
+  jlabCommand: string[];
+  harnesses: IHarnessStatusItem[];
+  configured?: Array<{
+    id: string;
+    name: string;
+    ok: boolean;
+    configPath: string;
+    error?: string;
+  }>;
+  removed?: Array<{ id: string; ok: boolean; changed?: boolean }>;
+}
+
+export async function fetchHarnessSetupStatus(
+  settings: ServerConnection.ISettings
+): Promise<IHarnessSetupResponse> {
+  return requestJson<IHarnessSetupResponse>(settings, 'lab/api/harness-setup');
+}
+
+export async function applyHarnessSetup(
+  settings: ServerConnection.ISettings,
+  options: {
+    action?: 'configure' | 'uninstall';
+    harnesses?: string[];
+    installSkill?: boolean;
+    removeSkill?: boolean;
+  }
+): Promise<IHarnessSetupResponse> {
+  return requestJson<IHarnessSetupResponse>(settings, 'lab/api/harness-setup', {
+    method: 'POST',
+    body: JSON.stringify(options)
+  });
+}
+
+export interface ISshDeployResult {
+  ok: boolean;
+  target?: string;
+  nodeId?: string;
+  hubUrl?: string;
+  installFull?: boolean;
+  pid?: string;
+  logPath?: string;
+  online?: boolean;
+  error?: string;
+  hint?: string;
+}
+
+export async function sshDeployRemoteNode(
+  settings: ServerConnection.ISettings,
+  payload: {
+    target: string;
+    port?: number;
+    nodeId?: string;
+    name?: string;
+    hubUrl?: string;
+    installFull?: boolean;
+  }
+): Promise<ISshDeployResult> {
+  return requestJson<ISshDeployResult>(settings, 'lab/api/nodes/ssh-deploy', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export interface IRouterLeaseInfo {
+  owner: string;
+  acquiredAt: number;
+  expiresAt: number;
+  remainingSeconds: number;
+}
+
+export interface IRouterAgentRoute {
+  address: string;
+  terminal: string;
+  source: 'local' | 'node' | 'stap' | 'peer';
+  nodeId: string;
+  nodeName: string;
+  alias?: string | null;
+  agentKind?: string | null;
+  isAgent: boolean;
+  readiness:
+    | 'ready'
+    | 'busy'
+    | 'waiting'
+    | 'leased'
+    | 'readonly'
+    | 'error'
+    | 'offline';
+  ready: boolean;
+  cwd?: string | null;
+  foregroundProcess?: string | null;
+  gpu?: {
+    name?: string;
+    utilPercent?: number;
+    vramUsedGb?: number;
+    vramTotalGb?: number;
+  } | null;
+  tags: string[];
+  description?: string;
+  summary?: string;
+  lease?: IRouterLeaseInfo | null;
+  operations: string[];
+}
+
+export interface IRouterDiscoverResponse {
+  ok: boolean;
+  protocol: string;
+  totalCount: number;
+  readyCount: number;
+  readyAgentsCount: number;
+  readyShellsCount: number;
+  agents: IRouterAgentRoute[];
+}
+
+export interface IRouterPeerInfo {
+  id: string;
+  kind: 'hub' | 'stap';
+  name: string;
+  url?: string;
+  shareUrl?: string;
+  hasToken: boolean;
+  tags: string[];
+  alias?: string | null;
+  description?: string;
+}
+
+export async function fetchRouterAgents(
+  settings: ServerConnection.ISettings,
+  options?: { readyOnly?: boolean; isAgent?: boolean }
+): Promise<IRouterDiscoverResponse> {
+  const params = new URLSearchParams();
+  if (options?.readyOnly) {
+    params.set('ready', '1');
+  }
+  if (options?.isAgent) {
+    params.set('isAgent', '1');
+  }
+  const q = params.toString();
+  return requestJson<IRouterDiscoverResponse>(
+    settings,
+    `lab/api/router/agents${q ? `?${q}` : ''}`
+  );
+}
+
+export async function fetchRouterPeers(
+  settings: ServerConnection.ISettings
+): Promise<IRouterPeerInfo[]> {
+  const res = await requestJson<{ ok: boolean; peers: IRouterPeerInfo[] }>(
+    settings,
+    'lab/api/router/peers'
+  );
+  return res.peers ?? [];
+}
+
+export async function upsertRouterPeer(
+  settings: ServerConnection.ISettings,
+  payload: {
+    id: string;
+    kind: 'hub' | 'stap';
+    url?: string;
+    shareUrl?: string;
+    token?: string;
+    tags?: string[];
+    alias?: string;
+  }
+): Promise<IRouterPeerInfo> {
+  const res = await requestJson<{ ok: boolean; peer: IRouterPeerInfo }>(
+    settings,
+    'lab/api/router/peers',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+  return res.peer;
+}
+
+export async function deleteRouterPeer(
+  settings: ServerConnection.ISettings,
+  peerId: string
+): Promise<void> {
+  await requestJson(
+    settings,
+    `lab/api/router/peers/${encodeURIComponent(peerId)}`,
+    { method: 'DELETE' }
+  );
+}

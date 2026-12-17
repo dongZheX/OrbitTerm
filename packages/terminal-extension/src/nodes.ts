@@ -12,6 +12,7 @@ import {
   fetchNodeJoinInfo,
   fetchRemoteNodes,
   saveRemoteNode,
+  sshDeployRemoteNode,
   testRemoteNode
 } from './agentapi';
 
@@ -40,14 +41,15 @@ function buildClusterJoinCommand(
   if (token) {
     const authHdr = shellSingleQuote(`Authorization: token ${token}`);
     const tokArg = shellSingleQuote(token);
-    return `curl -fsSL -H ${authHdr} ${scriptUrl} | bash -s -- --hub ${hubArg} --token ${tokArg} --id ${idArg}`;
+    return `curl -fsSL -H ${authHdr} ${scriptUrl} | bash -s -- --daemon --hub ${hubArg} --token ${tokArg} --id ${idArg}`;
   }
-  return `curl -fsSL ${scriptUrl} | bash -s -- --hub ${hubArg} --id ${idArg}`;
+  return `curl -fsSL ${scriptUrl} | bash -s -- --daemon --hub ${hubArg} --id ${idArg}`;
 }
 
 export interface IRemoteMachinesCallbacks {
   onOpenRemoteTerminal: (node: IRemoteNodeInfo) => Promise<boolean>;
   onNodesChanged: () => void;
+  onOpenHarnessSetup?: () => void;
 }
 
 class RemoteMachinesDialogBody extends Widget {
@@ -237,6 +239,87 @@ class RemoteMachinesDialogBody extends Widget {
     tunnelBox.appendChild(tunnelRow);
     tunnelBox.appendChild(this._joinHintEl);
     this.node.appendChild(tunnelBox);
+
+    // One-Click SSH Push Deploy box (deploy directly from Hub without touching remote shell!)
+    const sshBox = document.createElement('div');
+    sshBox.className = 'jp-OrbitNodesDialog-tunnelBox';
+
+    const sshHeader = document.createElement('div');
+    sshHeader.className = 'jp-OrbitNodesDialog-tunnelHeader';
+    const sshTitle = document.createElement('div');
+    sshTitle.className = 'jp-OrbitAlertDialog-sectionTitle';
+    sshTitle.textContent = trans.__('One-Click SSH Push Deploy (No Manual Paste)');
+    sshHeader.appendChild(sshTitle);
+    if (callbacks.onOpenHarnessSetup) {
+      const setupBtn = document.createElement('button');
+      setupBtn.type = 'button';
+      setupBtn.className = 'jp-OrbitAlertDialog-inlineBtn';
+      setupBtn.textContent = trans.__('⚡ Configure Local Agents (MCP)');
+      setupBtn.addEventListener('click', () => {
+        callbacks.onOpenHarnessSetup?.();
+      });
+      sshHeader.appendChild(setupBtn);
+    }
+    sshBox.appendChild(sshHeader);
+
+    const sshSub = document.createElement('div');
+    sshSub.className = 'jp-OrbitAlertDialog-status';
+    sshSub.textContent = trans.__(
+      'No JupyterLab or AI Agent required on the remote server — pushes a zero-dependency Python 3 background connector in ~3s.'
+    );
+    sshBox.appendChild(sshSub);
+
+    const sshRow = document.createElement('div');
+    sshRow.className = 'jp-OrbitNodesDialog-row';
+
+    const sshTargetField = document.createElement('label');
+    sshTargetField.className = 'jp-OrbitAlertDialog-field';
+    sshTargetField.textContent = trans.__('SSH Target (user@host or ~/.ssh/config alias):');
+    this._sshTargetInput = document.createElement('input');
+    this._sshTargetInput.type = 'text';
+    this._sshTargetInput.placeholder = trans.__('ubuntu@10.0.0.5');
+    sshTargetField.appendChild(this._sshTargetInput);
+
+    const sshNodeField = document.createElement('label');
+    sshNodeField.className = 'jp-OrbitAlertDialog-field';
+    sshNodeField.textContent = trans.__('Node ID / Display Name (optional):');
+    this._sshNodeIdInput = document.createElement('input');
+    this._sshNodeIdInput.type = 'text';
+    this._sshNodeIdInput.placeholder = trans.__('gpu01');
+    sshNodeField.appendChild(this._sshNodeIdInput);
+
+    sshRow.appendChild(sshTargetField);
+    sshRow.appendChild(sshNodeField);
+    sshBox.appendChild(sshRow);
+
+    const sshActRow = document.createElement('div');
+    sshActRow.className = 'jp-OrbitNodesDialog-tunnelRow';
+    const fullLabel = document.createElement('label');
+    fullLabel.className = 'jp-OrbitHarnessDialog-skillToggle';
+    this._sshInstallFull = document.createElement('input');
+    this._sshInstallFull.type = 'checkbox';
+    const fullText = document.createElement('span');
+    fullText.textContent = trans.__(
+      'Also install full OrbitTerm + Agent Harnesses on remote (optional)'
+    );
+    fullLabel.appendChild(this._sshInstallFull);
+    fullLabel.appendChild(fullText);
+
+    const sshDeployBtn = document.createElement('button');
+    sshDeployBtn.type = 'button';
+    sshDeployBtn.className = 'jp-OrbitAlertDialog-inlineBtn jp-mod-primary';
+    sshDeployBtn.textContent = trans.__('Push Deploy via SSH');
+    sshDeployBtn.addEventListener('click', () => {
+      void this._handleSshDeploy(sshDeployBtn);
+    });
+    sshActRow.appendChild(fullLabel);
+    sshActRow.appendChild(sshDeployBtn);
+    sshBox.appendChild(sshActRow);
+
+    this._sshStatusEl = document.createElement('div');
+    this._sshStatusEl.className = 'jp-OrbitAlertDialog-status';
+    sshBox.appendChild(this._sshStatusEl);
+    this.node.appendChild(sshBox);
 
     updateJoinCmd();
 
@@ -632,6 +715,59 @@ class RemoteMachinesDialogBody extends Widget {
     }
   }
 
+  private async _handleSshDeploy(btn: HTMLButtonElement): Promise<void> {
+    const target = this._sshTargetInput.value.trim();
+    if (!target) {
+      this._sshStatusEl.textContent = this._trans.__(
+        'Enter an SSH target such as ubuntu@10.0.0.5.'
+      );
+      this._sshStatusEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+      return;
+    }
+    btn.disabled = true;
+    this._sshStatusEl.textContent = this._sshInstallFull.checked
+      ? this._trans.__('Installing full OrbitTerm on %1 via SSH…', target)
+      : this._trans.__('Pushing zero-install worker to %1 via SSH…', target);
+    this._sshStatusEl.className = 'jp-OrbitAlertDialog-status';
+    try {
+      const nodeId = this._sshNodeIdInput.value.trim();
+      const res = await sshDeployRemoteNode(this._settings, {
+        target,
+        nodeId: nodeId || undefined,
+        name: nodeId || undefined,
+        hubUrl: this._joinHubInput.value.trim() || undefined,
+        installFull: this._sshInstallFull.checked
+      });
+      if (res.ok) {
+        this._sshStatusEl.textContent = res.installFull
+          ? this._trans.__('Installed full OrbitTerm on %1!', target)
+          : res.online
+            ? this._trans.__(
+                'Connected! Remote worker "%1" is now ONLINE in OrbitTerm.',
+                res.nodeId || target
+              )
+            : this._trans.__(
+                'Deployed worker "%1" (PID %2) — connecting to Hub…',
+                res.nodeId || target,
+                res.pid || '?'
+              );
+        this._sshStatusEl.className = 'jp-OrbitAlertDialog-status jp-mod-ok';
+        await this._refreshList();
+        this._callbacks.onNodesChanged();
+      } else {
+        this._sshStatusEl.textContent =
+          res.error || this._trans.__('SSH deploy failed.');
+        this._sshStatusEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+      }
+    } catch (err) {
+      this._sshStatusEl.textContent =
+        err instanceof Error ? err.message : String(err);
+      this._sshStatusEl.className = 'jp-OrbitAlertDialog-status jp-mod-error';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   private _setStatus(msg: string, isError: boolean, isOk = false): void {
     this._statusEl.textContent = msg;
     this._statusEl.className = isError
@@ -657,6 +793,10 @@ class RemoteMachinesDialogBody extends Widget {
   private _joinIdInput: HTMLInputElement;
   private _joinCmdCode: HTMLElement;
   private _joinHintEl: HTMLDivElement;
+  private _sshTargetInput: HTMLInputElement;
+  private _sshNodeIdInput: HTMLInputElement;
+  private _sshInstallFull: HTMLInputElement;
+  private _sshStatusEl: HTMLDivElement;
   private _joinToken = '';
   private _joinMode: 'bootstrap' | 'jlab' = 'bootstrap';
   private _joinCmdText = '';

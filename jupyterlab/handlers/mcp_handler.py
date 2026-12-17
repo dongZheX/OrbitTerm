@@ -21,6 +21,13 @@ from jupyter_server.auth.decorator import authorized
 from jupyter_server.base.handlers import APIHandler
 from tornado import web
 
+from .agent_router_handler import (
+    ROUTER_PROTOCOL,
+    _public_peer_view,
+    discover_routes,
+    get_agent_router,
+    operate_route,
+)
 from .agent_workspace_handler import _collect_terminals_snapshot, _get_store
 from .node_ws_tunnel import get_node_ws_manager
 from .remote_nodes_handler import (
@@ -41,15 +48,16 @@ mcp_endpoint_path = r"/lab/api/mcp"
 _MCP_PROTOCOL_VERSION = "2025-03-26"
 _MCP_SERVER_INFO = {"name": "orbitterm", "version": "0.7.0"}
 _MCP_INSTRUCTIONS = (
-    "OrbitTerm Multi-Host Terminal Mesh. Rules: "
-    "(1) To inspect what an agent on another terminal/machine is doing without disturbing it, "
-    "ALWAYS call `orbitterm_read_context` (read-only; never touches its PTY). "
-    "(2) To run shell/training commands on the same host & directory as an interactive agent "
-    "without typing into that agent, ALWAYS call `orbitterm_run_in_sibling` (creates a clean "
-    "sibling shell) or `orbitterm_send_shell` (enforces Foreground Guard). "
-    "(3) Only call `orbitterm_ask_agent` when explicitly intending to message an interactive agent. "
-    "(4) Use `orbitterm_bus_kv` and `orbitterm_bus_message` for structured cross-machine state "
-    "and events without polluting PTY screens."
+    "OrbitTerm Multi-Host Terminal Mesh & OrbitSwitch Agent Router (`orbitterm-router/1.0`). Rules: "
+    "(1) Start with `orbitterm_router_discover` (pass `ready=true`) to discover ALL ready Agents and "
+    "shells across local terminals, connected worker nodes, federated peer Hubs, and STAP links. "
+    "(2) Use `orbitterm_router_operate` as the single protocol switch to operate any route by explicit "
+    "`target` (`agent://...`, `@alias`, terminal name) OR dynamic `selector` (`{ready: true, kind, tag}`): "
+    "`inspect` (or `orbitterm_read_context`, read-only, zero PTY writes), `exec_sibling` (or "
+    "`orbitterm_run_in_sibling`, clean shell on same host & CWD without disturbing the Agent), "
+    "`ask` (message a ready interactive Agent with optional `wait_idle`), `send` (guarded shell write), "
+    "`keys`/`approve`/`interrupt`, and `claim`/`release` lease locking. "
+    "(3) Use `orbitterm_bus_kv` and `orbitterm_bus_message` for structured out-of-band state & events."
 )
 
 _MCP_TOOLS: list[dict[str, Any]] = [
@@ -343,6 +351,162 @@ _MCP_TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_router_discover",
+        "description": (
+            "OrbitSwitch Agent Router discovery (`orbitterm-router/1.0`): list all reachable Agents "
+            "and terminals across local Hub, connected worker nodes, federated peer Hubs, and STAP "
+            "share links with live `readiness` (`ready`/`busy`/`waiting`/`leased`/`error`), `agentKind`, "
+            "capabilities `tags`, GPU info, CWD, alias, and allowed `operations`."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ready": {
+                    "type": "boolean",
+                    "description": "Only return routes currently ready to accept work (default false).",
+                    "default": False,
+                },
+                "is_agent": {
+                    "type": "boolean",
+                    "description": "When true, only return interactive/registered Agents (exclude plain shells).",
+                },
+                "include_shells": {
+                    "type": "boolean",
+                    "description": "Include plain shell terminals alongside interactive Agents (default true).",
+                    "default": True,
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "Optional agentKind filter (e.g. 'claude', 'codex', 'agy', 'gemini', 'shell').",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Require all listed capability tags (e.g. ['gpu', 'pytorch']).",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Optional nodeId or source filter ('local', 'gpu01', 'stap', 'peer').",
+                },
+                "owner": {
+                    "type": "string",
+                    "description": "Caller orchestrator ID so routes leased by this owner still show ready=true.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_router_operate",
+        "description": (
+            "OrbitSwitch unified protocol dispatcher: operate any discovered Agent by explicit `target` "
+            "(`agent://node/term`, `@alias`, terminal name) OR dynamic `selector` (`{ready, kind, tags, node}`). "
+            "Supports `inspect` (read-only), `read`, `exec_sibling` (clean shell in Agent's host/CWD), "
+            "`exec` (one-shot host command), `ask` (message ready Agent with optional `wait_idle`), "
+            "`send` (guarded shell), `keys`, `approve`, `interrupt`, `claim`, and `release`."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": [
+                        "inspect",
+                        "read",
+                        "exec_sibling",
+                        "exec",
+                        "ask",
+                        "send",
+                        "keys",
+                        "approve",
+                        "interrupt",
+                        "claim",
+                        "release",
+                    ],
+                    "description": "Protocol operation to execute on the routed Agent.",
+                },
+                "target": {
+                    "type": "string",
+                    "description": "Explicit route address (`agent://...`), terminal name, or `@alias`.",
+                },
+                "selector": {
+                    "type": "object",
+                    "description": "Dynamic route selector when `target` is omitted: `{ready, kind, tags, node, isAgent}`.",
+                    "properties": {
+                        "ready": {"type": "boolean", "default": True},
+                        "kind": {"type": "string"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                        "node": {"type": "string"},
+                        "isAgent": {"type": "boolean"},
+                    },
+                },
+                "prompt": {"type": "string", "description": "Prompt text for `ask`."},
+                "command": {"type": "string", "description": "Shell command for `exec_sibling`, `exec`, or `send`."},
+                "keys": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Named control keys for `keys` (e.g. ['ctrl+c'], ['down', 'enter']).",
+                },
+                "choice": {"type": "string", "description": "Optional confirmation key for `approve` (e.g. 'y')."},
+                "alias": {"type": "string", "description": "Optional alias for newly spawned sibling shell."},
+                "owner": {"type": "string", "description": "Orchestrator identity for `claim`/`release` and lease checks."},
+                "auto_claim": {"type": "boolean", "description": "Atomically claim the selected route before operating."},
+                "ttl_seconds": {"type": "number", "description": "Lease TTL in seconds (default 120).", "default": 120},
+                "wait_idle": {
+                    "type": "number",
+                    "description": "For `ask`: wait until output settles for N seconds and return reply.",
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "For `exec_sibling`: wait N seconds and include clean output tail.",
+                },
+                "timeout": {"type": "number", "description": "Operation timeout seconds (default 30).", "default": 30},
+                "lines": {"type": "integer", "description": "Tail lines for `inspect`/`read`/`ask`.", "default": 60},
+                "turns": {"type": "integer", "description": "Transcript turns for `inspect`.", "default": 8},
+                "allow_shell": {"type": "boolean", "description": "Allow `ask` on a plain shell route."},
+                "force": {"type": "boolean", "description": "Bypass readiness/lease guards when explicitly needed."},
+            },
+            "required": ["op"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_router_register",
+        "description": (
+            "Register capabilities/tags, alias, agentKind, or readiness state for a route in OrbitSwitch, "
+            "or manage federated peer Hubs and STAP share links (`action`: 'register'|'unregister'|'add_peer'|'list_peers'|'remove_peer')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["register", "unregister", "add_peer", "list_peers", "remove_peer"],
+                    "default": "register",
+                },
+                "target": {"type": "string", "description": "Route address or terminal name (for register/unregister)."},
+                "alias": {"type": "string", "description": "Semantic alias (e.g. '@gpu01/trainer')."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Capability tags (e.g. ['gpu', 'pytorch', 'reviewer']).",
+                },
+                "description": {"type": "string", "description": "Short role description."},
+                "agent_kind": {"type": "string", "description": "Optional agentKind override (e.g. 'claude', 'custom')."},
+                "ready_state": {
+                    "type": "string",
+                    "enum": ["auto", "ready", "busy", "waiting", "error"],
+                    "description": "Override readiness state (default 'auto').",
+                },
+                "peer_id": {"type": "string", "description": "Peer ID (for add_peer/remove_peer)."},
+                "peer_kind": {"type": "string", "enum": ["hub", "stap"], "description": "Federated peer kind."},
+                "url": {"type": "string", "description": "Peer Hub URL (for kind='hub') or STAP share URL (for kind='stap')."},
+                "token": {"type": "string", "description": "Peer Hub auth token (for kind='hub')."},
+            },
             "additionalProperties": False,
         },
     },
@@ -812,6 +976,96 @@ async def _call_mcp_tool(
             )
             return {"ok": True, "latestId": latest, "events": items}
         raise ValueError(f"Unknown bus action: {action}")
+
+    if name == "orbitterm_router_discover":
+        routes = await discover_routes(
+            settings,
+            ready_only=bool(args.get("ready", False)),
+            kind=str(args.get("kind") or "").strip() or None,
+            tags=args.get("tags") if isinstance(args.get("tags"), list) else None,
+            node=str(args.get("node") or "").strip() or None,
+            is_agent=args.get("is_agent") if isinstance(args.get("is_agent"), bool) else None,
+            include_shells=bool(args.get("include_shells", True)),
+            owner=str(args.get("owner") or "").strip() or None,
+        )
+        ready_agents = sum(1 for r in routes if r.get("ready") and r.get("isAgent"))
+        ready_shells = sum(1 for r in routes if r.get("ready") and not r.get("isAgent"))
+        return {
+            "ok": True,
+            "protocol": ROUTER_PROTOCOL,
+            "totalCount": len(routes),
+            "readyCount": ready_agents + ready_shells,
+            "readyAgentsCount": ready_agents,
+            "readyShellsCount": ready_shells,
+            "agents": routes,
+        }
+
+    if name == "orbitterm_router_operate":
+        op_body: dict[str, Any] = {
+            "op": args.get("op"),
+            "target": args.get("target"),
+            "selector": args.get("selector"),
+            "prompt": args.get("prompt"),
+            "command": args.get("command"),
+            "keys": args.get("keys"),
+            "choice": args.get("choice"),
+            "alias": args.get("alias"),
+            "owner": args.get("owner"),
+            "autoClaim": bool(args.get("auto_claim", False)),
+            "ttlSeconds": args.get("ttl_seconds", 120),
+            "waitIdle": args.get("wait_idle"),
+            "waitSeconds": args.get("wait_seconds", 0),
+            "timeout": args.get("timeout", 30),
+            "lines": args.get("lines", 60),
+            "turns": args.get("turns", 8),
+            "allowShell": bool(args.get("allow_shell", False)),
+            "force": bool(args.get("force", False)),
+        }
+        return await operate_route(settings, op_body)
+
+    if name == "orbitterm_router_register":
+        router = get_agent_router(settings)
+        action = str(args.get("action") or "register").strip().lower()
+        if action == "list_peers":
+            return {"ok": True, "peers": [_public_peer_view(p) for p in router.list_peers()]}
+        if action == "add_peer":
+            peer_kind = str(args.get("peer_kind") or ("stap" if "/lab/share/t/" in str(args.get("url") or "") else "hub"))
+            saved = router.upsert_peer(
+                {
+                    "id": args.get("peer_id"),
+                    "kind": peer_kind,
+                    "url": args.get("url") if peer_kind == "hub" else None,
+                    "shareUrl": args.get("url") if peer_kind == "stap" else None,
+                    "token": args.get("token") or "",
+                    "alias": args.get("alias"),
+                    "tags": args.get("tags"),
+                    "description": args.get("description") or "",
+                }
+            )
+            return {"ok": True, "peer": _public_peer_view(saved)}
+        if action == "remove_peer":
+            pid = str(args.get("peer_id") or "").strip()
+            if not pid:
+                raise ValueError("'peer_id' is required")
+            return {"ok": True, "deleted": router.delete_peer(pid)}
+        target = str(args.get("target") or "").strip()
+        if not target:
+            raise ValueError("'target' is required")
+        if action == "unregister":
+            return {"ok": True, "removed": router.unregister_metadata(target)}
+        address = target
+        if not target.startswith("agent://"):
+            parsed = parse_remote_terminal_name(target)
+            address = f"agent://{parsed[0]}/{parsed[1]}" if parsed else f"agent://local/{target}"
+        rec = router.register_metadata(
+            address,
+            alias=args.get("alias") if "alias" in args else None,
+            tags=args.get("tags") if "tags" in args else None,
+            description=args.get("description") if "description" in args else None,
+            agent_kind=args.get("agent_kind") if "agent_kind" in args else None,
+            ready_state=args.get("ready_state") if "ready_state" in args else None,
+        )
+        return {"ok": True, "registration": rec}
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

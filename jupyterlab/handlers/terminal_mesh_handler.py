@@ -20,6 +20,7 @@ Provides four cleanly separated capabilities for multi-machine & multi-agent wor
 from __future__ import annotations
 
 import asyncio
+import base64
 import collections
 import fnmatch
 import json
@@ -56,10 +57,13 @@ from .standalone_agent import (
     _collect_git_summary,
     _extract_agent_transcript_turns,
 )
+from .harness_setup import get_install_script_text
 
 node_join_info_path = r"/lab/api/nodes/join-info"
 node_join_script_path = r"/lab/api/nodes/join-script"
 node_join_agent_py_path = r"/lab/api/nodes/join-agent\.py"
+node_install_script_path = r"/lab/api/nodes/install-script"
+node_ssh_deploy_path = r"/lab/api/nodes/ssh-deploy"
 terminal_context_path = r"/lab/api/terminal-context/(?P<name>[^/]+)"
 sibling_terminal_path = r"/lab/api/terminals/sibling"
 bus_messages_path = r"/lab/api/bus/messages"
@@ -69,6 +73,9 @@ bus_kv_item_path = r"/lab/api/bus/kv/(?P<key>.+)"
 bus_roles_path = r"/lab/api/bus/roles"
 
 _STANDALONE_AGENT_FILE = Path(__file__).resolve().parent / "standalone_agent.py"
+_INSTALL_SH_FILE = Path(__file__).resolve().parent.parent.parent / "install.sh"
+_SAFE_SSH_TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@:-]{0,160}$")
+_SAFE_NODE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _MAX_BUS_MESSAGES = 500
 _MAX_BUS_EVENTS = 500
 _MAX_BUS_KV = 200
@@ -82,6 +89,7 @@ HUB=""
 TOKEN=""
 NODE_ID=""
 NODE_NAME=""
+DAEMON=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,6 +97,8 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="${2:-}"; shift 2 ;;
     --id) NODE_ID="${2:-}"; shift 2 ;;
     --name) NODE_NAME="${2:-}"; shift 2 ;;
+    --daemon|-d) DAEMON=1; shift ;;
+    --foreground|-f) DAEMON=0; shift ;;
     *) shift ;;
   esac
 done
@@ -105,19 +115,51 @@ if [[ -z "$NODE_NAME" ]]; then
   NODE_NAME="$NODE_ID"
 fi
 
+SAFE_ID="$(printf '%s' "$NODE_ID" | tr -c 'A-Za-z0-9_-' '_')"
 ARGS=(--hub "$HUB" --id "$NODE_ID" --name "$NODE_NAME")
-if [[ -n "$TOKEN" ]]; then
-  ARGS+=(--token "$TOKEN")
-fi
+export ORBITTERM_HUB_TOKEN="$TOKEN"
+
+start_agent() {
+  local runner=("$@")
+  if [[ "$DAEMON" -eq 1 ]]; then
+    local state_dir="${HOME}/.orbitterm"
+    mkdir -p "$state_dir"
+    chmod 700 "$state_dir" 2>/dev/null || true
+    local pid_file="${state_dir}/node_${SAFE_ID}.pid"
+    local log_file="${state_dir}/node_${SAFE_ID}.log"
+    if [[ -f "$pid_file" ]]; then
+      local old_pid
+      old_pid="$(cat "$pid_file" 2>/dev/null || true)"
+      if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+        kill "$old_pid" 2>/dev/null || true
+        sleep 0.3
+      fi
+    fi
+    nohup "${runner[@]}" >>"$log_file" 2>&1 </dev/null &
+    local new_pid=$!
+    echo "$new_pid" >"$pid_file"
+    sleep 0.6
+    if kill -0 "$new_pid" 2>/dev/null; then
+      echo "[orbitterm-join] Connected in background (pid=${new_pid}, id=${NODE_ID}, hub=${HUB})"
+      echo "[orbitterm-join] Log: ${log_file} | Stop: kill ${new_pid}"
+      exit 0
+    else
+      echo "[orbitterm-join] Agent exited early. Recent log:" >&2
+      tail -n 20 "$log_file" >&2 || true
+      exit 1
+    fi
+  fi
+  exec "${runner[@]}"
+}
 
 if command -v jlab >/dev/null 2>&1; then
   echo "[orbitterm-join] Using installed 'jlab agent' -> $HUB (id=$NODE_ID)"
-  exec jlab agent "${ARGS[@]}"
+  start_agent jlab agent "${ARGS[@]}"
 fi
 
 if command -v python3 >/dev/null 2>&1 && python3 -c "import jupyterlab.jlab_cli" >/dev/null 2>&1; then
   echo "[orbitterm-join] Using 'python3 -m jupyterlab.jlab_cli agent' -> $HUB (id=$NODE_ID)"
-  exec python3 -m jupyterlab.jlab_cli agent "${ARGS[@]}"
+  start_agent python3 -m jupyterlab.jlab_cli agent "${ARGS[@]}"
 fi
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -125,8 +167,10 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-TMP_AGENT="$(mktemp -t orbitterm_agent_XXXXXX.py 2>/dev/null || mktemp /tmp/orbitterm_agent_XXXXXX.py)"
-trap 'rm -f "$TMP_AGENT"' EXIT
+STATE_DIR="${HOME}/.orbitterm"
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR" 2>/dev/null || true
+AGENT_FILE="${STATE_DIR}/standalone_agent.py"
 
 AGENT_URL="${HUB%/}/lab/api/nodes/join-agent.py"
 CURL_AUTH=()
@@ -134,9 +178,10 @@ if [[ -n "$TOKEN" ]]; then
   CURL_AUTH=(-H "Authorization: token ${TOKEN}")
 fi
 
-echo "[orbitterm-join] Bootstrapping zero-install Python 3 agent from $HUB (id=$NODE_ID)..."
-curl -fsSL "${CURL_AUTH[@]}" "$AGENT_URL" -o "$TMP_AGENT"
-exec python3 "$TMP_AGENT" "${ARGS[@]}"
+echo "[orbitterm-join] Bootstrapping zero-install Python 3 connector from $HUB (id=$NODE_ID)..."
+curl -fsSL "${CURL_AUTH[@]}" "$AGENT_URL" -o "$AGENT_FILE"
+chmod 700 "$AGENT_FILE"
+start_agent python3 "$AGENT_FILE" "${ARGS[@]}"
 """
 
 
@@ -190,13 +235,13 @@ def _build_join_commands(hub_url: str, token: str, node_id: str = '$(hostname -s
         jlab_cmd = f"jlab agent --hub {hub_q} --token {tok_q} --id {id_part}"
         bootstrap_cmd = (
             f"curl -fsSL -H {auth_q} {shlex.quote(clean_hub + '/lab/api/nodes/join-script')} "
-            f"| bash -s -- --hub {hub_q} --token {tok_q} --id {id_part}"
+            f"| bash -s -- --daemon --hub {hub_q} --token {tok_q} --id {id_part}"
         )
     else:
         jlab_cmd = f"jlab agent --hub {hub_q} --id {id_part}"
         bootstrap_cmd = (
             f"curl -fsSL {shlex.quote(clean_hub + '/lab/api/nodes/join-script')} "
-            f"| bash -s -- --hub {hub_q} --id {id_part}"
+            f"| bash -s -- --daemon --hub {hub_q} --id {id_part}"
         )
     return {
         "jlabCmd": jlab_cmd,
@@ -713,6 +758,240 @@ class NodeJoinAgentScriptHandler(APIHandler):
         self.set_header("Content-Type", "text/x-python; charset=utf-8")
         self.set_header("Cache-Control", "no-store")
         self.finish(_STANDALONE_AGENT_FILE.read_text(encoding="utf-8"))
+
+
+class NodeInstallScriptHandler(APIHandler):
+    """Serve the one-line OrbitTerm + multi-harness installer script (`install.sh`)."""
+
+    auth_resource = "terminals"
+
+    @web.authenticated
+    @authorized
+    def get(self) -> None:
+        self.set_header("Content-Type", "text/x-shellscript; charset=utf-8")
+        self.set_header("Cache-Control", "no-store")
+        self.finish(get_install_script_text())
+
+
+class SshDeployNodeHandler(APIHandler):
+    """One-click push deploy a zero-install worker connector (or full OrbitTerm) to a remote host over SSH."""
+
+    auth_resource = "terminals"
+
+    @web.authenticated
+    @authorized
+    async def post(self) -> None:
+        body = self.get_json_body() or {}
+        target = str(body.get("target") or "").strip()
+        if not target or not _SAFE_SSH_TARGET_RE.match(target):
+            self.set_status(400)
+            self.finish(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": "Invalid SSH target (expected e.g. 'user@10.0.0.5' or an SSH config host alias).",
+                    }
+                )
+            )
+            return
+
+        try:
+            ssh_port = int(body.get("port") or 22)
+            if not (1 <= ssh_port <= 65535):
+                raise ValueError("port out of range")
+        except (TypeError, ValueError):
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "SSH port must be between 1 and 65535."}))
+            return
+
+        raw_node_id = str(body.get("nodeId") or "").strip()
+        if raw_node_id and not _SAFE_NODE_ID_RE.match(raw_node_id):
+            self.set_status(400)
+            self.finish(json.dumps({"ok": False, "error": "Invalid nodeId (use a-z, 0-9, _, -, .)."}))
+            return
+
+        display_name = str(body.get("name") or "").strip()[:80]
+        install_full = bool(body.get("installFull", False))
+
+        # Resolve reachable Hub URL for the remote machine to dial back into.
+        hub_url = str(body.get("hubUrl") or "").strip().rstrip("/")
+        if not hub_url:
+            base_url = str(self.settings.get("base_url") or "/")
+            prefix = "/" + base_url.strip("/") if base_url.strip("/") else ""
+            proto = self.request.protocol or "http"
+            req_host = self.request.host or "127.0.0.1:8888"
+            parsed_host = urllib.parse.urlparse(f"{proto}://{req_host}")
+            port_part = f":{parsed_host.port}" if parsed_host.port else ""
+            lan_ip = await asyncio.to_thread(_detect_lan_ip)
+            if (parsed_host.hostname or "").lower() in ("localhost", "127.0.0.1", "::1", "0.0.0.0") and lan_ip:
+                hub_url = f"{proto}://{lan_ip}{port_part}{prefix}"
+            else:
+                hub_url = f"{proto}://{req_host}{prefix}"
+        token = _get_server_token(self.settings)
+
+        ssh_bin = os.environ.get("ORBITTERM_SSH_BIN") or "ssh"
+        ssh_cmd = [
+            ssh_bin,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-p",
+            str(ssh_port),
+            "--",
+            target,
+            "bash -s",
+        ]
+
+        if install_full:
+            install_b64 = base64.b64encode(get_install_script_text().encode("utf-8")).decode("ascii")
+            remote_script = (
+                "set -euo pipefail\n"
+                "mkdir -p \"$HOME/.orbitterm\"\n"
+                "python3 -c \"import base64,sys; open(sys.argv[1],'wb').write(base64.b64decode(sys.stdin.read()))\" \"$HOME/.orbitterm/install.sh\" <<'__ORBITTERM_INST_B64__'\n"
+                f"{install_b64}\n"
+                "__ORBITTERM_INST_B64__\n"
+                "chmod 700 \"$HOME/.orbitterm/install.sh\"\n"
+                "bash \"$HOME/.orbitterm/install.sh\" --no-start\n"
+            )
+            timeout_s = 180.0
+        else:
+            if not _STANDALONE_AGENT_FILE.is_file():
+                self.set_status(500)
+                self.finish(json.dumps({"ok": False, "error": "standalone_agent.py not found on Hub host"}))
+                return
+            agent_b64 = base64.b64encode(_STANDALONE_AGENT_FILE.read_bytes()).decode("ascii")
+            # Push standalone_agent.py directly over SSH stdin and start background daemon
+            # (token is written to a 0600 env file so it never appears in ps aux).
+            remote_script = (
+                "set -euo pipefail\n"
+                "if ! command -v python3 >/dev/null 2>&1; then\n"
+                "  echo 'Error: python3 is required on the remote host' >&2\n"
+                "  exit 12\n"
+                "fi\n"
+                "STATE_DIR=\"$HOME/.orbitterm\"\n"
+                "mkdir -p \"$STATE_DIR\"\n"
+                "chmod 700 \"$STATE_DIR\"\n"
+                f"NODE_ID={shlex.quote(raw_node_id)}\n"
+                "if [ -z \"$NODE_ID\" ]; then\n"
+                "  NODE_ID=\"$(hostname -s 2>/dev/null || hostname || echo node)\"\n"
+                "fi\n"
+                f"NODE_NAME={shlex.quote(display_name)}\n"
+                "if [ -z \"$NODE_NAME\" ]; then\n"
+                "  NODE_NAME=\"$NODE_ID\"\n"
+                "fi\n"
+                "SAFE_ID=\"$(printf '%s' \"$NODE_ID\" | tr -c 'A-Za-z0-9_' '_' | tr '[:upper:]' '[:lower:]')\"\n"
+                "AGENT_PY=\"$STATE_DIR/standalone_agent.py\"\n"
+                "ENV_FILE=\"$STATE_DIR/node_${SAFE_ID}.env\"\n"
+                "PID_FILE=\"$STATE_DIR/node_${SAFE_ID}.pid\"\n"
+                "LOG_FILE=\"$STATE_DIR/node_${SAFE_ID}.log\"\n"
+                "python3 -c \"import base64,sys; open(sys.argv[1],'wb').write(base64.b64decode(sys.stdin.read()))\" \"$AGENT_PY\" <<'__ORBITTERM_AGENT_B64__'\n"
+                f"{agent_b64}\n"
+                "__ORBITTERM_AGENT_B64__\n"
+                "chmod 700 \"$AGENT_PY\"\n"
+                "umask 077\n"
+                f"printf 'export ORBITTERM_HUB_TOKEN=%s\\n' {shlex.quote(shlex.quote(token))} > \"$ENV_FILE\"\n"
+                "if [ -f \"$PID_FILE\" ]; then\n"
+                "  OLD_PID=\"$(cat \"$PID_FILE\" 2>/dev/null || true)\"\n"
+                "  if [ -n \"$OLD_PID\" ] && kill -0 \"$OLD_PID\" 2>/dev/null; then\n"
+                "    kill \"$OLD_PID\" 2>/dev/null || true\n"
+                "    sleep 0.3\n"
+                "  fi\n"
+                "fi\n"
+                "set -a; . \"$ENV_FILE\"; set +a\n"
+                f"nohup python3 \"$AGENT_PY\" --hub {shlex.quote(hub_url)} --id \"$NODE_ID\" --name \"$NODE_NAME\" >>\"$LOG_FILE\" 2>&1 </dev/null &\n"
+                "NEW_PID=$!\n"
+                "echo \"$NEW_PID\" > \"$PID_FILE\"\n"
+                "sleep 0.6\n"
+                "if ! kill -0 \"$NEW_PID\" 2>/dev/null; then\n"
+                "  tail -n 20 \"$LOG_FILE\" >&2 || true\n"
+                "  exit 13\n"
+                "fi\n"
+                "echo \"ORBITTERM_DEPLOYED_NODE_ID=$SAFE_ID\"\n"
+                "echo \"ORBITTERM_DEPLOYED_PID=$NEW_PID\"\n"
+                "echo \"ORBITTERM_DEPLOYED_LOG=$LOG_FILE\"\n"
+            )
+            timeout_s = 30.0
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *ssh_cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout_b, stderr_b = await asyncio.wait_for(
+                proc.communicate(remote_script.encode("utf-8")),
+                timeout=timeout_s,
+            )
+        except asyncio.TimeoutError:
+            self.set_status(504)
+            self.finish(json.dumps({"ok": False, "error": f"SSH deploy timed out connecting to {target}"}))
+            return
+        except FileNotFoundError:
+            self.set_status(500)
+            self.finish(json.dumps({"ok": False, "error": f"SSH client '{ssh_bin}' not found on Hub host"}))
+            return
+        except Exception as err:
+            self.set_status(500)
+            self.finish(json.dumps({"ok": False, "error": str(err)}))
+            return
+
+        stdout_text = stdout_b.decode("utf-8", errors="replace").strip()
+        stderr_text = stderr_b.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0:
+            self.set_status(502)
+            self.finish(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "returncode": proc.returncode,
+                        "error": stderr_text or stdout_text or f"SSH exited with code {proc.returncode}",
+                        "hint": "Ensure passwordless SSH works (`ssh " + target + " true`) or use the Zero-Install curl|bash command.",
+                    }
+                )
+            )
+            return
+
+        deployed_id = raw_node_id
+        deployed_pid = ""
+        deployed_log = ""
+        for line in stdout_text.splitlines():
+            if line.startswith("ORBITTERM_DEPLOYED_NODE_ID="):
+                deployed_id = line.split("=", 1)[1].strip()
+            elif line.startswith("ORBITTERM_DEPLOYED_PID="):
+                deployed_pid = line.split("=", 1)[1].strip()
+            elif line.startswith("ORBITTERM_DEPLOYED_LOG="):
+                deployed_log = line.split("=", 1)[1].strip()
+
+        online = False
+        if not install_full and deployed_id:
+            ws_mgr = get_node_ws_manager(self.settings)
+            clean_id = re.sub(r"[^a-z0-9_]", "_", deployed_id.lower()).strip("_")
+            clean_id = re.sub(r"_{2,}", "_", clean_id)
+            for _ in range(25):
+                if ws_mgr.get_channel(clean_id) is not None or ws_mgr.get_channel(deployed_id) is not None:
+                    online = True
+                    break
+                await asyncio.sleep(0.3)
+
+        self.finish(
+            json.dumps(
+                {
+                    "ok": True,
+                    "target": target,
+                    "nodeId": deployed_id,
+                    "hubUrl": hub_url,
+                    "installFull": install_full,
+                    "pid": deployed_pid,
+                    "logPath": deployed_log,
+                    "online": online,
+                    "stdout": stdout_text[-2000:],
+                }
+            )
+        )
 
 
 class TerminalContextHandler(APIHandler):
