@@ -435,26 +435,28 @@
     /* Live Mechanism Narration Banner inside 3D stage */
     .hud-narration {
       position: absolute;
-      left: 20px;
-      bottom: 86px;
-      max-width: 440px;
-      padding: 14px 16px;
-      border-radius: 14px;
-      background: rgba(9, 11, 15, 0.78);
+      left: 18px;
+      bottom: 76px;
+      max-width: 356px;
+      padding: 12px 14px;
+      border-radius: 13px;
+      background: rgba(9, 11, 15, 0.80);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border: 1px solid var(--rim-top);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
       pointer-events: none;
     }
 
     .hud-nar-title {
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 600;
       color: var(--ink-0);
       margin-bottom: 4px;
       display: flex;
       align-items: center;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 6px;
     }
 
     .hud-nar-badge {
