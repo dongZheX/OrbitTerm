@@ -3,43 +3,46 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OrbitTerm — Rust-Powered Multi-Agent Cockpit &amp; Agent Switch</title>
+  <title>OrbitTerm — Rust-Powered Multi-Agent Cockpit &amp; OrbitSwitch</title>
   <meta
     name="description"
-    content="Same jupyter lab command, rebuilt with a persistent Rust PTY engine, Rex Studio dual themes, 1-click 6-Harness MCP setup, zero-SSH worker mesh, and OrbitSwitch Agent Router."
+    content="The same jupyter lab command, re-engineered with a persistent Rust PTY engine, Rex Studio dual themes, 1-click 6-Harness setup, and OrbitSwitch Agent Router."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
   <style>
     :root {
-      --bg-0: #090a0d;
-      --bg-1: #101217;
-      --bg-2: #161920;
-      --bg-3: #1e222c;
-      --ink-0: #f3f5f8;
-      --ink-1: #b8c0ce;
-      --ink-2: #7f8899;
-      --line: rgba(255, 255, 255, 0.09);
-      --line-strong: rgba(255, 255, 255, 0.18);
-      --emerald: #10b981;
-      --emerald-dim: rgba(16, 185, 129, 0.14);
-      --amber: #f59e0b;
-      --amber-dim: rgba(245, 158, 11, 0.14);
-      --sky: #38bdf8;
-      --sky-dim: rgba(56, 189, 248, 0.13);
-      --rose: #fb7185;
-      --font-display: 'Bricolage Grotesque', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-serif: 'Instrument Serif', Georgia, serif;
-      --font-body: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --canvas: #ffffff;
+      --paper: #f5f5f3;
+      --paper-2: #ecece8;
+      --obsidian: #0c0d0f;
+      --obsidian-2: #15171b;
+      --obsidian-3: #1e2127;
+      --ink: #141517;
+      --ink-muted: #6e7278;
+      --ink-subtle: #969aa1;
+      --ink-inv: #f5f6f7;
+      --ink-inv-muted: #8b909a;
+      --hairline: rgba(20, 21, 23, 0.085);
+      --hairline-strong: rgba(20, 21, 23, 0.16);
+      --hairline-inv: rgba(255, 255, 255, 0.095);
+      --hairline-inv-strong: rgba(255, 255, 255, 0.18);
+      --copper: #c8622a;
+      --sage: #15803d;
+      --sage-bright: #34d399;
+      --amber: #d97706;
+      --amber-bright: #fbbf24;
+      --slate-blue: #2563eb;
+      --font-sans: 'Inter Tight', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Noto Sans SC', 'Helvetica Neue', sans-serif;
       --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-      --radius-sm: 8px;
-      --radius-md: 14px;
-      --radius-lg: 20px;
-      --shadow-panel: 0 24px 64px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --r-tile: 24px;
+      --r-card: 16px;
+      --r-pill: 999px;
+      --gutter: 14px;
     }
 
     * {
@@ -50,1525 +53,1557 @@
 
     html {
       scroll-behavior: smooth;
-      background-color: var(--bg-0);
-      color: var(--ink-0);
-      font-family: var(--font-body);
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       overflow-x: clip;
     }
 
     body {
-      min-height: 100vh;
+      background: var(--canvas);
+      color: var(--ink);
+      line-height: 1.55;
       overflow-x: clip;
-      background:
-        radial-gradient(1200px 580px at 50% -120px, rgba(56, 189, 248, 0.11), transparent 60%),
-        radial-gradient(900px 480px at 85% 18%, rgba(245, 158, 11, 0.06), transparent 62%),
-        radial-gradient(800px 460px at 12% 35%, rgba(16, 185, 129, 0.06), transparent 60%),
-        var(--bg-0);
-      line-height: 1.65;
     }
 
-    /* Precision technical dot grid overlay */
-    body::before {
-      content: '';
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 0;
-      background-image: radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px);
-      background-size: 28px 28px;
-      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.12) 60%, transparent);
-    }
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; }
+    code, pre { font-family: var(--font-mono); }
 
-    a {
-      color: inherit;
-      text-decoration: none;
-    }
-
-    button {
-      font-family: inherit;
-      cursor: pointer;
-    }
-
-    .wrap {
-      position: relative;
-      z-index: 1;
-      width: 100%;
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
-
-    /* Bilingual visibility */
     html[data-lang='zh'] .en-only { display: none !important; }
     html[data-lang='en'] .zh-only { display: none !important; }
 
-    /* Top Nav */
-    .topbar {
+    /* =========================================================================
+     * Quiet Architectural Navigation
+     * ========================================================================= */
+    .nav {
       position: sticky;
       top: 0;
-      z-index: 40;
-      backdrop-filter: blur(14px);
-      background: rgba(9, 10, 13, 0.78);
-      border-bottom: 1px solid var(--line);
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--hairline);
     }
 
-    .topbar-inner {
+    .nav-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 58px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      height: 64px;
-      gap: 16px;
+      gap: 20px;
     }
 
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      font-family: var(--font-display);
-      font-weight: 800;
-      font-size: 18px;
-      letter-spacing: -0.02em;
+      gap: 9px;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      color: var(--ink);
     }
 
-    .brand-mark {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
+    .brand-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--ink);
       display: grid;
       place-items: center;
-      background: linear-gradient(135deg, #1b212d, #0f1218);
-      border: 1px solid var(--line-strong);
-      box-shadow: 0 0 18px rgba(16, 185, 129, 0.18);
+      flex-shrink: 0;
     }
 
-    .version-pill {
+    .brand-ver {
       font-family: var(--font-mono);
       font-size: 11px;
-      font-weight: 500;
-      padding: 2px 8px;
-      border-radius: 999px;
-      color: var(--emerald);
-      background: var(--emerald-dim);
-      border: 1px solid rgba(16, 185, 129, 0.32);
+      font-weight: 400;
+      color: var(--ink-muted);
+      padding: 2px 7px;
+      border-radius: var(--r-pill);
+      background: var(--paper);
+      border: 1px solid var(--hairline);
     }
 
-    .nav-links {
+    .nav-mid {
       display: flex;
       align-items: center;
-      gap: 22px;
+      gap: 28px;
       font-size: 13.5px;
-      color: var(--ink-1);
+      font-weight: 400;
+      color: var(--ink-muted);
     }
 
-    .nav-links a:hover {
-      color: var(--ink-0);
+    .nav-mid a {
+      transition: color 0.15s ease;
     }
 
-    .nav-right {
+    .nav-mid a:hover {
+      color: var(--ink);
+    }
+
+    .nav-actions {
       display: flex;
       align-items: center;
       gap: 10px;
     }
 
-    .lang-toggle {
+    .lang-pill {
       display: inline-flex;
-      background: var(--bg-2);
-      border: 1px solid var(--line);
-      border-radius: 999px;
+      align-items: center;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-pill);
       padding: 2px;
     }
 
     .lang-btn {
       border: none;
       background: transparent;
-      color: var(--ink-2);
+      color: var(--ink-muted);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       padding: 4px 10px;
-      border-radius: 999px;
+      border-radius: var(--r-pill);
       white-space: nowrap;
-      transition: all 0.16s ease;
+      transition: all 0.15s ease;
     }
 
     .lang-btn.active {
-      background: var(--ink-0);
-      color: var(--bg-0);
+      background: #ffffff;
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
     }
 
-    .nav-gh {
+    .btn-dark-sm {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      padding: 7px 14px;
+      border-radius: var(--r-pill);
+      background: var(--ink);
+      color: #ffffff;
       font-size: 13px;
-      font-weight: 600;
-      padding: 7px 13px;
-      border-radius: 999px;
-      background: var(--bg-2);
-      border: 1px solid var(--line-strong);
-      color: var(--ink-0);
+      font-weight: 500;
+      letter-spacing: -0.01em;
       white-space: nowrap;
-      transition: border-color 0.16s, background 0.16s;
+      transition: opacity 0.15s ease, transform 0.15s ease;
     }
 
-    .nav-gh:hover {
-      background: var(--bg-3);
-      border-color: rgba(255, 255, 255, 0.3);
+    .btn-dark-sm:hover {
+      opacity: 0.88;
     }
 
-    /* Hero */
-    .hero {
-      padding: 72px 0 44px;
+    /* =========================================================================
+     * Page Container (Architectural Tile Grid System)
+     * ========================================================================= */
+    .shell {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 16px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: var(--gutter);
     }
 
-    .hero-eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      padding: 5px 12px 5px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--line-strong);
-      background: rgba(22, 25, 32, 0.85);
-      font-size: 12.5px;
-      color: var(--ink-1);
-      margin-bottom: 22px;
-      animation: fadeUp 0.55s ease both;
-    }
-
-    .pulse-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
-    }
-
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.18fr 0.82fr;
-      gap: 36px;
-      align-items: center;
-      margin-bottom: 38px;
-    }
-
-    .hero-grid > *,
-    .inst-body > *,
-    .router-grid > * {
+    .tile {
+      border-radius: var(--r-tile);
+      overflow: hidden;
       min-width: 0;
+      scroll-margin-top: 74px;
     }
 
-    .hero h1 {
-      font-family: var(--font-display);
-      font-size: clamp(32px, 4.1vw, 52px);
+    section[id] {
+      scroll-margin-top: 74px;
+    }
+
+    /* =========================================================================
+     * 1. HERO — Serene Editorial Header + Sculptural Studio Stage
+     * ========================================================================= */
+    .hero-tile {
+      background: var(--paper);
+      padding: 64px 48px 40px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      position: relative;
+    }
+
+    .hero-copy {
+      width: 100%;
+      max-width: 880px;
+      min-width: 0;
+      margin-bottom: 34px;
+    }
+
+    .hero-title {
+      font-size: clamp(28px, 4.2vw, 52px);
+      font-weight: 500;
       line-height: 1.14;
-      letter-spacing: -0.03em;
-      font-weight: 800;
+      letter-spacing: -0.035em;
+      color: var(--ink);
       text-wrap: balance;
-      animation: fadeUp 0.6s 0.05s ease both;
+      margin-bottom: 18px;
+      animation: rise 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
-    html[data-lang='zh'] .hero h1 {
-      font-size: clamp(30px, 3.6vw, 46px);
-      line-height: 1.24;
+    html[data-lang='zh'] .hero-title {
+      font-size: clamp(26px, 3.4vw, 44px);
+      line-height: 1.28;
       letter-spacing: -0.02em;
     }
 
-    .hero h1 em {
-      font-family: var(--font-serif);
-      font-style: italic;
+    .hero-title .muted {
+      color: var(--ink-muted);
       font-weight: 400;
-      color: var(--amber);
-      letter-spacing: -0.01em;
-      white-space: nowrap;
     }
 
-    .hero-sub {
-      font-size: 16px;
-      color: var(--ink-1);
-      margin-bottom: 22px;
-      animation: fadeUp 0.6s 0.1s ease both;
+    .hero-lead {
+      font-size: clamp(14.5px, 1.45vw, 17px);
+      font-weight: 400;
+      color: var(--ink-muted);
+      max-width: 620px;
+      margin: 0 auto 28px;
+      line-height: 1.65;
+      animation: rise 0.65s 0.06s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
-    .hero-cmd {
+    /* Sculpted 1-Line Install Capsule */
+    .install-pill-bar {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: 10px;
-      padding: 10px 10px 10px 16px;
-      border-radius: 12px;
-      background: #0d0f14;
-      border: 1px solid var(--line-strong);
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      color: var(--ink-0);
-      margin-bottom: 16px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-      animation: fadeUp 0.6s 0.14s ease both;
+      width: fit-content;
+      max-width: 100%;
+      min-width: 0;
+      margin: 0 auto 18px;
+      background: #ffffff;
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--r-pill);
+      padding: 6px 6px 6px 20px;
+      box-shadow: 0 2px 10px rgba(20, 21, 23, 0.04), 0 10px 30px rgba(20, 21, 23, 0.03);
+      animation: rise 0.65s 0.11s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
-    .hero-cmd code {
+    .install-pill-bar code {
+      font-size: 12.5px;
+      color: var(--ink);
+      min-width: 0;
+      flex: 1 1 auto;
       overflow-x: auto;
       white-space: nowrap;
       scrollbar-width: none;
     }
 
-    .hero-cmd code::-webkit-scrollbar { display: none; }
+    .install-pill-bar code::-webkit-scrollbar { display: none; }
+    .install-pill-bar .sig { color: var(--ink-subtle); margin-right: 8px; user-select: none; }
 
-    .prompt-sig { color: var(--emerald); user-select: none; margin-right: 6px; }
-
-    .btn-copy {
+    .copy-pill {
       flex-shrink: 0;
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      background: var(--emerald-dim);
-      color: var(--emerald);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 600;
-      padding: 6px 12px;
-      border-radius: 8px;
-      transition: all 0.15s;
+      border: none;
+      background: var(--ink);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: var(--r-pill);
+      white-space: nowrap;
+      transition: opacity 0.15s ease, transform 0.15s ease;
     }
 
-    .btn-copy:hover {
-      background: var(--emerald);
-      color: #05120d;
-    }
+    .copy-pill:hover { opacity: 0.86; }
 
-    .hero-actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      animation: fadeUp 0.6s 0.18s ease both;
-    }
-
-    .btn-primary {
+    .hero-sublinks {
       display: inline-flex;
       align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
       gap: 8px;
-      padding: 11px 20px;
-      border-radius: 10px;
-      background: var(--ink-0);
-      color: var(--bg-0);
-      font-weight: 700;
-      font-size: 14px;
-      border: 1px solid transparent;
-      transition: transform 0.14s, background 0.14s;
+      animation: rise 0.65s 0.15s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
-    .btn-primary:hover {
-      transform: translateY(-1px);
-      background: #ffffff;
-    }
-
-    .btn-ghost {
+    .soft-pill {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 11px 18px;
-      border-radius: 10px;
-      background: var(--bg-2);
-      color: var(--ink-0);
-      font-weight: 600;
-      font-size: 14px;
-      border: 1px solid var(--line-strong);
-      transition: border-color 0.15s, background 0.15s;
-    }
-
-    .btn-ghost:hover {
-      background: var(--bg-3);
-      border-color: rgba(255, 255, 255, 0.28);
-    }
-
-    /* Interactive Screenshot Frame */
-    .stage {
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--line-strong);
-      background: var(--bg-1);
-      box-shadow: var(--shadow-panel);
-      overflow: hidden;
-      animation: fadeUp 0.7s 0.22s ease both;
-    }
-
-    .stage-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 14px;
-      background: var(--bg-2);
-      border-bottom: 1px solid var(--line);
-      flex-wrap: wrap;
-    }
-
-    .stage-dots {
-      display: inline-flex;
       gap: 6px;
-      align-items: center;
+      padding: 7px 15px;
+      border-radius: var(--r-pill);
+      background: rgba(20, 21, 23, 0.055);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 500;
+      transition: background 0.15s ease;
     }
 
-    .stage-dots span {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.14);
-    }
+    .soft-pill:hover { background: rgba(20, 21, 23, 0.1); }
 
-    .stage-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
-    .stage-tab {
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--ink-2);
-      font-size: 12px;
-      font-weight: 600;
-      padding: 5px 11px;
-      border-radius: 8px;
-      transition: all 0.15s;
-    }
-
-    .stage-tab:hover {
-      color: var(--ink-0);
-      background: rgba(255, 255, 255, 0.05);
-    }
-
-    .stage-tab.active {
-      color: var(--ink-0);
-      background: var(--bg-3);
-      border-color: var(--line-strong);
-    }
-
-    .stage-viewport {
+    /* Tactile Studio Backdrop Framing the Real Product */
+    .studio-backdrop {
+      width: 100%;
+      border-radius: 20px;
+      padding: 28px 28px 0;
       position: relative;
-      background: #07080a;
-      aspect-ratio: 16 / 10;
       overflow: hidden;
+      background:
+        radial-gradient(120% 90% at 15% 0%, #e7dfd5 0%, transparent 55%),
+        radial-gradient(110% 90% at 88% 12%, #d8e1eb 0%, transparent 56%),
+        linear-gradient(180deg, #e9e6e0 0%, #dedcd7 100%);
+      transition: background 0.45s ease;
+      animation: rise 0.8s 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
-    .stage-viewport img {
+    .studio-backdrop[data-tone='dark'] {
+      background:
+        radial-gradient(95% 85% at 20% 0%, #262932 0%, transparent 58%),
+        radial-gradient(90% 80% at 85% 15%, #2a241f 0%, transparent 55%),
+        linear-gradient(180deg, #16181c 0%, #0e1013 100%);
+    }
+
+    .stage-switcher {
+      display: inline-flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(20, 21, 23, 0.09);
+      margin-bottom: 22px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    }
+
+    .studio-backdrop[data-tone='dark'] .stage-switcher {
+      background: rgba(24, 26, 31, 0.76);
+      border-color: rgba(255, 255, 255, 0.11);
+    }
+
+    .stage-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 13px;
+      border-radius: var(--r-pill);
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+
+    .stage-btn:hover { color: var(--ink); }
+
+    .stage-btn.active {
+      background: #ffffff;
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+    }
+
+    .studio-backdrop[data-tone='dark'] .stage-btn {
+      color: #9ca3af;
+    }
+
+    .studio-backdrop[data-tone='dark'] .stage-btn:hover {
+      color: #f3f4f6;
+    }
+
+    .studio-backdrop[data-tone='dark'] .stage-btn.active {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      box-shadow: none;
+    }
+
+    .window-frame {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      border-radius: 14px 14px 0 0;
+      overflow: hidden;
+      border: 1px solid rgba(20, 21, 23, 0.14);
+      border-bottom: none;
+      box-shadow:
+        0 30px 80px rgba(0, 0, 0, 0.24),
+        0 8px 24px rgba(0, 0, 0, 0.12);
+      background: #0f1116;
+      aspect-ratio: 16 / 9.8;
+    }
+
+    .studio-backdrop[data-tone='dark'] .window-frame {
+      border-color: rgba(255, 255, 255, 0.13);
+      box-shadow:
+        0 36px 96px rgba(0, 0, 0, 0.65),
+        0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+
+    .window-frame img {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: top left;
+      object-position: top center;
       display: block;
-      transition: opacity 0.22s ease;
+      transition: opacity 0.2s ease;
     }
 
-    .stage-caption {
+    .stage-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      width: 100%;
+      padding: 16px 4px 0;
+      font-size: 13px;
+      color: var(--ink-muted);
+      text-align: left;
+    }
+
+    .stage-tag {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+     * 2. OBSIDIAN MONOLITH — Quiet Manifesto + Rust Engine Craft + Telemetry
+     * ========================================================================= */
+    .monolith {
+      background: var(--obsidian);
+      color: var(--ink-inv);
+      padding: 76px 56px 56px;
+      position: relative;
+    }
+
+    .monolith-head {
+      max-width: 780px;
+      margin-bottom: 52px;
+    }
+
+    .manifesto {
+      font-size: clamp(22px, 2.5vw, 31px);
+      font-weight: 400;
+      line-height: 1.4;
+      letter-spacing: -0.025em;
+      color: var(--ink-inv-muted);
+    }
+
+    .manifesto strong {
+      font-weight: 500;
+      color: var(--ink-inv);
+    }
+
+    .monolith-visual {
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 28px;
+      align-items: stretch;
+      margin-bottom: 44px;
+    }
+
+    .macro-frame {
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--hairline-inv);
+      background: #07080a;
+      position: relative;
+      min-height: 360px;
+    }
+
+    .macro-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: left top;
+      display: block;
+    }
+
+    .engine-spec {
+      border-radius: 16px;
+      border: 1px solid var(--hairline-inv);
+      background: var(--obsidian-2);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .spec-label {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--ink-inv-muted);
+    }
+
+    .spec-rows {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .spec-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--hairline-inv);
+      font-size: 13.5px;
+    }
+
+    .spec-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .spec-row span:first-child { color: var(--ink-inv-muted); }
+    .spec-row strong {
+      font-family: var(--font-mono);
+      font-weight: 500;
+      color: var(--ink-inv);
+      font-size: 13px;
+    }
+
+    .spec-foot {
+      font-size: 12.5px;
+      color: var(--ink-inv-muted);
+      line-height: 1.55;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline-inv);
+    }
+
+    /* Braun-style Engraved Telemetry Strip */
+    .ledger-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--hairline-inv);
+      padding-top: 28px;
+      gap: 24px;
+    }
+
+    .ledger-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .ledger-num {
+      font-size: clamp(28px, 3vw, 38px);
+      font-weight: 400;
+      letter-spacing: -0.03em;
+      color: var(--ink-inv);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.1;
+    }
+
+    .ledger-cap {
+      font-size: 13px;
+      color: var(--ink-inv-muted);
+    }
+
+    .ledger-vs {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: #626773;
+    }
+
+    /* =========================================================================
+     * 3. SPLIT EDITORIAL ROW — OrbitSwitch Agent Router (Interactive Switchboard)
+     * ========================================================================= */
+    .split-row {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: var(--gutter);
+    }
+
+    .switch-tile {
+      background: #111316;
+      color: var(--ink-inv);
+      padding: 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 22px;
+    }
+
+    .switch-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 18px;
-      font-size: 13px;
-      color: var(--ink-1);
-      border-top: 1px solid var(--line);
-      background: rgba(16, 18, 23, 0.92);
-    }
-
-    .stage-badge {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--sky);
-      background: var(--sky-dim);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      padding: 2px 8px;
-      border-radius: 999px;
-      flex-shrink: 0;
-    }
-
-    /* Telemetry Strip */
-    .metrics-strip {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 12px;
-      margin-top: 22px;
-    }
-
-    .metric-cell {
-      padding: 16px 18px;
-      border-radius: var(--radius-md);
-      background: rgba(16, 18, 23, 0.8);
-      border: 1px solid var(--line);
-    }
-
-    .metric-val {
-      font-family: var(--font-display);
-      font-size: 26px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.15;
-    }
-
-    .metric-val.em { color: var(--emerald); }
-    .metric-val.am { color: var(--amber); }
-    .metric-val.sk { color: var(--sky); }
-
-    .metric-lbl {
-      font-size: 12px;
-      color: var(--ink-2);
-      margin-top: 4px;
-    }
-
-    /* Section Shell */
-    section {
-      padding: 76px 0;
-      border-top: 1px solid var(--line);
-    }
-
-    .sec-head {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 24px;
-      margin-bottom: 34px;
       flex-wrap: wrap;
     }
 
-    .sec-kicker {
+    .switch-proto {
       font-family: var(--font-mono);
       font-size: 12px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--emerald);
-      margin-bottom: 8px;
+      color: var(--ink-inv-muted);
     }
 
-    .sec-title {
-      font-family: var(--font-display);
-      font-size: clamp(26px, 3.6vw, 40px);
-      line-height: 1.12;
-      letter-spacing: -0.025em;
-      font-weight: 800;
+    .filter-pills {
+      display: inline-flex;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--r-pill);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline-inv);
     }
 
-    .sec-desc {
-      max-width: 520px;
-      font-size: 14.5px;
-      color: var(--ink-1);
-    }
-
-    /* Interactive Installer Workbench */
-    .installer-shell {
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--line-strong);
-      background: var(--bg-1);
-      box-shadow: var(--shadow-panel);
-      overflow: hidden;
-    }
-
-    .inst-tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      border-bottom: 1px solid var(--line);
-      background: var(--bg-2);
-    }
-
-    .inst-tab {
-      text-align: left;
+    .filter-btn {
       border: none;
-      border-right: 1px solid var(--line);
       background: transparent;
-      padding: 16px 18px;
-      color: var(--ink-2);
-      transition: background 0.16s, color 0.16s;
-    }
-
-    .inst-tab:last-child { border-right: none; }
-
-    .inst-tab:hover {
-      background: rgba(255, 255, 255, 0.03);
-      color: var(--ink-0);
-    }
-
-    .inst-tab.active {
-      background: var(--bg-1);
-      color: var(--ink-0);
-      box-shadow: inset 0 2px 0 var(--emerald);
-    }
-
-    .inst-step {
+      color: var(--ink-inv-muted);
       font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--emerald);
-      margin-bottom: 4px;
-      display: block;
+      font-size: 11.5px;
+      padding: 5px 10px;
+      border-radius: var(--r-pill);
+      transition: all 0.15s ease;
     }
 
-    .inst-tab strong {
-      display: block;
-      font-size: 14px;
-      font-weight: 700;
+    .filter-btn:hover { color: var(--ink-inv); }
+
+    .filter-btn.active {
+      background: rgba(255, 255, 255, 0.13);
+      color: #ffffff;
     }
 
-    .inst-body {
-      padding: 26px;
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 26px;
-      align-items: start;
-    }
-
-    .inst-inputs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-
-    .field {
+    .route-list {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 8px;
     }
 
-    .field label {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--ink-1);
-    }
-
-    .field input[type='text'] {
-      background: #090b0f;
-      border: 1px solid var(--line-strong);
-      border-radius: 9px;
-      padding: 9px 12px;
-      color: var(--ink-0);
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      outline: none;
-    }
-
-    .field input[type='text']:focus {
-      border-color: var(--sky);
-    }
-
-    .check-row {
+    .route-row {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      color: var(--ink-1);
-      margin-bottom: 16px;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--hairline-inv);
+      transition: border-color 0.15s ease, background 0.15s ease;
       cursor: pointer;
     }
 
-    .cmd-block {
-      position: relative;
-      background: #07090c;
-      border: 1px solid var(--line-strong);
-      border-radius: 12px;
-      padding: 16px 18px;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      line-height: 1.7;
-      color: #e6edf3;
-      overflow-x: auto;
+    .route-row:hover,
+    .route-row.selected {
+      background: rgba(255, 255, 255, 0.065);
+      border-color: rgba(255, 255, 255, 0.22);
     }
 
-    .cmd-head {
+    .route-main {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--line);
-      font-size: 11.5px;
-      color: var(--ink-2);
+      gap: 11px;
+      min-width: 0;
     }
 
-    .cmd-pre {
-      white-space: pre-wrap;
-      word-break: break-all;
-      margin: 0;
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
     }
 
-    .inst-callout {
-      padding: 18px;
-      border-radius: var(--radius-md);
-      background: var(--bg-2);
-      border: 1px solid var(--line);
-    }
+    .dot.ready { background: var(--sage-bright); }
+    .dot.busy { background: #60a5fa; }
+    .dot.waiting { background: var(--amber-bright); }
+    .dot.leased { background: #a78bfa; }
 
-    .inst-callout h4 {
-      font-size: 14px;
-      font-weight: 700;
-      margin-bottom: 10px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .inst-callout ul {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 9px;
-      font-size: 13px;
-      color: var(--ink-1);
-    }
-
-    .inst-callout li::before {
-      content: '→ ';
-      color: var(--emerald);
+    .route-addr {
       font-family: var(--font-mono);
-    }
-
-    .harness-pills {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px;
-      margin-top: 12px;
-    }
-
-    .harness-pill {
-      padding: 8px 10px;
-      border-radius: 9px;
-      background: #0b0d12;
-      border: 1px solid var(--line);
-      font-size: 12px;
-    }
-
-    .harness-pill strong {
-      display: block;
-      color: var(--ink-0);
       font-size: 12.5px;
+      color: var(--ink-inv);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    .harness-pill span {
+    .route-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-inv-muted);
+    }
+
+    .route-state {
       font-family: var(--font-mono);
       font-size: 10.5px;
-      color: var(--ink-2);
+      padding: 2px 8px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--hairline-inv);
+      color: var(--ink-inv-muted);
+      flex-shrink: 0;
     }
 
-    /* OrbitSwitch Agent Router Architecture */
-    .router-grid {
-      display: grid;
-      grid-template-columns: 1.05fr 0.95fr;
-      gap: 24px;
-      align-items: stretch;
+    .route-state.ready {
+      color: var(--sage-bright);
+      border-color: rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.08);
     }
 
-    .card {
-      border-radius: var(--radius-lg);
-      border: 1px solid var(--line-strong);
-      background: var(--bg-1);
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
+    .route-state.waiting {
+      color: var(--amber-bright);
+      border-color: rgba(251, 191, 36, 0.35);
+      background: rgba(251, 191, 36, 0.08);
     }
 
-    .topo-svg {
-      width: 100%;
-      height: auto;
-      display: block;
+    .switch-console {
       border-radius: 12px;
-      background: #0a0c10;
-      border: 1px solid var(--line);
-    }
-
-    .proto-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-
-    .proto-tab {
-      border: 1px solid var(--line);
-      background: var(--bg-2);
-      color: var(--ink-1);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      transition: all 0.15s;
-    }
-
-    .proto-tab.active {
-      border-color: rgba(56, 189, 248, 0.5);
-      background: var(--sky-dim);
-      color: var(--sky);
-    }
-
-    .proto-pre {
-      flex: 1;
-      background: #07090c;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 16px;
+      background: #08090b;
+      border: 1px solid var(--hairline-inv);
+      padding: 15px 16px;
       font-family: var(--font-mono);
       font-size: 12px;
       line-height: 1.6;
-      color: #dbe4f0;
+      color: #d6dbe3;
       overflow-x: auto;
       white-space: pre;
     }
 
-    .state-badges {
+    .editorial-tile {
+      background: var(--paper);
+      padding: 48px 44px;
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-
-    .st-pill {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 600;
-      padding: 3px 9px;
-      border-radius: 999px;
-      border: 1px solid var(--line);
-    }
-
-    .st-ready { color: var(--emerald); background: var(--emerald-dim); border-color: rgba(16,185,129,0.35); }
-    .st-busy { color: var(--sky); background: var(--sky-dim); border-color: rgba(56,189,248,0.35); }
-    .st-wait { color: var(--amber); background: var(--amber-dim); border-color: rgba(245,158,11,0.35); }
-    .st-lease { color: var(--rose); background: rgba(251,113,133,0.12); border-color: rgba(251,113,133,0.32); }
-
-    /* Benchmark Bars */
-    .bench-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 16px;
-    }
-
-    .bench-card {
-      padding: 20px 22px;
-      border-radius: var(--radius-md);
-      background: var(--bg-1);
-      border: 1px solid var(--line);
-    }
-
-    .bench-top {
-      display: flex;
+      flex-direction: column;
       justify-content: space-between;
-      align-items: baseline;
-      gap: 10px;
+      gap: 32px;
+    }
+
+    .ed-heading {
+      font-size: clamp(24px, 2.4vw, 32px);
+      font-weight: 500;
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+      color: var(--ink);
       margin-bottom: 14px;
     }
 
-    .bench-title { font-weight: 700; font-size: 15px; }
-    .bench-gain {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--emerald);
-      background: var(--emerald-dim);
-      padding: 2px 8px;
-      border-radius: 999px;
+    .ed-sub {
+      font-size: 16px;
+      color: var(--ink-muted);
+      line-height: 1.6;
     }
 
-    .bar-row {
+    .ed-pillars {
       display: grid;
-      grid-template-columns: 110px 1fr 90px;
-      align-items: center;
-      gap: 10px;
-      font-size: 12px;
-      margin-bottom: 8px;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
     }
 
-    .bar-row:last-child { margin-bottom: 0; }
-    .bar-track {
-      height: 10px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      overflow: hidden;
+    .pillar svg {
+      width: 28px;
+      height: 28px;
+      stroke: var(--ink);
+      stroke-width: 1.25;
+      fill: none;
+      margin-bottom: 14px;
     }
 
-    .bar-fill-old {
-      height: 100%;
-      border-radius: 999px;
-      background: #475569;
+    .pillar h4 {
+      font-size: 14.5px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      letter-spacing: -0.01em;
     }
 
-    .bar-fill-new {
-      height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, var(--emerald), var(--sky));
+    .pillar p {
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      line-height: 1.55;
     }
 
-    .bar-num {
-      font-family: var(--font-mono);
-      text-align: right;
-      color: var(--ink-1);
+    .ed-footnote {
+      font-size: 13px;
+      color: var(--ink-muted);
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline);
     }
 
-    /* Feature Bento */
-    .bento {
+    /* =========================================================================
+     * 4. GALLERY TRIPTYCH — 3 Physical Feature Showcase Cards
+     * ========================================================================= */
+    .triptych {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
+      gap: var(--gutter);
     }
 
-    .feat-card {
-      padding: 22px;
-      border-radius: var(--radius-md);
-      background: var(--bg-1);
-      border: 1px solid var(--line);
-      transition: border-color 0.16s, transform 0.16s;
-    }
-
-    .feat-card:hover {
-      border-color: var(--line-strong);
-      transform: translateY(-2px);
-    }
-
-    .feat-tag {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--amber);
-      margin-bottom: 10px;
-      display: inline-block;
-    }
-
-    .feat-card h3 {
-      font-family: var(--font-display);
-      font-size: 18px;
-      margin-bottom: 8px;
-      letter-spacing: -0.015em;
-    }
-
-    .feat-card p {
-      font-size: 13.5px;
-      color: var(--ink-1);
-    }
-
-    /* Footer */
-    footer {
-      border-top: 1px solid var(--line);
-      padding: 42px 0 56px;
-      color: var(--ink-2);
-      font-size: 13px;
-    }
-
-    .footer-inner {
+    .gallery-card {
+      background: var(--paper);
+      border-radius: var(--r-tile);
+      padding: 30px 28px 28px;
       display: flex;
+      flex-direction: column;
       justify-content: space-between;
+      gap: 24px;
+      min-width: 0;
+    }
+
+    .gallery-art {
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--paper-2);
+      border: 1px solid var(--hairline);
+      aspect-ratio: 4 / 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .gallery-art img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center top;
+      display: block;
+    }
+
+    .gallery-art.phone-stage {
+      background: linear-gradient(180deg, #e7e4de 0%, #dcd9d2 100%);
+      padding: 16px 0 0;
+      align-items: flex-end;
+    }
+
+    .phone-bezel {
+      width: 46%;
+      height: 94%;
+      border-radius: 22px 22px 0 0;
+      border: 4px solid #1b1d21;
+      border-bottom: none;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22);
+      background: #0d1017;
+    }
+
+    .phone-bezel img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+    }
+
+    .gallery-card h3 {
+      font-size: 18px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+
+    .gallery-card p {
+      font-size: 14px;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+
+    /* =========================================================================
+     * 5. INTERACTIVE 1-CLICK DEPLOYMENT WORKBENCH (Quiet Studio Light Card)
+     * ========================================================================= */
+    .deploy-tile {
+      background: var(--paper);
+      padding: 56px 48px;
+    }
+
+    .deploy-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 32px;
+      flex-wrap: wrap;
+    }
+
+    .deploy-head h2 {
+      font-size: clamp(26px, 3vw, 36px);
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+
+    .deploy-head p {
+      max-width: 460px;
+      font-size: 14.5px;
+      color: var(--ink-muted);
+    }
+
+    .mode-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: var(--r-pill);
+      background: var(--paper-2);
+      border: 1px solid var(--hairline);
+      margin-bottom: 24px;
+    }
+
+    .mode-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 16px;
+      border-radius: var(--r-pill);
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .mode-btn:hover { color: var(--ink); }
+
+    .mode-btn.active {
+      background: #ffffff;
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .deploy-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .deploy-grid > * { min-width: 0; }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+
+    .field input[type='text'] {
+      width: 100%;
+      padding: 10px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--hairline-strong);
+      background: #ffffff;
+      color: var(--ink);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .field input[type='text']:focus {
+      border-color: var(--ink);
+    }
+
+    .opt-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-bottom: 14px;
+      cursor: pointer;
+    }
+
+    .cmd-box {
+      border-radius: 14px;
+      background: var(--obsidian);
+      color: var(--ink-inv);
+      padding: 18px 20px;
+      border: 1px solid rgba(20, 21, 23, 0.12);
+    }
+
+    .cmd-box-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--hairline-inv);
+      font-size: 12px;
+      color: var(--ink-inv-muted);
+    }
+
+    .copy-light {
+      border: 1px solid var(--hairline-inv-strong);
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: var(--r-pill);
+      transition: background 0.15s ease;
+    }
+
+    .copy-light:hover { background: rgba(255, 255, 255, 0.16); }
+
+    .cmd-box pre {
+      font-size: 12.5px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: #eceff4;
+    }
+
+    .note-card {
+      background: #ffffff;
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 24px;
+    }
+
+    .note-card h4 {
+      font-size: 15px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      letter-spacing: -0.01em;
+    }
+
+    .note-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+
+    .note-list li {
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .note-list li::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 9px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--ink);
+      opacity: 0.35;
+    }
+
+    .note-list strong { color: var(--ink); font-weight: 500; }
+
+    .harness-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .harness-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--paper);
+      border: 1px solid var(--hairline);
+    }
+
+    .harness-item strong {
+      display: block;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .harness-item span {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+    }
+
+    /* =========================================================================
+     * 6. FOOTER — Serene Editorial Sign-off
+     * ========================================================================= */
+    .footer {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
       align-items: flex-start;
+      justify-content: space-between;
       gap: 24px;
       flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--ink-muted);
     }
 
     .footer-links {
       display: flex;
-      gap: 18px;
       flex-wrap: wrap;
-      color: var(--ink-1);
+      gap: 22px;
+      color: var(--ink);
+      font-weight: 500;
     }
 
-    .footer-links a:hover { color: var(--ink-0); }
+    .footer-links a:hover { opacity: 0.65; }
 
-    @keyframes fadeUp {
+    @keyframes rise {
       from { opacity: 0; transform: translateY(14px); }
       to { opacity: 1; transform: translateY(0); }
     }
 
     /* Responsive */
-    @media (max-width: 980px) {
-      .hero-grid,
-      .inst-body,
-      .router-grid,
-      .bench-grid {
+    @media (max-width: 1024px) {
+      .monolith-visual,
+      .split-row,
+      .deploy-grid {
         grid-template-columns: 1fr;
       }
-      .metrics-strip {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .bento {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .inst-tabs {
-        grid-template-columns: repeat(2, 1fr);
-      }
-      .nav-links {
-        display: none;
-      }
-    }
-
-    @media (max-width: 620px) {
-      .hero { padding-top: 42px; }
-      .bento,
-      .inst-inputs,
-      .harness-pills {
-        grid-template-columns: 1fr;
-      }
-      .metrics-strip {
+      .triptych {
         grid-template-columns: 1fr 1fr;
       }
-      .bar-row {
-        grid-template-columns: 82px 1fr 78px;
+      .ledger-strip {
+        grid-template-columns: repeat(2, 1fr);
       }
-      .version-pill {
-        display: none;
+      .nav-mid { display: none; }
+    }
+
+    @media (max-width: 680px) {
+      .shell { padding: 10px 10px 28px; }
+      .hero-tile { padding: 40px 20px 24px; }
+      .studio-backdrop { padding: 16px 14px 0; }
+      .monolith { padding: 48px 24px 36px; }
+      .switch-tile,
+      .editorial-tile,
+      .deploy-tile { padding: 32px 22px; }
+      .triptych,
+      .ed-pillars,
+      .field-row,
+      .harness-grid {
+        grid-template-columns: 1fr;
       }
-      .wrap {
-        padding: 0 16px;
+      .install-pill-bar {
+        width: 100%;
+        border-radius: 14px;
+        padding: 7px 7px 7px 14px;
       }
+      .stage-switcher {
+        border-radius: 16px;
+        padding: 5px;
+      }
+      .stage-foot {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+      }
+      .brand-ver { display: none; }
     }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="wrap topbar-inner">
+  <header class="nav">
+    <div class="nav-inner">
       <a class="brand" href="#">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.2">
-            <circle cx="12" cy="12" r="8.5" stroke-opacity="0.45" />
-            <circle cx="12" cy="12" r="3" fill="#10b981" />
-            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="#f59e0b" />
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2">
+            <circle cx="12" cy="12" r="8" stroke-opacity="0.45" />
+            <circle cx="12" cy="12" r="2.8" fill="#ffffff" stroke="none" />
+            <circle cx="18.2" cy="7.2" r="1.8" fill="#c8622a" stroke="none" />
           </svg>
         </span>
         <span>OrbitTerm</span>
-        <span class="version-pill">v0.7.0</span>
+        <span class="brand-ver">v0.7.0</span>
       </a>
 
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#install"><span class="zh-only">一键安装</span><span class="en-only">1-Click Install</span></a>
-        <a href="#router"><span class="zh-only">Agent 路由器</span><span class="en-only">Agent Switch</span></a>
-        <a href="#benchmarks"><span class="zh-only">Rust 实测</span><span class="en-only">Benchmarks</span></a>
-        <a href="#features"><span class="zh-only">核心体验</span><span class="en-only">Features</span></a>
+      <nav class="nav-mid" aria-label="Primary">
+        <a href="#engine"><span class="zh-only">Rust 引擎</span><span class="en-only">Engine</span></a>
+        <a href="#router"><span class="zh-only">OrbitSwitch 路由</span><span class="en-only">OrbitSwitch</span></a>
+        <a href="#craft"><span class="zh-only">工作台体验</span><span class="en-only">Workspace</span></a>
+        <a href="#install"><span class="zh-only">一键安装</span><span class="en-only">Install</span></a>
       </nav>
 
-      <div class="nav-right">
-        <div class="lang-toggle" role="group" aria-label="Language switch">
+      <div class="nav-actions">
+        <div class="lang-pill" role="group" aria-label="Language">
           <button type="button" class="lang-btn active" data-set-lang="zh">中文</button>
           <button type="button" class="lang-btn" data-set-lang="en">EN</button>
         </div>
         <a
-          class="nav-gh"
+          class="btn-dark-sm"
           href="https://github.com/dongZheX/OrbitTerm"
           target="_blank"
           rel="noopener noreferrer"
         >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.87-.01-1.71-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.58.69.48A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z" />
-          </svg>
-          GitHub
+          GitHub ↗
         </a>
       </div>
     </div>
   </header>
 
-  <main>
-    <!-- HERO -->
-    <section class="hero" style="border-top: none;">
-      <div class="wrap">
-        <div class="hero-eyebrow">
-          <span class="pulse-dot"></span>
-          <span class="zh-only">v0.7.0 现已发布 · 内置 OrbitSwitch Agent 路由器 · 6 大 Harness 一键配齐 · Rex Studio 双主题</span>
-          <span class="en-only">v0.7.0 Live · OrbitSwitch Agent Router · 1-Click 6-Harness MCP Setup · Rex Studio Dual Themes</span>
+  <main class="shell">
+    <!-- 1. HERO TILE -->
+    <section class="tile hero-tile">
+      <div class="hero-copy">
+        <h1 class="hero-title">
+          <span class="zh-only">
+            还是熟悉的 JupyterLab。<br />
+            <span class="muted">现在拥有 Rust 心脏与全网 Agent 路由器。</span>
+          </span>
+          <span class="en-only">
+            Still <code>jupyter lab</code>.<br />
+            <span class="muted">Re-engineered with a Rust PTY &amp; Agent Switch.</span>
+          </span>
+        </h1>
+        <p class="hero-lead">
+          <span class="zh-only">
+            保留零成本的浏览器单端口工作流，用独立持久化 Rust 引擎替代 <code>terminado</code>，内置 Rex Studio 双主题与 OrbitSwitch 交换机，一行命令配齐 6 大 Agent Harness。
+          </span>
+          <span class="en-only">
+            Zero muscle-memory tax. Persistent Rust binary WebSocket PTY, whole-page Rex Studio themes, zero-SSH GPU worker mesh, and unified multi-Agent routing in one command.
+          </span>
+        </p>
+
+        <div class="install-pill-bar">
+          <code><span class="sig">$</span>curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash</code>
+          <button
+            type="button"
+            class="copy-pill"
+            data-copy="curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash"
+          >
+            <span class="zh-only">复制命令</span><span class="en-only">Copy</span>
+          </button>
         </div>
 
-        <div class="hero-grid">
+        <div class="hero-sublinks">
+          <a class="soft-pill" href="#install">
+            <span class="zh-only">交互式部署向导 ↓</span><span class="en-only">Interactive Setup ↓</span>
+          </a>
+          <a class="soft-pill" href="#router">
+            <span class="zh-only">OrbitSwitch 路由协议</span><span class="en-only">OrbitSwitch Protocol</span>
+          </a>
+          <a
+            class="soft-pill"
+            href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="zh-only">v0.7.0 预编译 .whl ↗</span><span class="en-only">v0.7.0 .whl Release ↗</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Sculptural Studio Stage -->
+      <div class="studio-backdrop" id="studio-backdrop" data-tone="dark">
+        <div class="stage-switcher" role="tablist">
+          <button type="button" class="stage-btn active" data-shot="hero">
+            <span class="zh-only">多 Agent 分屏</span><span class="en-only">Multi-Agent</span>
+          </button>
+          <button type="button" class="stage-btn" data-shot="rex-dark">
+            <span class="zh-only">Rex 深色活动流</span><span class="en-only">Rex Dark</span>
+          </button>
+          <button type="button" class="stage-btn" data-shot="rex-light">
+            <span class="zh-only">Rex 白天模式</span><span class="en-only">Rex Light</span>
+          </button>
+          <button type="button" class="stage-btn" data-shot="router">
+            <span class="zh-only">OrbitSwitch 路由</span><span class="en-only">Agent Switch</span>
+          </button>
+          <button type="button" class="stage-btn" data-shot="diff">
+            <span class="zh-only">可视化 Git Diff</span><span class="en-only">Git Diff</span>
+          </button>
+        </div>
+
+        <div class="window-frame">
+          <img id="stage-img" src="assets/01-hero-workspace.png" alt="OrbitTerm Studio Workspace" />
+        </div>
+      </div>
+
+      <div class="stage-foot">
+        <span id="stage-cap-zh" class="zh-only">
+          多 Agent 分屏工作区：左窗格 Claude Code 等待审批（⌥⌘A 一键直达），右窗格 agy 经二进制 Rust PTY 稳跑 60 FPS。
+        </span>
+        <span id="stage-cap-en" class="en-only">
+          Multi-Agent split workspace: Claude Code awaiting approval (⌥⌘A jump) beside agy streaming over binary Rust PTY at 60 FPS.
+        </span>
+        <span class="stage-tag" id="stage-tag">Rust Binary WS · 60 FPS</span>
+      </div>
+    </section>
+
+    <!-- 2. OBSIDIAN MONOLITH — Rust Engine & Real Benchmarks -->
+    <section id="engine" class="tile monolith">
+      <div class="monolith-head">
+        <p class="manifesto">
+          <span class="zh-only">
+            <strong>专为同时运行 6 个以上 AI Agent 而重造。</strong>当终端变成编程主战场，原生 <code>terminado</code> 的 JSON 文本帧与重启即断连再也撑不住。OrbitTerm 在底下换上了独立持久化 Rust 守护进程——重启 <code>jupyter lab</code>，后台的 Claude Code 与 agy 依然纹丝不动。
+          </span>
+          <span class="en-only">
+            <strong>Built for running six parallel AI Agents without flicker or loss.</strong> OrbitTerm keeps the <code>jupyter lab</code> command you already rely on, and replaces Python <code>terminado</code> underneath with a detached Rust binary-WebSocket PTY daemon that survives restarts.
+          </span>
+        </p>
+      </div>
+
+      <div class="monolith-visual">
+        <div class="macro-frame">
+          <img src="assets/05-rex-activity-dark.png" alt="OrbitTerm Rex Studio Dark Activity Mode" />
+        </div>
+
+        <div class="engine-spec">
           <div>
-            <h1>
-              <span class="zh-only">给 JupyterLab 换上 <em>Rust 心脏</em>，<br />进化为跨机器 Agent 驾驶舱。</span>
-              <span class="en-only">Still <code>jupyter lab</code>.<br />Now with a <em>Rust heart</em> &amp; Agent Switch.</span>
-            </h1>
-          </div>
-          <div>
-            <p class="hero-sub">
-              <span class="zh-only">
-                保留 100% <code>jupyter lab</code> 肌肉记忆。用独立持久化 Rust PTY 守护进程取代卡顿的 <code>terminado</code>，内置跨机器 <strong>OrbitSwitch 路由交换机</strong>，让 Claude / Codex / agy 一键发现并协议操控全网 Ready Agent。
-              </span>
-              <span class="en-only">
-                Zero muscle-memory tax. Replaces stock <code>terminado</code> with a persistent Rust binary-WS PTY daemon, Rex Studio UI, zero-SSH GPU worker mesh, and the unified <strong>OrbitSwitch Agent Router</strong>.
-              </span>
-            </p>
-
-            <div class="hero-cmd">
-              <code><span class="prompt-sig">$</span>curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash</code>
-              <button
-                type="button"
-                class="btn-copy"
-                data-copy="curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash"
-              >
-                <span class="zh-only">复制安装</span><span class="en-only">Copy</span>
-              </button>
-            </div>
-
-            <div class="hero-actions">
-              <a class="btn-primary" href="#install">
-                <span class="zh-only">30 秒交互式安装向导 →</span>
-                <span class="en-only">Interactive 30s Install Guide →</span>
-              </a>
-              <a class="btn-ghost" href="#router">
-                <span class="zh-only">探索 OrbitSwitch 路由器</span>
-                <span class="en-only">Explore Agent Switch</span>
-              </a>
-              <a
-                class="btn-ghost"
-                href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <span class="zh-only">下载 v0.7.0 .whl</span>
-                <span class="en-only">Download v0.7.0 .whl</span>
-              </a>
+            <div class="spec-label">jupyterlab-pty-rs · Architecture</div>
+            <div class="spec-rows" style="margin-top: 14px;">
+              <div class="spec-row">
+                <span><span class="zh-only">传输协议</span><span class="en-only">Transport</span></span>
+                <strong>Zero-Copy Uint8Array WS</strong>
+              </div>
+              <div class="spec-row">
+                <span><span class="zh-only">全屏 TUI 防撕裂</span><span class="en-only">TUI Coalescing</span></span>
+                <strong>DEC Mode 2026 Atomic</strong>
+              </div>
+              <div class="spec-row">
+                <span><span class="zh-only">空闲按键延迟</span><span class="en-only">Idle Keystroke</span></span>
+                <strong>0 ms pass-through</strong>
+              </div>
+              <div class="spec-row">
+                <span><span class="zh-only">断线历史回放</span><span class="en-only">Scrollback Ring</span></span>
+                <strong>1 MiB UTF-8 safe</strong>
+              </div>
+              <div class="spec-row">
+                <span><span class="zh-only">预置平台二进制</span><span class="en-only">Pre-bundled</span></span>
+                <strong>macOS ARM64 · Linux x64</strong>
+              </div>
             </div>
           </div>
+          <p class="spec-foot">
+            <span class="zh-only">同前端真实 Chromium 端到端 A/B 实测，无需目标机器安装 Rust 工具链，单 <code>.whl</code> 开箱即用。</span>
+            <span class="en-only">Apples-to-apples real Chromium A/B benchmarks on the identical frontend. Zero Rust toolchain required on target machines.</span>
+          </p>
         </div>
+      </div>
 
-        <!-- LIVE INTERACTIVE SCREENSHOT SHOWCASE -->
-        <div class="stage">
-          <div class="stage-bar">
-            <div class="stage-dots" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="stage-tabs" role="tablist">
-              <button type="button" class="stage-tab active" data-shot="hero">
-                <span class="zh-only">多 Agent 分屏</span><span class="en-only">Multi-Agent Split</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="rex-dark">
-                <span class="zh-only">Rex 深色活动流</span><span class="en-only">Rex Activity Dark</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="rex-light">
-                <span class="zh-only">Rex 浅色模式</span><span class="en-only">Rex Studio Light</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="router">
-                <span class="zh-only">OrbitSwitch 路由器</span><span class="en-only">Agent Router</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="port">
-                <span class="zh-only">远端端口内嵌预览</span><span class="en-only">Remote Port Preview</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="picker">
-                <span class="zh-only">⌘K 跨机切换器</span><span class="en-only">⌘K Session Picker</span>
-              </button>
-              <button type="button" class="stage-tab" data-shot="diff">
-                <span class="zh-only">可视化 Git Diff</span><span class="en-only">Visual Git Diff</span>
-              </button>
-            </div>
-          </div>
-          <div class="stage-viewport">
-            <img id="stage-img" src="assets/01-hero-workspace.png" alt="OrbitTerm Workspace" />
-          </div>
-          <div class="stage-caption">
-            <span id="stage-desc-zh" class="zh-only">
-              左窗格 Claude Code 等待审批（橙色高亮 + ⌥⌘A 一键直达）；右窗格 agy 通过二进制 Rust PTY 60 FPS 丝滑刷屏；底部实时 CPU / RAM / GPU 遥测。
-            </span>
-            <span id="stage-desc-en" class="en-only">
-              Left: Claude Code waiting for approval (amber highlight + ⌥⌘A jump). Right: agy streaming over binary Rust PTY at locked 60 FPS. Bottom: live CPU/RAM/GPU telemetry.
-            </span>
-            <span id="stage-badge" class="stage-badge">Rust Binary WS · 60 FPS</span>
-          </div>
+      <div class="ledger-strip">
+        <div class="ledger-item">
+          <div class="ledger-num">58×</div>
+          <div class="ledger-cap"><span class="zh-only">更少的 WebSocket 帧数</span><span class="en-only">Fewer WebSocket frames</span></div>
+          <div class="ledger-vs">4,787 text → 82 binary</div>
         </div>
-
-        <div class="metrics-strip">
-          <div class="metric-cell">
-            <div class="metric-val em">58×</div>
-            <div class="metric-lbl"><span class="zh-only">WebSocket 帧数削减</span><span class="en-only">Fewer WS Frames</span></div>
-          </div>
-          <div class="metric-cell">
-            <div class="metric-val am">150 ms</div>
-            <div class="metric-lbl"><span class="zh-only">新终端秒开 (2.07×)</span><span class="en-only">Terminal Spawn (2.07×)</span></div>
-          </div>
-          <div class="metric-cell">
-            <div class="metric-val sk">13</div>
-            <div class="metric-lbl"><span class="zh-only">原生 MCP 工具 + 路由协议</span><span class="en-only">Native MCP + Router Tools</span></div>
-          </div>
-          <div class="metric-cell">
-            <div class="metric-val">6</div>
-            <div class="metric-lbl"><span class="zh-only">主流 Agent Harness 一键配置</span><span class="en-only">Harnesses Auto-Configured</span></div>
-          </div>
-          <div class="metric-cell">
-            <div class="metric-val em">0 loss</div>
-            <div class="metric-lbl"><span class="zh-only">重启 JupyterLab 会话全存活</span><span class="en-only">Zero-Loss Restart Survival</span></div>
-          </div>
+        <div class="ledger-item">
+          <div class="ledger-num">150 ms</div>
+          <div class="ledger-cap"><span class="zh-only">新终端冷启动（2.07×）</span><span class="en-only">New terminal spawn (2.07×)</span></div>
+          <div class="ledger-vs">vs 311 ms stock terminado</div>
+        </div>
+        <div class="ledger-item">
+          <div class="ledger-num">21.8×</div>
+          <div class="ledger-cap"><span class="zh-only">DEC 2026 TUI 帧合并</span><span class="en-only">DEC 2026 frame coalescing</span></div>
+          <div class="ledger-vs">262 torn → 12 atomic frames</div>
+        </div>
+        <div class="ledger-item">
+          <div class="ledger-num">20.85 MB/s</div>
+          <div class="ledger-cap"><span class="zh-only">4.5 MB ANSI 洪峰吞吐</span><span class="en-only">4.5 MB ANSI burst speed</span></div>
+          <div class="ledger-vs">locked 60 FPS · 9 ms max delta</div>
         </div>
       </div>
     </section>
 
-    <!-- INTERACTIVE 1-CLICK INSTALLER -->
-    <section id="install">
-      <div class="wrap">
-        <div class="sec-head">
-          <div>
-            <div class="sec-kicker">01 / ZERO-FRICTION DEPLOYMENT</div>
-            <h2 class="sec-title">
-              <span class="zh-only">一条命令装好主控机，3 秒接入整片 GPU 集群</span>
-              <span class="en-only">One line for your Hub. Three seconds per GPU worker.</span>
-            </h2>
-          </div>
-          <p class="sec-desc">
-            <span class="zh-only">
-              单个 <code>.whl</code> 内置 macOS ARM64 与 Linux x86_64 静态 Rust 二进制。远端算力机<strong>无需安装 JupyterLab、无需开放入站端口、无需额外启动 AI Agent</strong>。
-            </span>
-            <span class="en-only">
-              Single wheel bundles static macOS ARM64 &amp; Linux x86_64 Rust PTY binaries. Remote worker boxes need <strong>no JupyterLab, no SSH port forwarding, and no separate remote AI Agent</strong>.
-            </span>
-          </p>
-        </div>
-
-        <div class="installer-shell">
-          <div class="inst-tabs" role="tablist">
-            <button type="button" class="inst-tab active" data-inst="hub">
-              <span class="inst-step">STEP 01 · HUB</span>
-              <strong><span class="zh-only">一键安装主控机</span><span class="en-only">Install Main Hub</span></strong>
-            </button>
-            <button type="button" class="inst-tab" data-inst="worker">
-              <span class="inst-step">STEP 02 · NO SSH</span>
-              <strong><span class="zh-only">远端机零安装入群</span><span class="en-only">Zero-Install Worker</span></strong>
-            </button>
-            <button type="button" class="inst-tab" data-inst="ssh">
-              <span class="inst-step">STEP 03 · SSH PUSH</span>
-              <strong><span class="zh-only">SSH 一键推送部署</span><span class="en-only">SSH Push Deploy</span></strong>
-            </button>
-            <button type="button" class="inst-tab" data-inst="harness">
-              <span class="inst-step">STEP 04 · MCP + SKILL</span>
-              <strong><span class="zh-only">一键配置 6 大 Agent</span><span class="en-only">Configure 6 Harnesses</span></strong>
-            </button>
-          </div>
-
-          <div class="inst-body">
-            <div>
-              <div id="inst-controls"></div>
-              <div class="cmd-block">
-                <div class="cmd-head">
-                  <span id="inst-cmd-label">bash · macOS / Linux</span>
-                  <button type="button" class="btn-copy" id="inst-copy-btn">
-                    <span class="zh-only">复制命令</span><span class="en-only">Copy Command</span>
-                  </button>
-                </div>
-                <pre class="cmd-pre" id="inst-cmd-output"></pre>
-              </div>
-            </div>
-
-            <div class="inst-callout" id="inst-callout"></div>
+    <!-- 3. ORBITSWITCH AGENT ROUTER (Interactive Switchboard + Editorial Spec) -->
+    <section id="router" class="split-row">
+      <div class="tile switch-tile">
+        <div class="switch-top">
+          <span class="switch-proto">OrbitSwitch · orbitterm-router/1.0</span>
+          <div class="filter-pills" role="tablist">
+            <button type="button" class="filter-btn active" data-rf="all">All (4)</button>
+            <button type="button" class="filter-btn" data-rf="ready">Ready</button>
+            <button type="button" class="filter-btn" data-rf="gpu">#gpu</button>
+            <button type="button" class="filter-btn" data-rf="federated">Federated</button>
           </div>
         </div>
+
+        <div class="route-list" id="route-list"></div>
+
+        <pre class="switch-console" id="switch-console"></pre>
       </div>
-    </section>
 
-    <!-- ORBITSWITCH AGENT ROUTER -->
-    <section id="router">
-      <div class="wrap">
-        <div class="sec-head">
-          <div>
-            <div class="sec-kicker">02 / ORBITSWITCH · ORBITTERM-ROUTER/1.0</div>
-            <h2 class="sec-title">
-              <span class="zh-only">统一 Agent 交换机与路由器：发现所有 Ready Agent，一套协议全网操控</span>
-              <span class="en-only">OrbitSwitch Agent Router: Discover every ready Agent, operate over one protocol.</span>
-            </h2>
-          </div>
-          <p class="sec-desc">
+      <div class="tile editorial-tile">
+        <div>
+          <h2 class="ed-heading">
+            <span class="zh-only">一台交换机，让全网 Ready Agent 瞬间可发现、可协议操控。</span>
+            <span class="en-only">One switch to discover and drive every ready Agent.</span>
+          </h2>
+          <p class="ed-sub">
             <span class="zh-only">
-              Agent 再也不用记哪台机器用 SSH、哪个端口跑着哪个终端、谁正在忙。只连一个 <strong>OrbitSwitch</strong>，即可按状态（<code>ready</code>）、模型种类或能力标签（<code>gpu</code> / <code>pytorch</code>）动态路由，自动防冲突租约锁 + 只读上下文 + 兄弟 Shell 执行。
+              Agent 不必记忆每台服务器的 SSH 与终端号。通过内置在 Hub 中的 <strong>OrbitSwitch</strong>（原生 MCP / HTTP / <code>jlab router</code>），自动汇聚本机、反向 WS 算力节点、联邦 Peer Hub 与 STAP 分享链接。
             </span>
             <span class="en-only">
-              Your orchestrator Agent talks to <strong>one Switch</strong> (MCP, HTTP, or <code>jlab router</code>) to discover every <code>ready</code> Agent across local panes, Reverse-WS workers, peer Hubs, and STAP links — complete with capability tags, TTL lease locks, read-only inspection, and sibling shell execution.
+              Orchestrator Agents connect to one router endpoint — aggregating local panes, Reverse-WS GPU workers, federated peer Hubs, and STAP share links under a single protocol.
             </span>
           </p>
         </div>
 
-        <div class="router-grid">
-          <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-              <strong style="font-size:15px;">
-                <span class="zh-only">OrbitSwitch 统一路由拓扑</span>
-                <span class="en-only">OrbitSwitch Unified Routing Topology</span>
-              </strong>
-              <div class="state-badges">
-                <span class="st-pill st-ready">READY</span>
-                <span class="st-pill st-busy">BUSY</span>
-                <span class="st-pill st-wait">WAITING</span>
-                <span class="st-pill st-lease">LEASED · 409</span>
-              </div>
-            </div>
-
-            <svg class="topo-svg" viewBox="0 0 600 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OrbitSwitch Agent Router Topology">
-              <defs>
-                <linearGradient id="swGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
-                  <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.18" />
-                </linearGradient>
-                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
-                </marker>
-              </defs>
-
-              <!-- Orchestrator Box -->
-              <rect x="16" y="106" width="140" height="118" rx="12" fill="#131720" stroke="#334155" stroke-width="1.4" />
-              <text x="86" y="132" text-anchor="middle" fill="#f3f5f8" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="700">Orchestrator</text>
-              <text x="86" y="152" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="11">Claude · Codex · agy</text>
-              <rect x="30" y="168" width="112" height="22" rx="6" fill="rgba(16,185,129,0.14)" stroke="rgba(16,185,129,0.4)" />
-              <text x="86" y="183" text-anchor="middle" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="10">MCP / HTTP / CLI</text>
-              <text x="86" y="210" text-anchor="middle" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="9.5">1 endpoint only</text>
-
-              <!-- Arrow Left -> Switch -->
-              <line x1="156" y1="165" x2="210" y2="165" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr)" />
-
-              <!-- Central OrbitSwitch -->
-              <rect x="212" y="74" width="166" height="182" rx="16" fill="url(#swGrad)" stroke="#38bdf8" stroke-width="1.6" />
-              <text x="295" y="102" text-anchor="middle" fill="#f8fafc" font-family="Bricolage Grotesque, sans-serif" font-size="15" font-weight="800">OrbitSwitch</text>
-              <text x="295" y="120" text-anchor="middle" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="10">orbitterm-router/1.0</text>
-              <line x1="230" y1="132" x2="360" y2="132" stroke="rgba(255,255,255,0.14)" />
-              <text x="230" y="152" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="10">• Ready Discovery</text>
-              <text x="230" y="170" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="10">• Tag / Kind Selector</text>
-              <text x="230" y="188" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="10">• TTL Lease Lock (409)</text>
-              <text x="230" y="206" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="10">• Foreground Guard</text>
-              <text x="230" y="224" fill="#e2e8f0" font-family="JetBrains Mono, monospace" font-size="10">• Sibling Exec Bridge</text>
-              <text x="230" y="242" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">/lab/api/router/*</text>
-
-              <!-- Fan-out paths -->
-              <path d="M 378 110 C 405 110, 405 46, 430 46" fill="none" stroke="#10b981" stroke-width="1.7" />
-              <path d="M 378 145 C 405 145, 405 124, 430 124" fill="none" stroke="#38bdf8" stroke-width="1.7" />
-              <path d="M 378 185 C 405 185, 405 202, 430 202" fill="none" stroke="#f59e0b" stroke-width="1.7" />
-              <path d="M 378 220 C 405 220, 405 280, 430 280" fill="none" stroke="#a78bfa" stroke-width="1.7" />
-
-              <!-- Route 1: Local -->
-              <rect x="432" y="18" width="154" height="58" rx="10" fill="#12161e" stroke="rgba(16,185,129,0.45)" />
-              <circle cx="446" cy="36" r="4" fill="#10b981" />
-              <text x="456" y="40" fill="#f3f5f8" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">agent://local/1</text>
-              <text x="444" y="59" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">READY · claude · #coder</text>
-
-              <!-- Route 2: Reverse WS GPU Worker -->
-              <rect x="432" y="96" width="154" height="58" rx="10" fill="#12161e" stroke="rgba(56,189,248,0.45)" />
-              <circle cx="446" cy="114" r="4" fill="#10b981" />
-              <text x="456" y="118" fill="#f3f5f8" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">agent://gpu01/1</text>
-              <text x="444" y="137" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">WS-Tunnel · #a100 #pytorch</text>
-
-              <!-- Route 3: Federated Peer Hub -->
-              <rect x="432" y="174" width="154" height="58" rx="10" fill="#12161e" stroke="rgba(245,158,11,0.45)" />
-              <circle cx="446" cy="192" r="4" fill="#f59e0b" />
-              <text x="456" y="196" fill="#f3f5f8" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">agent://peer:us/2</text>
-              <text x="444" y="215" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">Federated Hub · WAITING</text>
-
-              <!-- Route 4: STAP Share Link -->
-              <rect x="432" y="252" width="154" height="58" rx="10" fill="#12161e" stroke="rgba(167,139,250,0.45)" />
-              <circle cx="446" cy="270" r="4" fill="#10b981" />
-              <text x="456" y="274" fill="#f3f5f8" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600">agent://stap/rev</text>
-              <text x="444" y="293" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="9.5">STAP Link · Zero Hub Token</text>
+        <div class="ed-pillars">
+          <div class="pillar">
+            <svg viewBox="0 0 28 28" aria-hidden="true">
+              <circle cx="9" cy="14" r="5" />
+              <circle cx="19" cy="14" r="5" />
             </svg>
-
-            <p style="font-size:13px; color:var(--ink-1);">
-              <span class="zh-only">
-                <strong>零额外守护进程：</strong>OrbitSwitch 直接内置于每个 OrbitTerm Hub 中，同时通过 <code>/lab/api/router/*</code>、原生 MCP 工具（<code>orbitterm_router_discover</code> / <code>orbitterm_router_operate</code> / <code>orbitterm_router_register</code>）与 <code>jlab router</code> CLI 暴露一致协议。
-              </span>
-              <span class="en-only">
-                <strong>Zero extra daemon:</strong> Built directly into every OrbitTerm Hub and exposed consistently via HTTP <code>/lab/api/router/*</code>, native MCP tools, and <code>jlab router</code> CLI.
-              </span>
+            <h4><span class="zh-only">只读洞察 + 兄弟 Shell</span><span class="en-only">Read-Only &amp; Sibling Shell</span></h4>
+            <p>
+              <span class="zh-only"><code>inspect</code> 零写入提取远端 Agent 的 CWD、Git Diff 与对话记录；<code>exec_sibling</code> 同机同目录开干净 Shell 跑训练，绝不打扰对方 TUI。</span>
+              <span class="en-only"><code>inspect</code> reads CWD, Git diff, and transcripts with zero PTY writes; <code>exec_sibling</code> runs jobs cleanly beside the Agent.</span>
             </p>
           </div>
 
-          <div class="card">
-            <div class="proto-tabs" role="tablist">
-              <button type="button" class="proto-tab active" data-proto="discover">1. Discover Ready</button>
-              <button type="button" class="proto-tab" data-proto="selector">2. Dynamic Route</button>
-              <button type="button" class="proto-tab" data-proto="sibling">3. Inspect &amp; Sibling</button>
-              <button type="button" class="proto-tab" data-proto="lease">4. Claim Lease</button>
-            </div>
-            <pre class="proto-pre" id="proto-code"></pre>
+          <div class="pillar">
+            <svg viewBox="0 0 28 28" aria-hidden="true">
+              <rect x="4" y="6" width="12" height="12" rx="2.5" />
+              <rect x="12" y="10" width="12" height="12" rx="2.5" />
+            </svg>
+            <h4><span class="zh-only">动态路由 + 防冲突租约</span><span class="en-only">Dynamic Route &amp; Leases</span></h4>
+            <p>
+              <span class="zh-only">按 <code>ready</code>、Agent 种类与能力标签（<code>#gpu</code> / <code>#pytorch</code>）自动调度；<code>claim</code> 独占租约锁防止多编排器撞车（冲突返回 <code>409</code>）。</span>
+              <span class="en-only">Route dynamically by readiness and tags (<code>#gpu</code>, <code>#pytorch</code>) with atomic TTL lease locks returning <code>409</code> on collision.</span>
+            </p>
           </div>
         </div>
+
+        <p class="ed-footnote">
+          <span class="zh-only">完整暴露为 13 个原生 MCP 工具（<code>orbitterm_router_discover</code> / <code>orbitterm_router_operate</code> / <code>orbitterm_router_register</code>），6 大主流 Harness 开箱即认。</span>
+          <span class="en-only">Exposed natively via 13 MCP tools (<code>orbitterm_router_*</code>), REST <code>/lab/api/router/*</code>, and <code>jlab router</code> CLI.</span>
+        </p>
       </div>
     </section>
 
-    <!-- BENCHMARKS -->
-    <section id="benchmarks">
-      <div class="wrap">
-        <div class="sec-head">
-          <div>
-            <div class="sec-kicker">03 / APPLES-TO-APPLES PLAYWRIGHT A/B</div>
-            <h2 class="sec-title">
-              <span class="zh-only">硬核实测：Rust 二进制 PTY vs 原生 <code>terminado</code></span>
-              <span class="en-only">The Numbers: Rust Binary PTY vs. Stock <code>terminado</code></span>
-            </h2>
-          </div>
-          <p class="sec-desc">
-            <span class="zh-only">完全相同的前端与真实 Chromium，实测高吞吐 ANSI 刷屏与全屏 DEC Mode 2026 TUI（<code>agy</code> / <code>claude-code</code>）。</span>
-            <span class="en-only">Measured in real Chromium on the identical frontend under heavy ANSI floods and 120× DEC Mode 2026 TUI redraws.</span>
+    <!-- 4. FEATURE GALLERY TRIPTYCH -->
+    <section id="craft" class="triptych">
+      <article class="gallery-card">
+        <div class="gallery-art">
+          <img src="assets/07-session-picker.png" alt="Cross-Machine Session Picker" />
+        </div>
+        <div>
+          <h3><span class="zh-only">⌘K 跨机瞬切</span><span class="en-only">⌘K Session Picker</span></h3>
+          <p>
+            <span class="zh-only">按主机分组展示所有终端与 Agent 实时状态，模糊过滤，<code>⌘1–9</code> 零延迟切换，支持断电后一键恢复工作目录与续跑命令。</span>
+            <span class="en-only">Grouped by host with live Agent status dots, fuzzy filter, <code>⌘1–9</code> jump, and one-click session restore after restarts.</span>
           </p>
         </div>
+      </article>
 
-        <div class="bench-grid">
-          <div class="bench-card">
-            <div class="bench-top">
-              <span class="bench-title"><span class="zh-only">4.5 MB ANSI 洪峰 WebSocket 帧数</span><span class="en-only">WS Frames (4.5 MB ANSI Flood)</span></span>
-              <span class="bench-gain">58× fewer</span>
-            </div>
-            <div class="bar-row">
-              <span>terminado</span>
-              <div class="bar-track"><div class="bar-fill-old" style="width:100%"></div></div>
-              <span class="bar-num">4,787</span>
-            </div>
-            <div class="bar-row">
-              <span style="color:var(--emerald);font-weight:600;">OrbitTerm</span>
-              <div class="bar-track"><div class="bar-fill-new" style="width:2.5%"></div></div>
-              <span class="bar-num" style="color:var(--emerald);font-weight:600;">82</span>
-            </div>
-          </div>
+      <article class="gallery-card">
+        <div class="gallery-art">
+          <img src="assets/08-port-preview.png" alt="In-Pane Remote Port Preview" />
+        </div>
+        <div>
+          <h3><span class="zh-only">远端端口内嵌预览</span><span class="en-only">Remote Port Preview</span></h3>
+          <p>
+            <span class="zh-only">算力机上的 TensorBoard、Vite 或 FastAPI 通过反向 WS 隧道直接在右侧分屏实时渲染，彻底告别 <code>ssh -L</code> 端口转发。</span>
+            <span class="en-only">Preview remote TensorBoard, Vite, or FastAPI right beside your shell over Reverse WS Tunnel — zero <code>ssh -L</code> forwarding.</span>
+          </p>
+        </div>
+      </article>
 
-          <div class="bench-card">
-            <div class="bench-top">
-              <span class="bench-title"><span class="zh-only">120× DEC Mode 2026 TUI 重绘碎片</span><span class="en-only">120× DEC Mode 2026 TUI Fragments</span></span>
-              <span class="bench-gain">21.8× atomic</span>
-            </div>
-            <div class="bar-row">
-              <span>terminado</span>
-              <div class="bar-track"><div class="bar-fill-old" style="width:100%"></div></div>
-              <span class="bar-num">262 torn</span>
-            </div>
-            <div class="bar-row">
-              <span style="color:var(--emerald);font-weight:600;">OrbitTerm</span>
-              <div class="bar-track"><div class="bar-fill-new" style="width:5%"></div></div>
-              <span class="bar-num" style="color:var(--emerald);font-weight:600;">12 atomic</span>
-            </div>
-          </div>
-
-          <div class="bench-card">
-            <div class="bench-top">
-              <span class="bench-title"><span class="zh-only">新建终端冷启动耗时</span><span class="en-only">Open New Terminal Latency</span></span>
-              <span class="bench-gain">2.07× faster</span>
-            </div>
-            <div class="bar-row">
-              <span>terminado</span>
-              <div class="bar-track"><div class="bar-fill-old" style="width:100%"></div></div>
-              <span class="bar-num">311 ms</span>
-            </div>
-            <div class="bar-row">
-              <span style="color:var(--emerald);font-weight:600;">OrbitTerm</span>
-              <div class="bar-track"><div class="bar-fill-new" style="width:48%"></div></div>
-              <span class="bar-num" style="color:var(--emerald);font-weight:600;">150 ms</span>
-            </div>
-          </div>
-
-          <div class="bench-card">
-            <div class="bench-top">
-              <span class="bench-title"><span class="zh-only">4.5 MB 刷屏吞吐速率</span><span class="en-only">4.5 MB Burst Throughput</span></span>
-              <span class="bench-gain">+30% speed</span>
-            </div>
-            <div class="bar-row">
-              <span>terminado</span>
-              <div class="bar-track"><div class="bar-fill-old" style="width:77%"></div></div>
-              <span class="bar-num">16.05 MB/s</span>
-            </div>
-            <div class="bar-row">
-              <span style="color:var(--emerald);font-weight:600;">OrbitTerm</span>
-              <div class="bar-track"><div class="bar-fill-new" style="width:100%"></div></div>
-              <span class="bar-num" style="color:var(--emerald);font-weight:600;">20.85 MB/s</span>
-            </div>
+      <article class="gallery-card">
+        <div class="gallery-art phone-stage">
+          <div class="phone-bezel">
+            <img src="assets/04-mobile-workspace.png" alt="Mobile Terminal Cockpit" />
           </div>
         </div>
-      </div>
+        <div>
+          <h3><span class="zh-only">随身手机救火模式</span><span class="en-only">Pocket Rescue Cockpit</span></h3>
+          <p>
+            <span class="zh-only">自适应移动端抽屉与 15 键快捷触摸栏，离开工位也能随时查看报错、按 <code>y</code> 审批权限或发 <code>^C</code> 止损。</span>
+            <span class="en-only">Responsive mobile drawer with a 15-key terminal accessory bar to approve blocked Agents or interrupt jobs from your phone.</span>
+          </p>
+        </div>
+      </article>
     </section>
 
-    <!-- FEATURES BENTO -->
-    <section id="features">
-      <div class="wrap">
-        <div class="sec-head">
-          <div>
-            <div class="sec-kicker">04 / CRAFTED FOR PARALLEL AGENTS</div>
-            <h2 class="sec-title">
-              <span class="zh-only">不仅是终端，更是为多 Agent 时代重塑的全套工作台</span>
-              <span class="en-only">Built for running 6+ parallel AI Agents without losing your mind.</span>
-            </h2>
+    <!-- 5. INTERACTIVE 1-CLICK DEPLOYMENT WORKBENCH -->
+    <section id="install" class="tile deploy-tile">
+      <div class="deploy-head">
+        <div>
+          <h2>
+            <span class="zh-only">30 秒装好主控机，3 秒接入任意算力机。</span>
+            <span class="en-only">Thirty seconds for the Hub. Three seconds per worker.</span>
+          </h2>
+        </div>
+        <p>
+          <span class="zh-only">
+            根据你的网络环境切换下面四种模式，参数实时生成可直接执行的命令。远端 GPU 服务器<strong>无需安装 JupyterLab 或启动 AI Agent</strong>。
+          </span>
+          <span class="en-only">
+            Pick your topology below to generate an exact command. Remote GPU workers require <strong>neither JupyterLab nor a remote AI Agent</strong>.
+          </span>
+        </p>
+      </div>
+
+      <div class="mode-bar" role="tablist">
+        <button type="button" class="mode-btn active" data-inst="hub">
+          <span class="zh-only">01 · 主控机一键安装</span><span class="en-only">01 · Install Hub</span>
+        </button>
+        <button type="button" class="mode-btn" data-inst="worker">
+          <span class="zh-only">02 · 免 SSH 远端入群</span><span class="en-only">02 · Zero-SSH Worker</span>
+        </button>
+        <button type="button" class="mode-btn" data-inst="ssh">
+          <span class="zh-only">03 · SSH 一键推送</span><span class="en-only">03 · SSH Push Deploy</span>
+        </button>
+        <button type="button" class="mode-btn" data-inst="harness">
+          <span class="zh-only">04 · 6 大 Harness 自动配置</span><span class="en-only">04 · 6 Harnesses MCP</span>
+        </button>
+      </div>
+
+      <div class="deploy-grid">
+        <div>
+          <div id="inst-controls"></div>
+          <div class="cmd-box">
+            <div class="cmd-box-top">
+              <span id="inst-label">bash · macOS / Linux</span>
+              <button type="button" class="copy-light" id="inst-copy">
+                <span class="zh-only">复制命令</span><span class="en-only">Copy</span>
+              </button>
+            </div>
+            <pre id="inst-out"></pre>
           </div>
         </div>
 
-        <div class="bento">
-          <div class="feat-card">
-            <span class="feat-tag">DUAL UI THEME</span>
-            <h3><span class="zh-only">Orbit Classic + Rex Studio 双整页主题</span><span class="en-only">Orbit Classic &amp; Rex Studio Themes</span></h3>
-            <p>
-              <span class="zh-only">顶栏一键在 Classic 与高克制 Rex Studio 整页皮肤间切换，深色 / 白天模式全页面实时联动，终端配色与活动卡片高对比适配。</span>
-              <span class="en-only">One-click top-bar toggle between Orbit Classic and restrained Rex Studio whole-page styling, with crisp Dark &amp; Light contrast across every widget.</span>
-            </p>
-          </div>
-
-          <div class="feat-card">
-            <span class="feat-tag">OSC 7501 RADAR</span>
-            <h3><span class="zh-only">Activity Mode 实时活动流</span><span class="en-only">OSC 7501 Activity Mode</span></h3>
-            <p>
-              <span class="zh-only">后台隐藏标签页也能零开销扫描 OSC 7501 状态，按 Waiting / Working / Done / Idle 自动分组，配合 <code>⌥⌘A</code> 瞬间跳到卡在审批的 Agent。</span>
-              <span class="en-only">Zero-alloc background OSC 7501 scanner groups sessions into Waiting / Working / Done / Idle with <code>⌥⌘A</code> instant jump to blocked Agents.</span>
-            </p>
-          </div>
-
-          <div class="feat-card">
-            <span class="feat-tag">READ-ONLY + SIBLING</span>
-            <h3><span class="zh-only">只读上下文 + 兄弟 Shell 防打扰</span><span class="en-only">Read-Only Context &amp; Sibling Shell</span></h3>
-            <p>
-              <span class="zh-only">看远端 Agent 的 CWD、Git Diff 与对话记录绝不往它 PTY 里敲字；要在它旁边跑训练，自动同机同目录拉起干净兄弟 Shell。</span>
-              <span class="en-only">Inspect any Agent's CWD, Git diff, and transcript with zero PTY writes — and spawn a clean sibling Shell in its exact host &amp; directory.</span>
-            </p>
-          </div>
-
-          <div class="feat-card">
-            <span class="feat-tag">ZERO-SSH TUNNEL</span>
-            <h3><span class="zh-only">远端端口内嵌预览 + 跨机拖拽上传</span><span class="en-only">Remote Port Preview &amp; Drag Upload</span></h3>
-            <p>
-              <span class="zh-only">远端机上跑的 TensorBoard / Vite / FastAPI 经反向 WS 隧道直接在右侧分屏预览；截图与文件拖进窗格直传远端服务器，无需 <code>ssh -L</code> 或 <code>scp</code>。</span>
-              <span class="en-only">Preview remote TensorBoard, Vite, or FastAPI right beside your terminal over Reverse WS Tunnel — and drag/paste screenshots straight to remote hosts.</span>
-            </p>
-          </div>
-
-          <div class="feat-card">
-            <span class="feat-tag">SESSION RESTORE</span>
-            <h3><span class="zh-only">⌘K 跨机快切 + 断电会话恢复</span><span class="en-only">⌘K Session Picker &amp; Session Restore</span></h3>
-            <p>
-              <span class="zh-only">按 <code>⌘K</code> 模糊检索并 <code>⌘1-9</code> 瞬切跨机器终端；重启主机后一键恢复全部工作目录与受信任 Agent 续跑命令（如 <code>claude --continue</code>）。</span>
-              <span class="en-only">Fuzzy-search across machines with <code>⌘K</code> + <code>⌘1-9</code> quick jump, and restore saved CWDs &amp; trusted Agent resume commands after reboots.</span>
-            </p>
-          </div>
-
-          <div class="feat-card">
-            <span class="feat-tag">GIT WORKTREE + DIFF</span>
-            <h3><span class="zh-only">隔离 Worktree + 彩色分屏 Diff</span><span class="en-only">Git Worktrees &amp; Visual Git Diff</span></h3>
-            <p>
-              <span class="zh-only">为每个 Agent 一键拉出独立 Git Worktree 互不踩代码，窗格顶栏实时统计 <code>+added -deleted</code>，点一下即在旁侧可视化审阅改动。</span>
-              <span class="en-only">Isolate parallel Agents in dedicated Git Worktrees with live <code>+added -deleted</code> pane badges and side-by-side Visual Git Diff review.</span>
-            </p>
-          </div>
-        </div>
+        <div class="note-card" id="inst-note"></div>
       </div>
     </section>
   </main>
 
-  <footer>
-    <div class="wrap footer-inner">
-      <div>
-        <div class="brand" style="margin-bottom:8px;">
-          <span>OrbitTerm</span>
-          <span class="version-pill">v0.7.0-orbitterm</span>
-        </div>
-        <p style="max-width:560px;">
-          <span class="zh-only">基于 JupyterLab 二次开发（BSD 3-Clause）。保留 <code>jupyter lab</code> 使用习惯，为社区独立衍生项目，与 Project Jupyter 官方无隶属或背书关系。</span>
-          <span class="en-only">Built on JupyterLab under the BSD 3-Clause License. Preserves <code>jupyter lab</code> ergonomics as an independent community fork not affiliated with Project Jupyter.</span>
-        </p>
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/dongZheX/OrbitTerm" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
-        <a href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm" target="_blank" rel="noopener noreferrer">v0.7.0 Release</a>
-        <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer">中文文档</a>
-        <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.md" target="_blank" rel="noopener noreferrer">English Docs</a>
-      </div>
+  <footer class="footer">
+    <div>
+      <strong style="color: var(--ink); font-weight: 600;">OrbitTerm</strong> · v0.7.0-orbitterm
+      <p style="margin-top: 6px; max-width: 540px;">
+        <span class="zh-only">基于 JupyterLab 二次开发（BSD 3-Clause），保留 <code>jupyter lab</code> 使用习惯。独立社区项目，与 Project Jupyter 官方无隶属或背书关系。</span>
+        <span class="en-only">Built on JupyterLab under the BSD 3-Clause License. An independent community fork not affiliated with Project Jupyter.</span>
+      </p>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/dongZheX/OrbitTerm" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm" target="_blank" rel="noopener noreferrer">v0.7.0 Release</a>
+      <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer">中文文档</a>
+      <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.md" target="_blank" rel="noopener noreferrer">English Docs</a>
     </div>
   </footer>
 
   <script>
     (function () {
       const htmlEl = document.documentElement;
-      const savedLang = localStorage.getItem('orbitterm_site_lang');
-      const initialLang = savedLang === 'en' || savedLang === 'zh' ? savedLang : 'zh';
+      const saved = localStorage.getItem('orbitterm_site_lang');
+      const initLang = saved === 'en' || saved === 'zh' ? saved : 'zh';
 
       function setLang(lang) {
         htmlEl.setAttribute('data-lang', lang);
         htmlEl.setAttribute('lang', lang === 'zh' ? 'zh-CN' : 'en');
         localStorage.setItem('orbitterm_site_lang', lang);
-        document.querySelectorAll('.lang-btn').forEach(btn => {
-          btn.classList.toggle('active', btn.dataset.setLang === lang);
+        document.querySelectorAll('.lang-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.setLang === lang);
         });
         renderInstaller();
+        renderSwitchboard();
       }
 
-      document.querySelectorAll('.lang-btn').forEach(btn => {
-        btn.addEventListener('click', () => setLang(btn.dataset.setLang));
+      document.querySelectorAll('.lang-btn').forEach(b => {
+        b.addEventListener('click', () => setLang(b.dataset.setLang));
       });
 
-      // Clipboard helper
       async function copyText(text, btn) {
         try {
           await navigator.clipboard.writeText(text);
@@ -1584,83 +1619,162 @@
         }
         const prev = btn.innerHTML;
         btn.textContent = htmlEl.getAttribute('data-lang') === 'zh' ? '已复制 ✓' : 'Copied ✓';
-        setTimeout(() => { btn.innerHTML = prev; }, 1600);
+        setTimeout(() => { btn.innerHTML = prev; }, 1500);
       }
 
       document.querySelectorAll('[data-copy]').forEach(btn => {
         btn.addEventListener('click', () => copyText(btn.dataset.copy, btn));
       });
 
-      // Interactive Screenshot Switcher
+      // 1. Hero Studio Stage Switcher
       const SHOTS = {
-        hero: {
-          src: 'assets/01-hero-workspace.png',
-          badge: 'Rust Binary WS · 60 FPS',
-          zh: '左窗格 Claude Code 等待审批（橙色高亮 + ⌥⌘A 一键直达）；右窗格 agy 通过二进制 Rust PTY 60 FPS 丝滑刷屏；底部实时 CPU / RAM / GPU 遥测。',
-          en: 'Left: Claude Code waiting for approval (amber highlight + ⌥⌘A jump). Right: agy streaming over binary Rust PTY at locked 60 FPS.'
+        'rex-light': {
+          src: 'assets/06-rex-activity-light.png',
+          tone: 'light',
+          tag: 'Rex Studio · Light',
+          zh: 'Rex Studio 白天模式与 OSC 7501 Activity Mode：自动按 Waiting / Working / Done / Idle 归类会话，顶栏一键在 Classic 与 Rex 间切换。',
+          en: 'Rex Studio Light with OSC 7501 Activity Mode: automatic Waiting / Working / Done / Idle grouping and one-click Classic / Rex theme toggle.'
         },
         'rex-dark': {
           src: 'assets/05-rex-activity-dark.png',
-          badge: 'Rex Studio Dark · OSC 7501',
-          zh: 'Rex Studio 深色整页主题 + OSC 7501 Activity Mode：自动将终端归类为 Waiting on you / Working / Done / Idle，并带进度条与程序图标胶囊。',
-          en: 'Rex Studio Dark + OSC 7501 Activity Mode: groups sessions live into Waiting on you / Working / Done / Idle with progress bars and program capsules.'
+          tone: 'dark',
+          tag: 'Rex Studio · Dark',
+          zh: 'Rex Studio 深色模式：高克制低噪点界面与实时进度条，后台隐藏标签页也能零分配扫描 OSC 7501 状态。',
+          en: 'Rex Studio Dark: calm monochrome framing with live progress bars and zero-allocation background OSC 7501 scanning.'
         },
-        'rex-light': {
-          src: 'assets/06-rex-activity-light.png',
-          badge: 'Rex Studio Light · Crisp Contrast',
-          zh: 'Rex Studio 白天模式整页联动：高可读浅色画布 + 宝石色调状态胶囊，顶栏一键在 Classic / Rex 与深浅色之间切换。',
-          en: 'Rex Studio Light whole-page theme: crisp daylight canvas with jewel-tone status badges, switched in one click from the top bar.'
+        hero: {
+          src: 'assets/01-hero-workspace.png',
+          tone: 'dark',
+          tag: 'Rust Binary WS · 60 FPS',
+          zh: '多 Agent 分屏工作区：左窗格 Claude Code 等待审批（⌥⌘A 一键直达），右窗格 agy 经二进制 Rust PTY 稳跑 60 FPS。',
+          en: 'Multi-Agent split workspace: Claude Code awaiting approval (⌥⌘A jump) beside agy streaming over binary Rust PTY at 60 FPS.'
         },
         router: {
           src: 'assets/09-agent-router.png',
-          badge: 'OrbitSwitch · orbitterm-router/1.0',
-          zh: 'OrbitSwitch 路由总控台：一屏查看本机、远端 Worker、联邦 Peer Hub 与 STAP 分享链接中所有 Ready / Busy Agent，支持动态路由与租约防冲突。',
-          en: 'OrbitSwitch Agent Router console: inspect local, worker node, federated peer Hub, and STAP routes with live readiness filters and lease state.'
-        },
-        port: {
-          src: 'assets/08-port-preview.png',
-          badge: 'Reverse WS Port Proxy · No SSH -L',
-          zh: '远端 GPU 机器上的 Web 服务（TensorBoard / FastAPI / Vite）通过反向 WebSocket 隧道直接内嵌在右侧分屏实时预览，无需 SSH 转发端口。',
-          en: 'Preview remote localhost web apps (TensorBoard, Vite, FastAPI) directly inside a split pane over Reverse WS Tunnel — zero ssh -L.'
-        },
-        picker: {
-          src: 'assets/07-session-picker.png',
-          badge: '⌘K Picker · ⌘1–9 Jump',
-          zh: '按下 ⌘K 唤起跨机器 Session Picker：按主机分组显示所有 Agent 状态、模糊过滤、⌘1-9 瞬间切换或一键恢复上次会话。',
-          en: 'Press ⌘K for the Cross-Machine Session Picker: grouped by host with live status dots, fuzzy filter, and ⌘1-9 instant switching.'
+          tone: 'dark',
+          tag: 'OrbitSwitch · router/1.0',
+          zh: 'OrbitSwitch 路由总控弹窗：一屏查看本机、反向 WS 节点与联邦 STAP 分享链接中的所有 Ready / Busy Agent。',
+          en: 'OrbitSwitch Agent Router console: inspect local, worker node, federated peer Hub, and STAP routes with live readiness filters.'
         },
         diff: {
           src: 'assets/03-visual-git-diff.png',
-          badge: 'Git Worktree + Side-by-Side Diff',
-          zh: '为多个并行 Agent 隔离 Git Worktree，窗格顶栏实时追踪改动行数，一键在旁侧分屏打开彩色可视化 Git Diff 审阅代码。',
+          tone: 'dark',
+          tag: 'Git Worktree + Diff',
+          zh: '为并行 Agent 一键拉出隔离 Git Worktree，窗格顶栏实时统计 +行 / -行，点一下直接在旁侧分屏审阅彩色 Diff。',
           en: 'Isolate parallel Agents in Git Worktrees with live +/- counters and instant side-by-side Visual Git Diff review.'
         }
       };
 
       const stageImg = document.getElementById('stage-img');
-      const stageBadge = document.getElementById('stage-badge');
-      const stageZh = document.getElementById('stage-desc-zh');
-      const stageEn = document.getElementById('stage-desc-en');
+      const backdrop = document.getElementById('studio-backdrop');
+      const stageTag = document.getElementById('stage-tag');
+      const capZh = document.getElementById('stage-cap-zh');
+      const capEn = document.getElementById('stage-cap-en');
 
-      document.querySelectorAll('.stage-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-          const shot = SHOTS[tab.dataset.shot];
-          if (!shot) return;
-          document.querySelectorAll('.stage-tab').forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
+      document.querySelectorAll('.stage-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const s = SHOTS[btn.dataset.shot];
+          if (!s) return;
+          document.querySelectorAll('.stage-btn').forEach(x => x.classList.remove('active'));
+          btn.classList.add('active');
+          backdrop.setAttribute('data-tone', s.tone);
           stageImg.style.opacity = '0.35';
           setTimeout(() => {
-            stageImg.src = shot.src;
-            stageBadge.textContent = shot.badge;
-            stageZh.textContent = shot.zh;
-            stageEn.textContent = shot.en;
+            stageImg.src = s.src;
+            stageTag.textContent = s.tag;
+            capZh.textContent = s.zh;
+            capEn.textContent = s.en;
             stageImg.style.opacity = '1';
           }, 90);
         });
       });
 
-      // Interactive 1-Click Installer State
-      const instState = {
+      // 2. Interactive OrbitSwitch Switchboard
+      const ROUTES = [
+        {
+          addr: 'agent://gpu01/1',
+          alias: '@gpu/trainer',
+          state: 'ready',
+          kind: 'codex',
+          tags: ['node', 'gpu', 'a100', 'pytorch'],
+          cmd: `$ jlab router ask auto --select-tag gpu,pytorch --wait-idle 2.5 \\\n    "Evaluate ckpt-500 and report F1"\n\n→ routedTo: "agent://gpu01/1"  (A100 80G · 4.2G used)\n→ settled: true · reply captured cleanly`
+        },
+        {
+          addr: 'agent://local/1',
+          alias: '@local/coder',
+          state: 'ready',
+          kind: 'claude',
+          tags: ['local', 'coder', 'python'],
+          cmd: `$ jlab router sibling @local/coder "pytest tests/ -q"\n\n→ siblingAddress: "agent://local/3"  (same CWD)\n→ Zero bytes written to Claude's interactive TUI`
+        },
+        {
+          addr: 'agent://stap/partner_rev',
+          alias: '@partner/review',
+          state: 'ready',
+          kind: 'agy',
+          tags: ['federated', 'stap', 'review'],
+          cmd: `$ jlab router inspect @partner/review --json\n\n→ protocol: "orbitterm-router/1.0" · readOnly: true\n→ Federated via STAP share link (zero Hub token shared)`
+        },
+        {
+          addr: 'agent://peer:us/2',
+          alias: '@us/deploy',
+          state: 'waiting',
+          kind: 'claude',
+          tags: ['federated', 'peer', 'gpu'],
+          cmd: `$ jlab router approve agent://peer:us/2\n\n→ forwarded to federated Peer Hub 'us'\n→ Sent approval key cleanly · state transitioned to working`
+        }
+      ];
+
+      let activeFilter = 'all';
+      let selectedAddr = ROUTES[0].addr;
+      const routeListEl = document.getElementById('route-list');
+      const consoleEl = document.getElementById('switch-console');
+
+      function renderSwitchboard() {
+        const filtered = ROUTES.filter(r => {
+          if (activeFilter === 'ready') return r.state === 'ready';
+          if (activeFilter === 'gpu') return r.tags.includes('gpu');
+          if (activeFilter === 'federated') return r.tags.includes('federated');
+          return true;
+        });
+        if (!filtered.some(r => r.addr === selectedAddr) && filtered.length) {
+          selectedAddr = filtered[0].addr;
+        }
+        routeListEl.innerHTML = '';
+        filtered.forEach(r => {
+          const row = document.createElement('div');
+          row.className = 'route-row' + (r.addr === selectedAddr ? ' selected' : '');
+          row.innerHTML = `
+            <div class="route-main">
+              <span class="dot ${r.state}"></span>
+              <div style="min-width:0;">
+                <div class="route-addr">${r.addr} <span style="color:#7d8590;">(${r.alias})</span></div>
+                <div class="route-meta">${r.kind} · #${r.tags.join(' #')}</div>
+              </div>
+            </div>
+            <span class="route-state ${r.state}">${r.state.toUpperCase()}</span>
+          `;
+          row.addEventListener('click', () => {
+            selectedAddr = r.addr;
+            renderSwitchboard();
+          });
+          routeListEl.appendChild(row);
+        });
+        const sel = filtered.find(r => r.addr === selectedAddr) || filtered[0];
+        if (sel) consoleEl.textContent = sel.cmd;
+      }
+
+      document.querySelectorAll('.filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.filter-btn').forEach(x => x.classList.remove('active'));
+          btn.classList.add('active');
+          activeFilter = btn.dataset.rf;
+          renderSwitchboard();
+        });
+      });
+
+      // 3. Interactive Installer Workbench
+      const st = {
         mode: 'hub',
         port: '8888',
         autoStart: true,
@@ -1668,268 +1782,188 @@
         token: '<your-hub-token>',
         nodeId: '$(hostname -s)',
         sshTarget: 'ubuntu@gpu-a100-01',
-        sshNodeId: 'gpu01',
+        sshId: 'gpu01',
         sshFull: false
       };
 
       const controlsEl = document.getElementById('inst-controls');
-      const cmdOutputEl = document.getElementById('inst-cmd-output');
-      const cmdLabelEl = document.getElementById('inst-cmd-label');
-      const calloutEl = document.getElementById('inst-callout');
-      const instCopyBtn = document.getElementById('inst-copy-btn');
+      const outEl = document.getElementById('inst-out');
+      const labelEl = document.getElementById('inst-label');
+      const noteEl = document.getElementById('inst-note');
+      const copyBtn = document.getElementById('inst-copy');
 
-      function computeCommand() {
-        if (instState.mode === 'hub') {
-          const extra = instState.autoStart
-            ? ` -s -- --start --port ${instState.port || '8888'}`
-            : '';
-          return `curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash${extra}`;
+      function buildCmd() {
+        if (st.mode === 'hub') {
+          const tail = st.autoStart ? ` -s -- --start --port ${st.port || '8888'}` : '';
+          return `curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash${tail}`;
         }
-        if (instState.mode === 'worker') {
-          const hub = (instState.hubUrl || 'http://<hub>:8888').replace(/\/+$/, '');
-          const tok = instState.token || '<hub-token>';
-          const idArg = instState.nodeId === '$(hostname -s)' ? '"$(hostname -s)"' : `'${instState.nodeId}'`;
-          return `curl -fsSL -H 'Authorization: token ${tok}' '${hub}/lab/api/nodes/join-script' \\\n  | bash -s -- --daemon --hub '${hub}' --token '${tok}' --id ${idArg}`;
+        if (st.mode === 'worker') {
+          const hub = (st.hubUrl || 'http://<hub>:8888').replace(/\/+$/, '');
+          const idArg = st.nodeId === '$(hostname -s)' ? '"$(hostname -s)"' : `'${st.nodeId}'`;
+          return `curl -fsSL -H 'Authorization: token ${st.token}' '${hub}/lab/api/nodes/join-script' \\\n  | bash -s -- --daemon --hub '${hub}' --token '${st.token}' --id ${idArg}`;
         }
-        if (instState.mode === 'ssh') {
-          const fullFlag = instState.sshFull ? ' --install-full' : '';
-          const idFlag = instState.sshNodeId ? ` --id ${instState.sshNodeId}` : '';
-          return `jlab deploy ${instState.sshTarget || 'user@gpu-host'}${idFlag}${fullFlag}`;
+        if (st.mode === 'ssh') {
+          const idFlag = st.sshId ? ` --id ${st.sshId}` : '';
+          const fullFlag = st.sshFull ? ' --install-full' : '';
+          return `jlab deploy ${st.sshTarget || 'user@gpu-host'}${idFlag}${fullFlag}`;
         }
-        return `# Auto-detect & configure all installed Agent Harnesses (MCP + Skill)\njlab setup\n\n# Check status / preview / cleanly uninstall\njlab setup --list\njlab setup --uninstall`;
+        return `# Auto-detect and wire all installed Agent Harnesses\njlab setup\n\n# Inspect status or cleanly revert\njlab setup --list\njlab setup --uninstall`;
       }
 
       function renderInstaller() {
-        const isZh = htmlEl.getAttribute('data-lang') === 'zh';
+        const zh = htmlEl.getAttribute('data-lang') === 'zh';
         controlsEl.innerHTML = '';
 
-        if (instState.mode === 'hub') {
-          cmdLabelEl.textContent = isZh ? '在主控机 / 开发机执行（自动装独立 venv + 配置 6 大 Harness）' : 'Run on your main Hub machine (isolated venv + auto jlab setup)';
+        if (st.mode === 'hub') {
+          labelEl.textContent = zh ? '在主控机执行（独立 venv + 自动配置 6 大 Harness）' : 'Run on your Hub (isolated venv + auto jlab setup)';
           controlsEl.innerHTML = `
-            <div class="inst-inputs">
+            <div class="field-row">
               <div class="field">
-                <label>${isZh ? '监听端口' : 'Hub Port'}</label>
-                <input type="text" id="in-port" value="${instState.port}" />
+                <label>${zh ? '监听端口' : 'Port'}</label>
+                <input type="text" id="f-port" value="${st.port}" />
               </div>
-              <div class="field" style="justify-content:flex-end;">
-                <label class="check-row" style="margin:0 0 8px 0;">
-                  <input type="checkbox" id="in-start" ${instState.autoStart ? 'checked' : ''} />
-                  <span>${isZh ? '安装后立即启动 OrbitTerm' : 'Start OrbitTerm immediately (--start)'}</span>
+              <div class="field" style="display:flex;align-items:flex-end;">
+                <label class="opt-check" style="margin:0 0 10px 0;">
+                  <input type="checkbox" id="f-start" ${st.autoStart ? 'checked' : ''} />
+                  <span>${zh ? '装完直接启动服务 (--start)' : 'Start immediately (--start)'}</span>
                 </label>
               </div>
             </div>`;
-          document.getElementById('in-port').addEventListener('input', e => {
-            instState.port = e.target.value.trim();
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-port').addEventListener('input', e => {
+            st.port = e.target.value.trim();
+            outEl.textContent = buildCmd();
           });
-          document.getElementById('in-start').addEventListener('change', e => {
-            instState.autoStart = e.target.checked;
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-start').addEventListener('change', e => {
+            st.autoStart = e.target.checked;
+            outEl.textContent = buildCmd();
           });
-          calloutEl.innerHTML = isZh
-            ? `<h4>⚡ 一条命令做了什么？</h4><ul>
-                <li>自动拉取最新 Release <code>.whl</code>（已内置 macOS ARM64 &amp; Linux x86_64 Rust PTY 二进制）</li>
-                <li>优先使用 <code>uv</code> 建独立虚拟环境 <code>~/.orbitterm/venv</code>，零污染系统 Python</li>
-                <li>在 <code>~/.local/bin</code> 写入 <code>orbitterm</code> 与 <code>jlab</code> 全局快捷命令</li>
-                <li>自动运行 <code>jlab setup</code>，为本机已安装的 Claude / Codex / agy / Cursor / Gemini / OpenCode 注入 MCP 与 Skill</li>
+          noteEl.innerHTML = zh
+            ? `<h4>这条命令会自动完成</h4><ul class="note-list">
+                <li>自动下载最新 <strong>v0.7.0</strong> 预编译 <code>.whl</code>（已内置 macOS ARM64 与 Linux x86_64 Rust PTY）</li>
+                <li>用 <code>uv</code> 创建隔离环境 <code>~/.orbitterm/venv</code>，零污染系统 Python</li>
+                <li>安装 <code>orbitterm</code> 与 <code>jlab</code> 到 <code>~/.local/bin</code></li>
+                <li>自动调用 <code>jlab setup</code> 为本机已装的 AI Agent 注入 13 个 MCP 工具与内置 Skill</li>
               </ul>`
-            : `<h4>⚡ What this single command does</h4><ul>
-                <li>Downloads latest pre-bundled wheel (macOS ARM64 + Linux x86_64 Rust PTY inside)</li>
-                <li>Creates an isolated <code>~/.orbitterm/venv</code> via <code>uv</code> (or <code>venv</code> fallback)</li>
-                <li>Installs <code>orbitterm</code> &amp; <code>jlab</code> shims into <code>~/.local/bin</code></li>
-                <li>Automatically runs <code>jlab setup</code> for every installed local Agent harness</li>
+            : `<h4>What happens in one step</h4><ul class="note-list">
+                <li>Fetches latest <strong>v0.7.0</strong> wheel with pre-compiled macOS ARM64 &amp; Linux x86_64 Rust PTY</li>
+                <li>Creates isolated <code>~/.orbitterm/venv</code> via <code>uv</code> (zero system Python pollution)</li>
+                <li>Adds <code>orbitterm</code> and <code>jlab</code> shims into <code>~/.local/bin</code></li>
+                <li>Runs <code>jlab setup</code> so every installed local Agent immediately gets 13 MCP tools + Skill</li>
               </ul>`;
-        } else if (instState.mode === 'worker') {
-          cmdLabelEl.textContent = isZh ? '在远端 GPU / NAT 算力机粘贴执行（免 SSH · 后台常驻）' : 'Paste on any remote GPU/NAT box (no SSH · background daemon)';
+        } else if (st.mode === 'worker') {
+          labelEl.textContent = zh ? '在远端算力机粘贴（后台 --daemon 常驻，穿透 NAT）' : 'Paste on remote GPU/NAT box (--daemon outbound tunnel)';
           controlsEl.innerHTML = `
-            <div class="inst-inputs">
+            <div class="field-row">
               <div class="field">
-                <label>${isZh ? '主控机 Hub 地址（远端可达 IP）' : 'Reachable Hub URL'}</label>
-                <input type="text" id="in-hub" value="${instState.hubUrl}" />
+                <label>${zh ? '主控机可达地址' : 'Reachable Hub URL'}</label>
+                <input type="text" id="f-hub" value="${st.hubUrl}" />
               </div>
               <div class="field">
-                <label>${isZh ? '节点 ID（默认主机名）' : 'Node ID (default hostname)'}</label>
-                <input type="text" id="in-nid" value="${instState.nodeId}" />
+                <label>${zh ? '节点 ID' : 'Node ID'}</label>
+                <input type="text" id="f-nid" value="${st.nodeId}" />
               </div>
             </div>`;
-          document.getElementById('in-hub').addEventListener('input', e => {
-            instState.hubUrl = e.target.value.trim();
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-hub').addEventListener('input', e => {
+            st.hubUrl = e.target.value.trim();
+            outEl.textContent = buildCmd();
           });
-          document.getElementById('in-nid').addEventListener('input', e => {
-            instState.nodeId = e.target.value.trim();
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-nid').addEventListener('input', e => {
+            st.nodeId = e.target.value.trim();
+            outEl.textContent = buildCmd();
           });
-          calloutEl.innerHTML = isZh
-            ? `<h4>🛡️ 远端机器不需要装 Agent 吗？</h4><ul>
-                <li><strong>不需要装 JupyterLab，也不需要装或启动任何 AI Agent！</strong></li>
-                <li>只需系统自带的 Python 3，脚本自动拉取单文件连接器并后台 <code>nohup</code> 常驻</li>
-                <li>机器主动向外建立反向 WebSocket 隧道，<strong>彻底绕过内网 NAT / 防火墙 / 免配 SSH</strong></li>
-                <li>你主控机里的 Claude / Codex / agy 通过 OrbitSwitch 即可直接操控这台机器的所有终端与 GPU</li>
-                <li>小提示：在 OrbitTerm 界面点 <code>Cluster</code> 按钮可直接一键复制带真实 Token 的完整命令</li>
+          noteEl.innerHTML = zh
+            ? `<h4>目标机器需要装 Agent 吗？</h4><ul class="note-list">
+                <li><strong>不需要装 JupyterLab，也不需要装或启动任何 AI Agent。</strong></li>
+                <li>仅依赖系统自带 Python 3，后台建立出站反向 WebSocket 隧道，<strong>彻底绕过内网 NAT 与 SSH 限制</strong></li>
+                <li>主控机的 Claude / Codex / agy 通过 OrbitSwitch 即可发现并操作这台机器</li>
+                <li>在界面点 <strong>Cluster</strong> 弹窗可直接一键复制带真实 Token 的完整命令</li>
               </ul>`
-            : `<h4>🛡️ Do I need an AI Agent on the remote box?</h4><ul>
-                <li><strong>No JupyterLab and no AI Agent needed on the worker!</strong></li>
-                <li>Uses pure Python 3 stdlib to open a background outbound Reverse WS Tunnel</li>
-                <li>Works behind strict corporate NAT / firewalls — <strong>zero SSH or inbound ports</strong></li>
-                <li>Your main Hub Agent immediately sees and controls the remote box via OrbitSwitch</li>
-                <li>Tip: Click <code>Cluster</code> in OrbitTerm UI to copy this command with your live Hub token pre-filled</li>
+            : `<h4>Zero remote install</h4><ul class="note-list">
+                <li><strong>No JupyterLab and no AI Agent needed on the remote box.</strong></li>
+                <li>Pure Python 3 stdlib opens a persistent outbound Reverse WS Tunnel — <strong>no SSH or open inbound ports</strong></li>
+                <li>Your Hub Agent immediately sees and operates the worker through OrbitSwitch</li>
+                <li>Open the <strong>Cluster</strong> modal in OrbitTerm UI to copy this with your live Hub token filled in</li>
               </ul>`;
-        } else if (instState.mode === 'ssh') {
-          cmdLabelEl.textContent = isZh ? '在主控机执行，无需手工登录远端机器粘贴命令' : 'Run from your Hub — pushes & verifies live tunnel in ~3s';
+        } else if (st.mode === 'ssh') {
+          labelEl.textContent = zh ? '在主控机直接推送，约 3 秒自动上线' : 'Push directly from your Hub (~3s to ONLINE)';
           controlsEl.innerHTML = `
-            <div class="inst-inputs">
+            <div class="field-row">
               <div class="field">
-                <label>${isZh ? 'SSH 目标（支持 ~/.ssh/config 别名）' : 'SSH Target (or ~/.ssh/config alias)'}</label>
-                <input type="text" id="in-ssh" value="${instState.sshTarget}" />
+                <label>${zh ? 'SSH 目标（支持 ~/.ssh/config 别名）' : 'SSH Target (or alias)'}</label>
+                <input type="text" id="f-ssh" value="${st.sshTarget}" />
               </div>
               <div class="field">
-                <label>${isZh ? '自定义 Node ID' : 'Node ID'}</label>
-                <input type="text" id="in-sshid" value="${instState.sshNodeId}" />
+                <label>${zh ? '节点 ID' : 'Node ID'}</label>
+                <input type="text" id="f-sid" value="${st.sshId}" />
               </div>
             </div>
-            <label class="check-row">
-              <input type="checkbox" id="in-sshfull" ${instState.sshFull ? 'checked' : ''} />
-              <span>${isZh ? '同时在远端安装完整 OrbitTerm + 配置远端 Harness（--install-full）' : 'Also install full OrbitTerm + remote Harnesses (--install-full)'}</span>
+            <label class="opt-check">
+              <input type="checkbox" id="f-full" ${st.sshFull ? 'checked' : ''} />
+              <span>${zh ? '顺带在远端安装完整 OrbitTerm 与 Harness (--install-full)' : 'Also install full OrbitTerm + remote Harnesses (--install-full)'}</span>
             </label>`;
-          document.getElementById('in-ssh').addEventListener('input', e => {
-            instState.sshTarget = e.target.value.trim();
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-ssh').addEventListener('input', e => {
+            st.sshTarget = e.target.value.trim();
+            outEl.textContent = buildCmd();
           });
-          document.getElementById('in-sshid').addEventListener('input', e => {
-            instState.sshNodeId = e.target.value.trim();
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-sid').addEventListener('input', e => {
+            st.sshId = e.target.value.trim();
+            outEl.textContent = buildCmd();
           });
-          document.getElementById('in-sshfull').addEventListener('change', e => {
-            instState.sshFull = e.target.checked;
-            cmdOutputEl.textContent = computeCommand();
+          document.getElementById('f-full').addEventListener('change', e => {
+            st.sshFull = e.target.checked;
+            outEl.textContent = buildCmd();
           });
-          calloutEl.innerHTML = isZh
-            ? `<h4>🚀 已有免密 SSH 时的极致体验</h4><ul>
-                <li>通过 SSH 管道静默推送零依赖连接器并写入 <code>0600</code> 权限 Token 文件（绝不暴露在 <code>ps aux</code>）</li>
-                <li>自动等待反向 WebSocket 隧道握手上线并返回 <code>ONLINE</code></li>
-                <li>也可以直接在 OrbitTerm 侧栏 <code>Cluster</code> 弹窗的「One-Click SSH Push Deploy」框中点击部署</li>
-                <li>首次配免密 SSH：<code>ssh-copy-id user@host</code>（若跳板机不支持 SSH，切回 Step 02 免 SSH 模式即可）</li>
+          noteEl.innerHTML = zh
+            ? `<h4>免手工粘贴的 SSH 推送</h4><ul class="note-list">
+                <li>经 SSH 管道静默推送零依赖连接器，Token 写入 <code>0600</code> 权限文件（绝不出现在 <code>ps aux</code>）</li>
+                <li>自动等待反向隧道握手成功并返回 <strong>ONLINE</strong></li>
+                <li>也可在 OrbitTerm 界面 <strong>Cluster</strong> 弹窗里直接输入目标点击部署</li>
+                <li>机器不通 SSH？切回 <strong>02 · 免 SSH 远端入群</strong> 即可</li>
               </ul>`
-            : `<h4>🚀 Zero-touch SSH Push Deploy</h4><ul>
-                <li>Pushes the zero-dependency connector over SSH stdin with a <code>0600</code> token file (never leaks in <code>ps aux</code>)</li>
-                <li>Waits for the outbound Reverse WS Tunnel to handshake and reports <code>ONLINE</code></li>
-                <li>Also built right into the OrbitTerm UI inside the <code>Cluster</code> dialog</li>
-                <li>No SSH access? Switch to Step 02 (Zero-Install Worker) — works with zero SSH!</li>
+            : `<h4>Zero-touch SSH Push</h4><ul class="note-list">
+                <li>Streams the connector over SSH stdin with a <code>0600</code> token env file (never leaks in <code>ps aux</code>)</li>
+                <li>Waits for the Reverse WS Tunnel handshake and confirms <strong>ONLINE</strong></li>
+                <li>Also built right into the <strong>Cluster</strong> dialog in OrbitTerm UI</li>
+                <li>No SSH access? Switch to <strong>02 · Zero-SSH Worker</strong></li>
               </ul>`;
         } else {
-          cmdLabelEl.textContent = isZh ? '原子写入（自动生成 .orbitterm.bak 备份），可随时干净卸载' : 'Atomic merge with .orbitterm.bak backup & clean uninstall';
-          controlsEl.innerHTML = '';
-          calloutEl.innerHTML = isZh
-            ? `<h4>🤖 一次性打通 6 大主流 Agent Harness</h4>
-               <div class="harness-pills">
-                 <div class="harness-pill"><strong>Claude Code</strong><span>~/.claude.json + Skill</span></div>
-                 <div class="harness-pill"><strong>OpenAI Codex</strong><span>~/.codex/config.toml</span></div>
-                 <div class="harness-pill"><strong>Antigravity (agy)</strong><span>~/.gemini/config/mcp_config.json</span></div>
-                 <div class="harness-pill"><strong>Cursor</strong><span>~/.cursor/mcp.json</span></div>
-                 <div class="harness-pill"><strong>Gemini CLI</strong><span>~/.gemini/settings.json</span></div>
-                 <div class="harness-pill"><strong>OpenCode</strong><span>~/.config/opencode/opencode.json</span></div>
+          labelEl.textContent = zh ? '原子写入（自动保留 .orbitterm.bak 备份）' : 'Atomic merge with automatic .orbitterm.bak backup';
+          noteEl.innerHTML = zh
+            ? `<h4>支持的 6 大 Agent Harness</h4>
+               <div class="harness-grid">
+                 <div class="harness-item"><strong>Claude Code</strong><span>~/.claude.json</span></div>
+                 <div class="harness-item"><strong>OpenAI Codex</strong><span>~/.codex/config.toml</span></div>
+                 <div class="harness-item"><strong>Antigravity (agy)</strong><span>~/.gemini/config/mcp_config.json</span></div>
+                 <div class="harness-item"><strong>Cursor</strong><span>~/.cursor/mcp.json</span></div>
+                 <div class="harness-item"><strong>Gemini CLI</strong><span>~/.gemini/settings.json</span></div>
+                 <div class="harness-item"><strong>OpenCode</strong><span>~/.config/opencode/opencode.json</span></div>
                </div>`
-            : `<h4>🤖 Supported Agent Harnesses (MCP + Skill)</h4>
-               <div class="harness-pills">
-                 <div class="harness-pill"><strong>Claude Code</strong><span>~/.claude.json + Skill</span></div>
-                 <div class="harness-pill"><strong>OpenAI Codex</strong><span>~/.codex/config.toml</span></div>
-                 <div class="harness-pill"><strong>Antigravity (agy)</strong><span>~/.gemini/config/mcp_config.json</span></div>
-                 <div class="harness-pill"><strong>Cursor</strong><span>~/.cursor/mcp.json</span></div>
-                 <div class="harness-pill"><strong>Gemini CLI</strong><span>~/.gemini/settings.json</span></div>
-                 <div class="harness-pill"><strong>OpenCode</strong><span>~/.config/opencode/opencode.json</span></div>
+            : `<h4>6 Harnesses Supported Out of the Box</h4>
+               <div class="harness-grid">
+                 <div class="harness-item"><strong>Claude Code</strong><span>~/.claude.json</span></div>
+                 <div class="harness-item"><strong>OpenAI Codex</strong><span>~/.codex/config.toml</span></div>
+                 <div class="harness-item"><strong>Antigravity (agy)</strong><span>~/.gemini/config/mcp_config.json</span></div>
+                 <div class="harness-item"><strong>Cursor</strong><span>~/.cursor/mcp.json</span></div>
+                 <div class="harness-item"><strong>Gemini CLI</strong><span>~/.gemini/settings.json</span></div>
+                 <div class="harness-item"><strong>OpenCode</strong><span>~/.config/opencode/opencode.json</span></div>
                </div>`;
         }
 
-        cmdOutputEl.textContent = computeCommand();
+        outEl.textContent = buildCmd();
       }
 
-      document.querySelectorAll('.inst-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-          document.querySelectorAll('.inst-tab').forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
-          instState.mode = tab.dataset.inst;
+      document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.mode-btn').forEach(x => x.classList.remove('active'));
+          btn.classList.add('active');
+          st.mode = btn.dataset.inst;
           renderInstaller();
         });
       });
 
-      instCopyBtn.addEventListener('click', () => copyText(computeCommand(), instCopyBtn));
+      copyBtn.addEventListener('click', () => copyText(buildCmd(), copyBtn));
 
-      // OrbitSwitch Protocol Code Switcher
-      const PROTO_SNIPPETS = {
-        discover: `# CLI / HTTP / MCP — Find every READY agent across all machines & federated peers
-$ jlab router ls --ready --tag gpu
-
-GET /lab/api/router/agents?ready=1&tag=gpu
-→ {
-    "protocol": "orbitterm-router/1.0",
-    "readyAgentsCount": 2,
-    "agents": [
-      {
-        "address": "agent://gpu01/1",
-        "alias": "@gpu/trainer",
-        "agentKind": "codex",
-        "readiness": "ready",
-        "tags": ["node", "gpu01", "codex", "gpu", "a100", "pytorch"],
-        "gpu": { "name": "NVIDIA A100", "vramUsedGb": 4.2, "vramTotalGb": 80.0 },
-        "operations": ["inspect", "read", "exec_sibling", "exec", "ask", "claim"]
-      }
-    ]
-  }`,
-        selector: `# Dynamic Capability Routing — Pick ANY ready GPU agent & wait for reply
-$ jlab router ask auto --select-tag gpu,pytorch --wait-idle 2.5 \\
-    "Run eval on ckpt-500 and report F1"
-
-POST /lab/api/router/operate
-{
-  "op": "ask",
-  "selector": { "ready": true, "tags": ["gpu", "pytorch"] },
-  "owner": "orchestrator-main",
-  "autoClaim": true,
-  "prompt": "Run eval on ckpt-500 and report F1",
-  "waitIdle": 2.5
-}
-→ { "ok": true, "routedTo": "agent://gpu01/1", "result": { "settled": true, "reply": "..." } }`,
-        sibling: `# Golden Rule: Inspect Agent READ-ONLY & run training in a clean Sibling Shell
-$ jlab router inspect @gpu/trainer --json
-$ jlab router sibling @gpu/trainer --alias @gpu/run "torchrun train.py"
-
-POST /lab/api/router/operate
-{
-  "op": "exec_sibling",
-  "target": "@gpu/trainer",
-  "command": "torchrun --nproc_per_node=8 train.py",
-  "alias": "@gpu/run"
-}
-→ {
-    "ok": true,
-    "routedTo": "agent://gpu01/1",
-    "result": { "siblingAddress": "agent://gpu01/2", "cwd": "/workspace/llm" }
-  }
-# Zero bytes written to the remote Agent's interactive TUI!`,
-        lease: `# Multi-Orchestrator Lease Locking — Prevents two orchestrators colliding
-POST /lab/api/router/operate
-{ "op": "claim", "target": "agent://gpu01/1", "owner": "orch-A", "ttlSeconds": 180 }
-→ 200 OK  { "lease": { "owner": "orch-A", "remainingSeconds": 180.0 } }
-
-# Another orchestrator trying to hijack the same agent gets 409 Conflict:
-POST /lab/api/router/operate
-{ "op": "ask", "target": "agent://gpu01/1", "owner": "orch-B", "prompt": "..." }
-→ 409 Conflict  { "error": "Route 'agent://gpu01/1' is leased by 'orch-A'" }`
-      };
-
-      const protoEl = document.getElementById('proto-code');
-      protoEl.textContent = PROTO_SNIPPETS.discover;
-
-      document.querySelectorAll('.proto-tab').forEach(tab => {
-        tab.addEventListener('click', () => {
-          document.querySelectorAll('.proto-tab').forEach(t => t.classList.remove('active'));
-          tab.classList.add('active');
-          protoEl.textContent = PROTO_SNIPPETS[tab.dataset.proto] || '';
-        });
-      });
-
-      setLang(initialLang);
+      setLang(initLang);
     })();
   </script>
 </body>
