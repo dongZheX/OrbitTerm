@@ -79,7 +79,34 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+def _is_direct_local_or_private(url: str) -> bool:
+    """Bypass corporate HTTP_PROXY for loopback and RFC1918 private LAN targets."""
+    host = (urllib.parse.urlparse(url).hostname or "").strip().lower()
+    if not host or host in ("localhost", "ip6-localhost") or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
+class _SmartNoRedirectOpener:
+    """No-redirect URL opener that automatically bypasses proxies for loopback/private IPs."""
+
+    def __init__(self) -> None:
+        self._direct = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirectHandler()
+        )
+        self._proxied = urllib.request.build_opener(_NoRedirectHandler())
+
+    def open(self, fullurl: Any, data: Any = None, timeout: float | None = None) -> Any:
+        raw_url = fullurl.full_url if hasattr(fullurl, "full_url") else str(fullurl)
+        opener = self._direct if _is_direct_local_or_private(raw_url) else self._proxied
+        return opener.open(fullurl, data=data, timeout=timeout)
+
+
+_NO_REDIRECT_OPENER = _SmartNoRedirectOpener()
 
 
 def _nodes_file_path() -> Path:
@@ -146,6 +173,8 @@ class RemoteNodeRegistry:
         self._lock = threading.RLock()
         self._terminals_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._health_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._flavor_cache: dict[str, str] = {}
+        self._xsrf_cache: dict[str, str] = {}
         self._telemetry_cache: tuple[float, dict[str, dict[str, Any]]] = (0.0, {})
         self._nodes_cache_path: Path | None = None
         self._nodes_cache_mtime_ns: int = -1
@@ -211,6 +240,7 @@ class RemoteNodeRegistry:
             if not any(str(t.get("name") or "") == remote_name for t in items):
                 items.append({"name": remote_name, "last_activity": last_activity})
             self._terminals_cache[node_id] = (time.monotonic(), items)
+            self._telemetry_cache = (0.0, {})
 
     def remove_cached_terminal(self, node_id: str, remote_name: str) -> None:
         with self._lock:
@@ -218,6 +248,15 @@ class RemoteNodeRegistry:
             if cached:
                 items = [t for t in cached[1] if str(t.get("name") or "") != remote_name]
                 self._terminals_cache[node_id] = (time.monotonic(), items)
+            self._telemetry_cache = (0.0, {})
+
+    def get_node_flavor(self, node_id: str) -> str:
+        with self._lock:
+            return self._flavor_cache.get(node_id, "unknown")
+
+    def set_node_flavor(self, node_id: str, flavor: str) -> None:
+        with self._lock:
+            self._flavor_cache[node_id] = flavor
 
     def get_node(self, node_id: str) -> dict[str, Any] | None:
         for node in self.list_nodes():
@@ -255,12 +294,47 @@ class RemoteNodeRegistry:
 
     def invalidate_cache(self, node_id: str | None = None) -> None:
         with self._lock:
+            self._telemetry_cache = (0.0, {})
             if node_id is None:
                 self._terminals_cache.clear()
                 self._health_cache.clear()
+                self._flavor_cache.clear()
             else:
                 self._terminals_cache.pop(node_id, None)
                 self._health_cache.pop(node_id, None)
+                self._flavor_cache.pop(node_id, None)
+
+    def _extract_xsrf_from_headers(self, headers: Any) -> str:
+        if headers is None:
+            return ""
+        cookies = headers.get_all("Set-Cookie") if hasattr(headers, "get_all") else []
+        for raw_cookie in cookies or []:
+            part = str(raw_cookie).split(";", 1)[0].strip()
+            if part.startswith("_xsrf="):
+                return part[len("_xsrf=") :].strip().strip('"')
+        return ""
+
+    def _get_xsrf_token(self, base: str, *, force_refresh: bool = False, timeout: float = 4.0) -> str:
+        if not force_refresh:
+            with self._lock:
+                cached = self._xsrf_cache.get(base)
+                if cached:
+                    return cached
+        for probe_path in ("/", "/login", "/tree"):
+            req = urllib.request.Request(f"{base}{probe_path}", headers={"Accept": "text/html, */*"}, method="GET")
+            xsrf = ""
+            try:
+                with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+                    xsrf = self._extract_xsrf_from_headers(resp.headers)
+            except urllib.error.HTTPError as err:
+                xsrf = self._extract_xsrf_from_headers(err.headers)
+            except Exception:
+                continue
+            if xsrf:
+                with self._lock:
+                    self._xsrf_cache[base] = xsrf
+                return xsrf
+        return ""
 
     def request_json(
         self,
@@ -272,20 +346,39 @@ class RemoteNodeRegistry:
     ) -> Any:
         base = node["url"].rstrip("/")
         url = f"{base}{api_path}"
-        headers = {"Accept": "application/json"}
-        token = node.get("token") or ""
-        if token:
-            headers["Authorization"] = f"token {token}"
+        token = str(node.get("token") or "").strip()
+        is_mutating = method.upper() in ("POST", "PUT", "PATCH", "DELETE")
         body: bytes | None = None
         if payload is not None:
-            headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(url, data=body, headers=headers, method=method)
-        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            if not raw:
-                return {}
-            return json.loads(raw)
+
+        def _send(xsrf: str = "") -> Any:
+            headers = {"Accept": "application/json"}
+            if token:
+                headers["Authorization"] = f"token {token}"
+            elif xsrf:
+                headers["Cookie"] = f"_xsrf={xsrf}"
+                headers["X-XSRFToken"] = xsrf
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            req = urllib.request.Request(url, data=body, headers=headers, method=method)
+            with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                if not raw:
+                    return {}
+                return json.loads(raw)
+
+        if not token and is_mutating:
+            xsrf = self._get_xsrf_token(base, timeout=min(timeout, 4.0))
+            try:
+                return _send(xsrf)
+            except urllib.error.HTTPError as err:
+                if err.code == 403:
+                    fresh = self._get_xsrf_token(base, force_refresh=True, timeout=min(timeout, 4.0))
+                    if fresh and fresh != xsrf:
+                        return _send(fresh)
+                raise
+        return _send()
 
     def build_ws_request(
         self, node: dict[str, Any], remote_name: str, use_rust_pty: bool = True
@@ -314,14 +407,19 @@ class RemoteNodeRegistry:
             latency_ms = int((time.monotonic() - started) * 1000)
             term_list = terms if isinstance(terms, list) else []
             stats: dict[str, Any] | None = None
+            flavor = "vanilla"
             try:
                 st = self.request_json(node, "GET", "/lab/api/system-stats", timeout=2.0)
-                if isinstance(st, dict):
+                if isinstance(st, dict) and (
+                    "cpuPercent" in st or "memTotalGb" in st or "hostname" in st or "platform" in st
+                ):
                     stats = st
+                    flavor = "orbitterm"
             except Exception:
                 stats = None
             result = {
                 "online": True,
+                "flavor": flavor,
                 "latencyMs": latency_ms,
                 "terminalCount": len(term_list),
                 "stats": stats,
@@ -330,6 +428,7 @@ class RemoteNodeRegistry:
             with self._lock:
                 self._terminals_cache[node["id"]] = (time.monotonic(), term_list)
                 self._health_cache[node["id"]] = (time.monotonic(), result)
+                self._flavor_cache[node["id"]] = flavor
             return result
         except urllib.error.HTTPError as err:
             result = {
@@ -439,23 +538,55 @@ class RemoteNodeRegistry:
         merged: dict[str, dict[str, Any]] = {}
         for node in nodes:
             nid = node["id"]
-            try:
-                data = self.request_json(
-                    node, "GET", "/lab/api/terminal-status?includeRemote=0", timeout=2.5
-                )
-                terminals = data.get("terminals") if isinstance(data, dict) else None
-                if not isinstance(terminals, dict):
+            if self.get_node_flavor(nid) != "vanilla":
+                try:
+                    data = self.request_json(
+                        node, "GET", "/lab/api/terminal-status?includeRemote=0", timeout=2.5
+                    )
+                    terminals = data.get("terminals") if isinstance(data, dict) else None
+                    if isinstance(terminals, dict):
+                        self.set_node_flavor(nid, "orbitterm")
+                        for rname, info in terminals.items():
+                            if not isinstance(info, dict) or parse_remote_terminal_name(rname):
+                                continue
+                            cname = make_remote_terminal_name(nid, rname)
+                            copied = dict(info)
+                            copied["name"] = cname
+                            copied["nodeId"] = nid
+                            copied["nodeName"] = node["name"]
+                            copied["remoteName"] = rname
+                            copied["flavor"] = "orbitterm"
+                            merged[cname] = copied
+                        continue
+                except urllib.error.HTTPError as err:
+                    if err.code in (404, 405, 501):
+                        self.set_node_flavor(nid, "vanilla")
+                    else:
+                        continue
+                except Exception:
                     continue
-                for rname, info in terminals.items():
-                    if not isinstance(info, dict) or parse_remote_terminal_name(rname):
+
+            # Vanilla Jupyter fallback: synthesize clean telemetry from standard GET /api/terminals
+            try:
+                raw_terms = self.request_json(node, "GET", "/api/terminals", timeout=2.5)
+                term_list = raw_terms if isinstance(raw_terms, list) else []
+                with self._lock:
+                    self._terminals_cache[nid] = (time.monotonic(), term_list)
+                for item in term_list:
+                    rname = str((item or {}).get("name") or "").strip()
+                    if not rname or parse_remote_terminal_name(rname):
                         continue
                     cname = make_remote_terminal_name(nid, rname)
-                    copied = dict(info)
-                    copied["name"] = cname
-                    copied["nodeId"] = nid
-                    copied["nodeName"] = node["name"]
-                    copied["remoteName"] = rname
-                    merged[cname] = copied
+                    merged[cname] = {
+                        "name": cname,
+                        "nodeId": nid,
+                        "nodeName": node["name"],
+                        "remoteName": rname,
+                        "flavor": "vanilla",
+                        "lastActivity": (item or {}).get("last_activity") or utcnow().isoformat(),
+                        "hasActiveChild": False,
+                        "git": {"isRepo": False},
+                    }
             except Exception:
                 continue
         with self._lock:
@@ -1035,6 +1166,19 @@ class RemoteExecHandler(APIHandler):
             self.set_status(404)
             self.finish(json.dumps({"ok": False, "error": f"Remote node not found: {node_id}"}))
             return
+        from .jupyter_control import _is_http_404_or_405, exec_on_vanilla_jupyter
+
+        if registry.get_node_flavor(node_id) == "vanilla":
+            try:
+                res = await exec_on_vanilla_jupyter(
+                    self.settings, node, command, cwd=cwd, timeout=timeout
+                )
+                res["nodeName"] = node["name"]
+                self.finish(json.dumps(res))
+            except Exception as err:
+                self.set_status(502)
+                self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
+            return
         try:
             res = await asyncio.to_thread(
                 registry.request_json,
@@ -1049,6 +1193,19 @@ class RemoteExecHandler(APIHandler):
                 res["nodeName"] = node["name"]
             self.finish(json.dumps(res))
         except Exception as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                try:
+                    res = await exec_on_vanilla_jupyter(
+                        self.settings, node, command, cwd=cwd, timeout=timeout
+                    )
+                    res["nodeName"] = node["name"]
+                    self.finish(json.dumps(res))
+                    return
+                except Exception as v_err:
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "node": node_id, "error": str(v_err)}))
+                    return
             self.set_status(502)
             self.finish(json.dumps({"ok": False, "node": node_id, "error": str(err)}))
 
@@ -1116,6 +1273,20 @@ class TerminalSendHandler(APIHandler):
                 self.set_status(404)
                 self.finish(json.dumps({"ok": False, "error": f"Remote node not found: {node_id}"}))
                 return
+            from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+            payload_str = f"{text}\r" if (press_enter and not text.endswith(("\r", "\n"))) else text
+            if registry.get_node_flavor(node_id) == "vanilla":
+                try:
+                    res = await get_vanilla_terminal_pool(self.settings).send_input(
+                        node, remote_name, payload_str
+                    )
+                    res["terminal"] = resolved_name
+                    self.finish(json.dumps(res))
+                except Exception as err:
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+                return
             try:
                 res = await asyncio.to_thread(
                     registry.request_json,
@@ -1127,6 +1298,19 @@ class TerminalSendHandler(APIHandler):
                 )
                 self.finish(json.dumps(res))
             except Exception as err:
+                if _is_http_404_or_405(err):
+                    registry.set_node_flavor(node_id, "vanilla")
+                    try:
+                        res = await get_vanilla_terminal_pool(self.settings).send_input(
+                            node, remote_name, payload_str
+                        )
+                        res["terminal"] = resolved_name
+                        self.finish(json.dumps(res))
+                        return
+                    except Exception as v_err:
+                        self.set_status(502)
+                        self.finish(json.dumps({"ok": False, "error": str(v_err)}))
+                        return
                 msg = str(err)
                 if "409" in msg or "Foreground Guard" in msg:
                     self.set_status(409)

@@ -79,6 +79,9 @@ class RustPtyHandle:
         self.clients: list[Any] = []
 
 
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class RustPtyDaemon:
     """Manages the `jupyterlab-pty-rs` daemon and its loopback HTTP/WS API.
 
@@ -288,7 +291,8 @@ class RustPtyDaemon:
         if data is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        # Always bypass system HTTP_PROXY for 127.0.0.1 daemon calls (prevents 503 on corporate K8S).
+        with _LOOPBACK_OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read()
             if not raw:
                 return None

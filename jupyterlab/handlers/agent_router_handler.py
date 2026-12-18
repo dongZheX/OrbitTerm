@@ -786,6 +786,8 @@ async def discover_routes(
             for token_tag in ("h100", "h200", "a100", "a800", "l40", "4090", "3090", "v100"):
                 if token_tag in gpu_name:
                     inferred_tags.append(token_tag)
+        if info.get("flavor") == "vanilla":
+            inferred_tags.append("vanilla-jupyter")
         if role_meta.get("role"):
             inferred_tags.append(str(role_meta["role"]).lower())
         merged_tags = _normalize_tags([*inferred_tags, *(reg.get("tags") or [])])
@@ -918,15 +920,29 @@ async def _read_output_local_or_node(
             node = registry.get_node(node_id)
             if node is None:
                 raise RouterError(404, f"Remote node not found: {node_id}")
-            res = await asyncio.to_thread(
-                registry.request_json,
-                node,
-                "GET",
-                f"/lab/api/terminal-history/{urllib.parse.quote(remote_name, safe='')}?plain=1&maxChars={max_chars}",
-                None,
-                8.0,
-            )
-            raw = str((res or {}).get("content") or "")
+            from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+            if registry.get_node_flavor(node_id) == "vanilla":
+                return await get_vanilla_terminal_pool(settings).read_plain(
+                    node, remote_name, lines=lines, max_chars=max_chars
+                )
+            try:
+                res = await asyncio.to_thread(
+                    registry.request_json,
+                    node,
+                    "GET",
+                    f"/lab/api/terminal-history/{urllib.parse.quote(remote_name, safe='')}?plain=1&maxChars={max_chars}",
+                    None,
+                    8.0,
+                )
+                raw = str((res or {}).get("content") or "")
+            except Exception as err:
+                if _is_http_404_or_405(err):
+                    registry.set_node_flavor(node_id, "vanilla")
+                    return await get_vanilla_terminal_pool(settings).read_plain(
+                        node, remote_name, lines=lines, max_chars=max_chars
+                    )
+                raise
     else:
         raw = await asyncio.to_thread(_read_local_terminal_plain, settings, terminal, max_chars)
     tail = [ln.rstrip() for ln in raw.splitlines() if ln.strip()][-lines:]
@@ -958,6 +974,11 @@ async def _send_raw_local_or_node(
         node = registry.get_node(node_id)
         if node is None:
             raise RouterError(404, f"Remote node not found: {node_id}")
+        from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+        payload_str = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
+        if registry.get_node_flavor(node_id) == "vanilla":
+            return await get_vanilla_terminal_pool(settings).send_input(node, remote_name, payload_str)
         try:
             res = await asyncio.to_thread(
                 registry.request_json,
@@ -969,6 +990,9 @@ async def _send_raw_local_or_node(
             )
             return res if isinstance(res, dict) else {"ok": True}
         except urllib.error.HTTPError as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                return await get_vanilla_terminal_pool(settings).send_input(node, remote_name, payload_str)
             raw = err.read().decode("utf-8", errors="replace")
             raise RouterError(err.code, raw or f"HTTP {err.code}") from err
 
@@ -1086,15 +1110,53 @@ async def _inspect_local_or_node(
         node = registry.get_node(node_id)
         if node is None:
             raise RouterError(404, f"Remote node not found: {node_id}")
-        res = await asyncio.to_thread(
-            registry.request_json,
-            node,
-            "GET",
-            f"/lab/api/terminal-context/{urllib.parse.quote(remote_name, safe='')}?turns={turns}&lines={lines}",
-            None,
-            10.0,
-        )
-        return res if isinstance(res, dict) else {"ok": True, "result": res}
+        from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+        if registry.get_node_flavor(node_id) == "vanilla":
+            _raw, tail = await get_vanilla_terminal_pool(settings).read_plain(
+                node, remote_name, lines=lines
+            )
+            return {
+                "ok": True,
+                "readOnly": True,
+                "flavor": "vanilla",
+                "terminal": terminal,
+                "remoteName": remote_name,
+                "nodeId": node_id,
+                "nodeName": node["name"],
+                "screenTail": tail,
+                "agentKind": None,
+                "git": {"isRepo": False},
+            }
+        try:
+            res = await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "GET",
+                f"/lab/api/terminal-context/{urllib.parse.quote(remote_name, safe='')}?turns={turns}&lines={lines}",
+                None,
+                10.0,
+            )
+            return res if isinstance(res, dict) else {"ok": True, "result": res}
+        except Exception as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                _raw, tail = await get_vanilla_terminal_pool(settings).read_plain(
+                    node, remote_name, lines=lines
+                )
+                return {
+                    "ok": True,
+                    "readOnly": True,
+                    "flavor": "vanilla",
+                    "terminal": terminal,
+                    "remoteName": remote_name,
+                    "nodeId": node_id,
+                    "nodeName": node["name"],
+                    "screenTail": tail,
+                    "agentKind": None,
+                    "git": {"isRepo": False},
+                }
+            raise
     return await asyncio.to_thread(
         collect_local_terminal_context, settings, terminal, max_turns=turns, max_lines=lines
     )
@@ -1136,29 +1198,50 @@ async def _spawn_sibling_for_route(
             node = registry.get_node(node_id)
             if node is None:
                 raise RouterError(404, f"Remote node not found: {node_id}")
-            created = await asyncio.to_thread(
-                registry.request_json,
-                node,
-                "POST",
-                "/api/terminals",
-                {"cwd": cwd} if cwd else {},
-                10.0,
-            )
+            from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+            try:
+                created = await asyncio.to_thread(
+                    registry.request_json,
+                    node,
+                    "POST",
+                    "/api/terminals",
+                    {"cwd": cwd} if cwd else {},
+                    10.0,
+                )
+            except Exception:
+                created = await asyncio.to_thread(
+                    registry.request_json, node, "POST", "/api/terminals", None, 10.0
+                )
             rname = str(created.get("name") or "")
             if not rname:
                 raise RouterError(502, "Remote node returned empty terminal name")
             registry.add_cached_terminal(node_id, rname, created.get("last_activity") or utcnow().isoformat())
             new_term = make_remote_terminal_name(node_id, rname)
-            if command:
+            if registry.get_node_flavor(node_id) == "vanilla":
+                pool = get_vanilla_terminal_pool(settings)
+                await pool.attach(node, rname, initial_wait=0.35)
+                if command:
+                    payload_str = f"{command}\r" if (enter and not command.endswith(("\r", "\n"))) else command
+                    await pool.send_input(node, rname, payload_str)
+            elif command:
                 await asyncio.sleep(0.25)
-                await asyncio.to_thread(
-                    registry.request_json,
-                    node,
-                    "POST",
-                    f"/lab/api/terminal-send/{urllib.parse.quote(rname, safe='')}",
-                    {"text": command, "enter": enter, "targetMode": "shell"},
-                    6.0,
-                )
+                try:
+                    await asyncio.to_thread(
+                        registry.request_json,
+                        node,
+                        "POST",
+                        f"/lab/api/terminal-send/{urllib.parse.quote(rname, safe='')}",
+                        {"text": command, "enter": enter, "targetMode": "shell"},
+                        6.0,
+                    )
+                except Exception as err:
+                    if _is_http_404_or_405(err):
+                        registry.set_node_flavor(node_id, "vanilla")
+                        payload_str = f"{command}\r" if (enter and not command.endswith(("\r", "\n"))) else command
+                        await get_vanilla_terminal_pool(settings).send_input(node, rname, payload_str)
+                    else:
+                        raise
     else:
         term_manager = settings.get("terminal_manager")
         if term_manager is None:
@@ -1235,14 +1318,30 @@ async def _exec_on_route_host(
     node = registry.get_node(node_id)
     if node is None:
         raise RouterError(404, f"Remote node not found: {node_id}")
-    res = await asyncio.to_thread(
-        registry.request_json,
-        node,
-        "POST",
-        "/lab/api/exec",
-        {"command": command, "cwd": eff_cwd, "timeout": timeout},
-        timeout + 5.0,
-    )
+    from .jupyter_control import _is_http_404_or_405, exec_on_vanilla_jupyter
+
+    if registry.get_node_flavor(node_id) == "vanilla":
+        res = await exec_on_vanilla_jupyter(settings, node, command, cwd=eff_cwd, timeout=timeout)
+        res["nodeId"] = node_id
+        res["cwd"] = eff_cwd
+        return res
+    try:
+        res = await asyncio.to_thread(
+            registry.request_json,
+            node,
+            "POST",
+            "/lab/api/exec",
+            {"command": command, "cwd": eff_cwd, "timeout": timeout},
+            timeout + 5.0,
+        )
+    except Exception as err:
+        if _is_http_404_or_405(err):
+            registry.set_node_flavor(node_id, "vanilla")
+            res = await exec_on_vanilla_jupyter(settings, node, command, cwd=eff_cwd, timeout=timeout)
+            res["nodeId"] = node_id
+            res["cwd"] = eff_cwd
+            return res
+        raise
     if isinstance(res, dict):
         res["nodeId"] = node_id
         res["cwd"] = eff_cwd

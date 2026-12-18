@@ -186,7 +186,11 @@ start_agent python3 "$AGENT_FILE" "${ARGS[@]}"
 
 
 def _detect_lan_ip() -> str | None:
-    """Return this host's preferred outbound LAN IPv4 address without sending packets."""
+    """Return this host's preferred outbound LAN/K8S IPv4 address without sending packets."""
+    for env_key in ("POD_IP", "MY_POD_IP", "HOST_IP"):
+        cand = os.environ.get(env_key, "").strip()
+        if cand and not cand.startswith("127.") and ":" not in cand:
+            return cand
     for target in (("10.255.255.255", 1), ("8.8.8.8", 80), ("1.1.1.1", 80)):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
@@ -1047,6 +1051,33 @@ class TerminalContextHandler(APIHandler):
                 self.set_status(404)
                 self.finish(json.dumps({"ok": False, "error": f"Remote node not found: {node_id}"}))
                 return
+            from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+            if registry.get_node_flavor(node_id) == "vanilla":
+                try:
+                    _raw, tail = await get_vanilla_terminal_pool(self.settings).read_plain(
+                        node, remote_name, lines=max_lines
+                    )
+                    self.finish(
+                        json.dumps(
+                            {
+                                "ok": True,
+                                "readOnly": True,
+                                "flavor": "vanilla",
+                                "terminal": resolved_name,
+                                "remoteName": remote_name,
+                                "nodeId": node_id,
+                                "nodeName": node["name"],
+                                "screenTail": tail,
+                                "agentKind": None,
+                                "git": {"isRepo": False},
+                            }
+                        )
+                    )
+                except Exception as err:
+                    self.set_status(502)
+                    self.finish(json.dumps({"ok": False, "error": str(err)}))
+                return
             try:
                 res = await asyncio.to_thread(
                     registry.request_json,
@@ -1063,6 +1094,33 @@ class TerminalContextHandler(APIHandler):
                     res["nodeName"] = node["name"]
                 self.finish(json.dumps(res))
             except Exception as err:
+                if _is_http_404_or_405(err):
+                    registry.set_node_flavor(node_id, "vanilla")
+                    try:
+                        _raw, tail = await get_vanilla_terminal_pool(self.settings).read_plain(
+                            node, remote_name, lines=max_lines
+                        )
+                        self.finish(
+                            json.dumps(
+                                {
+                                    "ok": True,
+                                    "readOnly": True,
+                                    "flavor": "vanilla",
+                                    "terminal": resolved_name,
+                                    "remoteName": remote_name,
+                                    "nodeId": node_id,
+                                    "nodeName": node["name"],
+                                    "screenTail": tail,
+                                    "agentKind": None,
+                                    "git": {"isRepo": False},
+                                }
+                            )
+                        )
+                        return
+                    except Exception as v_err:
+                        self.set_status(502)
+                        self.finish(json.dumps({"ok": False, "error": str(v_err)}))
+                        return
                 self.set_status(502)
                 self.finish(json.dumps({"ok": False, "error": str(err)}))
             return
@@ -1160,14 +1218,21 @@ class SiblingTerminalHandler(APIHandler):
                         source_agent_kind = ctx.get("agentKind")
                 except Exception:
                     pass
-                created = await asyncio.to_thread(
-                    registry.request_json,
-                    node,
-                    "POST",
-                    "/api/terminals",
-                    {"cwd": cwd} if cwd else {},
-                    10.0,
-                )
+                from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+                try:
+                    created = await asyncio.to_thread(
+                        registry.request_json,
+                        node,
+                        "POST",
+                        "/api/terminals",
+                        {"cwd": cwd} if cwd else {},
+                        10.0,
+                    )
+                except Exception:
+                    created = await asyncio.to_thread(
+                        registry.request_json, node, "POST", "/api/terminals", None, 10.0
+                    )
                 rname = str(created.get("name") or "")
                 if not rname:
                     self.set_status(502)
@@ -1175,16 +1240,30 @@ class SiblingTerminalHandler(APIHandler):
                     return
                 registry.add_cached_terminal(node_id, rname, created.get("last_activity") or utcnow().isoformat())
                 new_term = make_remote_terminal_name(node_id, rname)
-                if command:
+                if registry.get_node_flavor(node_id) == "vanilla":
+                    pool = get_vanilla_terminal_pool(self.settings)
+                    await pool.attach(node, rname, initial_wait=0.35)
+                    if command:
+                        payload_str = f"{command}\r" if (press_enter and not command.endswith(("\r", "\n"))) else command
+                        await pool.send_input(node, rname, payload_str)
+                elif command:
                     await asyncio.sleep(0.25)
-                    await asyncio.to_thread(
-                        registry.request_json,
-                        node,
-                        "POST",
-                        f"/lab/api/terminal-send/{urllib.parse.quote(remote_name := rname, safe='')}",
-                        {"text": command, "enter": press_enter, "targetMode": "shell"},
-                        6.0,
-                    )
+                    try:
+                        await asyncio.to_thread(
+                            registry.request_json,
+                            node,
+                            "POST",
+                            f"/lab/api/terminal-send/{urllib.parse.quote(rname, safe='')}",
+                            {"text": command, "enter": press_enter, "targetMode": "shell"},
+                            6.0,
+                        )
+                    except Exception as err:
+                        if _is_http_404_or_405(err):
+                            registry.set_node_flavor(node_id, "vanilla")
+                            payload_str = f"{command}\r" if (press_enter and not command.endswith(("\r", "\n"))) else command
+                            await get_vanilla_terminal_pool(self.settings).send_input(node, rname, payload_str)
+                        else:
+                            raise
         else:
             try:
                 ctx = await asyncio.to_thread(

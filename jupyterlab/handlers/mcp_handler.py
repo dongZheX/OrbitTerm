@@ -29,6 +29,18 @@ from .agent_router_handler import (
     operate_route,
 )
 from .agent_workspace_handler import _collect_terminals_snapshot, _get_store
+from .jupyter_control import (
+    _is_http_404_or_405,
+    close_terminal_any,
+    connect_jupyter_server,
+    create_terminal_any,
+    disconnect_jupyter_server,
+    exec_on_vanilla_jupyter,
+    get_vanilla_terminal_pool,
+    jupyter_contents_op,
+    jupyter_kernel_op,
+    send_keys_any,
+)
 from .node_ws_tunnel import get_node_ws_manager
 from .remote_nodes_handler import (
     _exec_local_command,
@@ -48,16 +60,19 @@ mcp_endpoint_path = r"/lab/api/mcp"
 _MCP_PROTOCOL_VERSION = "2025-03-26"
 _MCP_SERVER_INFO = {"name": "orbitterm", "version": "0.7.0"}
 _MCP_INSTRUCTIONS = (
-    "OrbitTerm Multi-Host Terminal Mesh & OrbitSwitch Agent Router (`orbitterm-router/1.0`). Rules: "
-    "(1) Start with `orbitterm_router_discover` (pass `ready=true`) to discover ALL ready Agents and "
-    "shells across local terminals, connected worker nodes, federated peer Hubs, and STAP links. "
-    "(2) Use `orbitterm_router_operate` as the single protocol switch to operate any route by explicit "
-    "`target` (`agent://...`, `@alias`, terminal name) OR dynamic `selector` (`{ready: true, kind, tag}`): "
-    "`inspect` (or `orbitterm_read_context`, read-only, zero PTY writes), `exec_sibling` (or "
-    "`orbitterm_run_in_sibling`, clean shell on same host & CWD without disturbing the Agent), "
-    "`ask` (message a ready interactive Agent with optional `wait_idle`), `send` (guarded shell write), "
-    "`keys`/`approve`/`interrupt`, and `claim`/`release` lease locking. "
-    "(3) Use `orbitterm_bus_kv` and `orbitterm_bus_message` for structured out-of-band state & events."
+    "OrbitTerm Universal Jupyter Control Plane & OrbitSwitch Agent Router (`orbitterm-router/1.0`). Rules: "
+    "(1) To take full control of ANY external Jupyter / JupyterLab server (OrbitTerm OR unmodified stock Jupyter), "
+    "call `orbitterm_connect_jupyter` with its URL + token (pasted `/lab?token=...` URLs work directly). "
+    "(2) Full terminal control on `local` or any connected Jupyter: `orbitterm_create_terminal` (spawn new PTY & "
+    "optionally run an initial command), `orbitterm_send_shell` / `orbitterm_terminal_keys` (send commands/control keys), "
+    "`orbitterm_read_output` / `orbitterm_exec`, and `orbitterm_close_terminal`. "
+    "(3) Full filesystem, `.ipynb` Notebook, and Kernel control on `local` or any connected Jupyter: "
+    "`orbitterm_jupyter_files` (list/read/write/mkdir/rename/delete/notebook_edit) and `orbitterm_jupyter_kernel` "
+    "(list/start/exec/interrupt/restart/shutdown). "
+    "(4) For multi-Agent orchestration, start with `orbitterm_router_discover` (`ready=true`) and operate routes "
+    "via `orbitterm_router_operate`: `inspect` (or `orbitterm_read_context`, read-only, zero PTY writes), "
+    "`exec_sibling` (or `orbitterm_run_in_sibling`, clean shell on same host & CWD), `ask`, `send`, `keys`, "
+    "`approve`, `interrupt`, `claim`, `release`. Use `orbitterm_bus_kv` & `orbitterm_bus_message` for out-of-band sync."
 )
 
 _MCP_TOOLS: list[dict[str, Any]] = [
@@ -510,6 +525,290 @@ _MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "orbitterm_connect_jupyter",
+        "description": (
+            "Connect ANY Jupyter or JupyterLab server — whether OrbitTerm OR unmodified stock vanilla Jupyter — "
+            "by URL + token (pasted `/lab?token=...` or `/tree?token=...` URLs work directly). Auto-detects "
+            "server flavor (`orbitterm` vs `vanilla`), probes terminals/kernels/kernelspecs, and unlocks full "
+            "control (create/operate/close terminals, files/notebooks, kernels). Use action='disconnect' to remove."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["connect", "disconnect"],
+                    "default": "connect",
+                },
+                "url": {
+                    "type": "string",
+                    "description": "Jupyter server URL (e.g. 'http://10.0.0.5:8888/lab?token=abc' or 'http://host:8888').",
+                },
+                "token": {
+                    "type": "string",
+                    "description": "Optional auth token (auto-extracted from url query if omitted).",
+                },
+                "node_id": {
+                    "type": "string",
+                    "description": "Optional short node ID (e.g. 'gpu01', 'prod_nb'; defaults to host_port).",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Optional display label for this Jupyter server.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_create_terminal",
+        "description": (
+            "Create a brand-new live Terminal PTY on `local` OR ANY connected Jupyter server (OrbitTerm, "
+            "Reverse WS worker, or unmodified stock vanilla Jupyter). Optionally set `cwd`, bind a semantic "
+            "`alias`, run an initial `command`, and wait `wait_seconds` to return clean screen output."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "node": {
+                    "type": "string",
+                    "description": "Target nodeId or 'local' (default 'local').",
+                    "default": "local",
+                },
+                "cwd": {
+                    "type": "string",
+                    "description": "Optional initial working directory.",
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Optional requested terminal name.",
+                },
+                "alias": {
+                    "type": "string",
+                    "description": "Optional semantic alias (e.g. '@gpu01/train').",
+                },
+                "command": {
+                    "type": "string",
+                    "description": "Optional initial command to run right after spawning the terminal.",
+                },
+                "enter": {
+                    "type": "boolean",
+                    "description": "Press Enter after initial command (default true).",
+                    "default": True,
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "Optional seconds (0..30) to wait and return clean output tail.",
+                    "default": 0,
+                },
+                "lines": {
+                    "type": "integer",
+                    "description": "Max tail lines to return when wait_seconds > 0 (default 60).",
+                    "default": 60,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_close_terminal",
+        "description": (
+            "Terminate and close a live terminal on `local` or any connected Jupyter node "
+            "(OrbitTerm, Reverse WS worker, or vanilla Jupyter)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "terminal": {
+                    "type": "string",
+                    "description": "Terminal name, `agent://node/term`, or `@alias`.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Optional nodeId if `terminal` is the short remote terminal name.",
+                },
+            },
+            "required": ["terminal"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_terminal_keys",
+        "description": (
+            "Send raw text and/or named control keys (`ctrl+c`, `ctrl+d`, `ctrl+z`, `ctrl+l`, `esc`, "
+            "`tab`, `shift+tab`, `up`, `down`, `left`, `right`, `enter`, `backspace`, `space`, `home`, "
+            "`end`, `pgup`, `pgdn`) to ANY local, OrbitTerm, WS worker, or vanilla Jupyter terminal."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "terminal": {
+                    "type": "string",
+                    "description": "Target terminal name, `agent://node/term`, or `@alias`.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Optional nodeId if `terminal` is a short remote name.",
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Ordered list of named keys (e.g. ['ctrl+c'], ['down', 'enter']).",
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Optional raw text to type before keys.",
+                },
+                "enter": {
+                    "type": "boolean",
+                    "description": "Append Enter (\\r) at the end (default false).",
+                    "default": False,
+                },
+                "delay_ms": {
+                    "type": "integer",
+                    "description": "Delay between sequential keys in milliseconds (default 40).",
+                    "default": 40,
+                },
+                "wait_seconds": {
+                    "type": "number",
+                    "description": "Optional seconds (0..30) to wait and return updated clean screen tail.",
+                    "default": 0,
+                },
+                "lines": {
+                    "type": "integer",
+                    "description": "Tail lines to return when wait_seconds > 0 (default 60).",
+                    "default": 60,
+                },
+            },
+            "required": ["terminal"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_jupyter_files",
+        "description": (
+            "Full filesystem & `.ipynb` Notebook control on `local` or ANY connected Jupyter server "
+            "(OrbitTerm or vanilla stock Jupyter) via standard `/api/contents`: list directories, read/write "
+            "text files or notebooks, mkdir, rename/move, delete, and atomic `.ipynb` cell editing (`notebook_edit`)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "read", "write", "mkdir", "rename", "delete", "notebook_edit"],
+                    "description": "Filesystem or notebook operation.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Target nodeId or 'local' (default 'local').",
+                    "default": "local",
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Relative path inside Jupyter root_dir ('' for root directory).",
+                    "default": "",
+                },
+                "new_path": {
+                    "type": "string",
+                    "description": "Destination path for `rename`.",
+                },
+                "content": {
+                    "description": "File text content (string) or full notebook JSON object for `write`.",
+                },
+                "file_type": {
+                    "type": "string",
+                    "enum": ["file", "notebook"],
+                    "description": "Optional override for `write` (auto-detected for `.ipynb`).",
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["text", "base64", "json"],
+                    "description": "Optional content format for `write` (default 'text').",
+                },
+                "create_dirs": {
+                    "type": "boolean",
+                    "description": "Auto-create parent directories for `write`/`mkdir` (default true).",
+                    "default": True,
+                },
+                "cells": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "cell_type": {"type": "string", "enum": ["code", "markdown", "raw"]},
+                            "source": {"type": "string"},
+                        },
+                    },
+                    "description": "Shorthand list of cells to create a new `.ipynb` notebook with `write`.",
+                },
+                "edit_op": {
+                    "type": "string",
+                    "enum": ["list_cells", "append_cell", "insert_cell", "replace_cell", "delete_cell", "clear_outputs"],
+                    "description": "Cell mutation operation for `notebook_edit`.",
+                },
+                "cell_index": {
+                    "type": "integer",
+                    "description": "0-based cell index for `insert_cell`, `replace_cell`, or `delete_cell`.",
+                },
+                "cell_type": {
+                    "type": "string",
+                    "enum": ["code", "markdown", "raw"],
+                    "default": "code",
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Cell source code/markdown for `notebook_edit`.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_jupyter_kernel",
+        "description": (
+            "Full Jupyter Kernel lifecycle & code execution on `local` or ANY connected Jupyter server "
+            "(OrbitTerm or vanilla stock Jupyter): list kernels & kernelspecs, start a kernel, execute "
+            "Python/R/Julia code (auto-starts a kernel if kernel_id omitted) and return stdout/stderr/results/tracebacks, "
+            "interrupt, restart, or shutdown."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "start", "exec", "interrupt", "restart", "shutdown"],
+                    "description": "Kernel operation.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Target nodeId or 'local' (default 'local').",
+                    "default": "local",
+                },
+                "kernel_id": {
+                    "type": "string",
+                    "description": "Target kernel ID (optional for `exec`: reuses first running kernel or auto-starts one).",
+                },
+                "kernel_name": {
+                    "type": "string",
+                    "description": "Kernelspec name (e.g. 'python3') for `start` or `exec`.",
+                },
+                "code": {
+                    "type": "string",
+                    "description": "Source code to execute for `exec`.",
+                },
+                "timeout": {
+                    "type": "number",
+                    "description": "Execution timeout in seconds (1..300, default 60).",
+                    "default": 60,
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -547,14 +846,50 @@ async def _fetch_context_any(
         node = registry.get_node(node_id)
         if node is None:
             raise FileNotFoundError(f"Remote node not found: {node_id}")
-        res = await asyncio.to_thread(
-            registry.request_json,
-            node,
-            "GET",
-            f"/lab/api/terminal-context/{urllib.parse.quote(remote_name, safe='')}?turns={turns}&lines={lines}",
-            None,
-            10.0,
-        )
+        if registry.get_node_flavor(node_id) == "vanilla":
+            _raw, tail = await get_vanilla_terminal_pool(settings).read_plain(
+                node, remote_name, lines=lines
+            )
+            return {
+                "ok": True,
+                "readOnly": True,
+                "flavor": "vanilla",
+                "terminal": resolved,
+                "remoteName": remote_name,
+                "nodeId": node_id,
+                "nodeName": node["name"],
+                "screenTail": tail,
+                "agentKind": None,
+                "git": {"isRepo": False},
+            }
+        try:
+            res = await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "GET",
+                f"/lab/api/terminal-context/{urllib.parse.quote(remote_name, safe='')}?turns={turns}&lines={lines}",
+                None,
+                10.0,
+            )
+        except Exception as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                _raw, tail = await get_vanilla_terminal_pool(settings).read_plain(
+                    node, remote_name, lines=lines
+                )
+                return {
+                    "ok": True,
+                    "readOnly": True,
+                    "flavor": "vanilla",
+                    "terminal": resolved,
+                    "remoteName": remote_name,
+                    "nodeId": node_id,
+                    "nodeName": node["name"],
+                    "screenTail": tail,
+                    "agentKind": None,
+                    "git": {"isRepo": False},
+                }
+            raise
         if isinstance(res, dict):
             res["terminal"] = resolved
             res["remoteName"] = remote_name
@@ -594,14 +929,27 @@ async def _send_guarded_any(
         node = registry.get_node(node_id)
         if node is None:
             raise FileNotFoundError(f"Remote node not found: {node_id}")
-        return await asyncio.to_thread(
-            registry.request_json,
-            node,
-            "POST",
-            f"/lab/api/terminal-send/{urllib.parse.quote(remote_name, safe='')}",
-            {"text": text, "enter": enter, "targetMode": target_mode},
-            6.0,
-        )
+        payload_str = f"{text}\r" if (enter and not text.endswith(("\r", "\n"))) else text
+        if registry.get_node_flavor(node_id) == "vanilla":
+            res = await get_vanilla_terminal_pool(settings).send_input(node, remote_name, payload_str)
+            res["terminal"] = resolved
+            return res
+        try:
+            return await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "POST",
+                f"/lab/api/terminal-send/{urllib.parse.quote(remote_name, safe='')}",
+                {"text": text, "enter": enter, "targetMode": target_mode},
+                6.0,
+            )
+        except Exception as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                res = await get_vanilla_terminal_pool(settings).send_input(node, remote_name, payload_str)
+                res["terminal"] = resolved
+                return res
+            raise
 
     allowed, guard_err, _ = await asyncio.to_thread(
         check_local_foreground_guard, settings, resolved, target_mode
@@ -653,29 +1001,48 @@ async def _spawn_sibling_any(
             node = registry.get_node(node_id)
             if node is None:
                 raise FileNotFoundError(f"Remote node not found: {node_id}")
-            created = await asyncio.to_thread(
-                registry.request_json,
-                node,
-                "POST",
-                "/api/terminals",
-                {"cwd": cwd} if cwd else {},
-                10.0,
-            )
+            try:
+                created = await asyncio.to_thread(
+                    registry.request_json,
+                    node,
+                    "POST",
+                    "/api/terminals",
+                    {"cwd": cwd} if cwd else {},
+                    10.0,
+                )
+            except Exception:
+                created = await asyncio.to_thread(
+                    registry.request_json, node, "POST", "/api/terminals", None, 10.0
+                )
             rname = str(created.get("name") or "")
             if not rname:
                 raise RuntimeError("Remote node returned empty terminal name")
             registry.add_cached_terminal(node_id, rname, created.get("last_activity") or utcnow().isoformat())
             new_term = make_remote_terminal_name(node_id, rname)
-            if command:
+            if registry.get_node_flavor(node_id) == "vanilla":
+                pool = get_vanilla_terminal_pool(settings)
+                await pool.attach(node, rname, initial_wait=0.35)
+                if command:
+                    payload_str = f"{command}\r" if (enter and not command.endswith(("\r", "\n"))) else command
+                    await pool.send_input(node, rname, payload_str)
+            elif command:
                 await asyncio.sleep(0.25)
-                await asyncio.to_thread(
-                    registry.request_json,
-                    node,
-                    "POST",
-                    f"/lab/api/terminal-send/{urllib.parse.quote(rname, safe='')}",
-                    {"text": command, "enter": enter, "targetMode": "shell"},
-                    6.0,
-                )
+                try:
+                    await asyncio.to_thread(
+                        registry.request_json,
+                        node,
+                        "POST",
+                        f"/lab/api/terminal-send/{urllib.parse.quote(rname, safe='')}",
+                        {"text": command, "enter": enter, "targetMode": "shell"},
+                        6.0,
+                    )
+                except Exception as err:
+                    if _is_http_404_or_405(err):
+                        registry.set_node_flavor(node_id, "vanilla")
+                        payload_str = f"{command}\r" if (enter and not command.endswith(("\r", "\n"))) else command
+                        await get_vanilla_terminal_pool(settings).send_input(node, rname, payload_str)
+                    else:
+                        raise
     else:
         term_manager = settings.get("terminal_manager")
         if term_manager is None:
@@ -833,15 +1200,29 @@ async def _call_mcp_tool(
                 node = registry.get_node(node_id)
                 if node is None:
                     raise FileNotFoundError(f"Remote node not found: {node_id}")
-                res = await asyncio.to_thread(
-                    registry.request_json,
-                    node,
-                    "GET",
-                    f"/lab/api/terminal-history/{urllib.parse.quote(remote_name, safe='')}?plain=1&maxChars=65536",
-                    None,
-                    8.0,
-                )
-                raw = str((res or {}).get("content") or "")
+                if registry.get_node_flavor(node_id) == "vanilla":
+                    raw, _ = await get_vanilla_terminal_pool(settings).read_plain(
+                        node, remote_name, lines=lines, max_chars=65536
+                    )
+                else:
+                    try:
+                        res = await asyncio.to_thread(
+                            registry.request_json,
+                            node,
+                            "GET",
+                            f"/lab/api/terminal-history/{urllib.parse.quote(remote_name, safe='')}?plain=1&maxChars=65536",
+                            None,
+                            8.0,
+                        )
+                        raw = str((res or {}).get("content") or "")
+                    except Exception as err:
+                        if _is_http_404_or_405(err):
+                            registry.set_node_flavor(node_id, "vanilla")
+                            raw, _ = await get_vanilla_terminal_pool(settings).read_plain(
+                                node, remote_name, lines=lines, max_chars=65536
+                            )
+                        else:
+                            raise
         else:
             raw = await asyncio.to_thread(_read_local_terminal_plain, settings, resolved, 65536)
         tail = [ln.rstrip() for ln in raw.splitlines() if ln.strip()][-lines:]
@@ -900,14 +1281,22 @@ async def _call_mcp_tool(
         node = registry.get_node(node_id)
         if node is None:
             raise FileNotFoundError(f"Remote node not found: {node_id}")
-        res = await asyncio.to_thread(
-            registry.request_json,
-            node,
-            "POST",
-            "/lab/api/exec",
-            {"command": cmd, "cwd": cwd, "timeout": timeout},
-            timeout + 5.0,
-        )
+        if registry.get_node_flavor(node_id) == "vanilla":
+            return await exec_on_vanilla_jupyter(settings, node, cmd, cwd=cwd, timeout=timeout)
+        try:
+            res = await asyncio.to_thread(
+                registry.request_json,
+                node,
+                "POST",
+                "/lab/api/exec",
+                {"command": cmd, "cwd": cwd, "timeout": timeout},
+                timeout + 5.0,
+            )
+        except Exception as err:
+            if _is_http_404_or_405(err):
+                registry.set_node_flavor(node_id, "vanilla")
+                return await exec_on_vanilla_jupyter(settings, node, cmd, cwd=cwd, timeout=timeout)
+            raise
         if isinstance(res, dict):
             res["node"] = node_id
         return res if isinstance(res, dict) else {"ok": True, "result": res}
@@ -1066,6 +1455,82 @@ async def _call_mcp_tool(
             ready_state=args.get("ready_state") if "ready_state" in args else None,
         )
         return {"ok": True, "registration": rec}
+
+    if name == "orbitterm_connect_jupyter":
+        action = str(args.get("action") or "connect").strip().lower()
+        if action == "disconnect":
+            return await disconnect_jupyter_server(
+                settings, str(args.get("node_id") or "")
+            )
+        return await connect_jupyter_server(
+            settings,
+            url=str(args.get("url") or ""),
+            token=str(args["token"]) if args.get("token") is not None else None,
+            node_id=str(args.get("node_id") or "").strip() or None,
+            name=str(args.get("name") or "").strip() or None,
+        )
+
+    if name == "orbitterm_create_terminal":
+        return await create_terminal_any(
+            settings,
+            node=str(args.get("node") or "local"),
+            cwd=str(args.get("cwd") or "").strip() or None,
+            name=str(args.get("name") or "").strip() or None,
+            alias=str(args.get("alias") or "").strip() or None,
+            command=str(args.get("command") or "").strip() or None,
+            enter=bool(args.get("enter", True)),
+            wait_seconds=max(0.0, min(30.0, float(args.get("wait_seconds") or 0.0))),
+            lines=max(1, min(300, int(args.get("lines") or 60))),
+        )
+
+    if name == "orbitterm_close_terminal":
+        return await close_terminal_any(
+            settings,
+            str(args.get("terminal") or ""),
+            node=str(args.get("node") or "").strip() or None,
+        )
+
+    if name == "orbitterm_terminal_keys":
+        return await send_keys_any(
+            settings,
+            str(args.get("terminal") or ""),
+            node=str(args.get("node") or "").strip() or None,
+            keys=args.get("keys") if isinstance(args.get("keys"), list) else None,
+            text=str(args["text"]) if args.get("text") is not None else None,
+            enter=bool(args.get("enter", False)),
+            delay_ms=int(args.get("delay_ms") or 40),
+            wait_seconds=max(0.0, min(30.0, float(args.get("wait_seconds") or 0.0))),
+            lines=max(1, min(300, int(args.get("lines") or 60))),
+        )
+
+    if name == "orbitterm_jupyter_files":
+        return await jupyter_contents_op(
+            settings,
+            action=str(args.get("action") or "list"),
+            node=str(args.get("node") or "local"),
+            path=str(args.get("path") or ""),
+            new_path=str(args.get("new_path") or "").strip() or None,
+            content=args.get("content"),
+            file_type=str(args.get("file_type") or "").strip() or None,
+            content_format=str(args.get("format") or "").strip() or None,
+            create_dirs=bool(args.get("create_dirs", True)),
+            cells=args.get("cells") if isinstance(args.get("cells"), list) else None,
+            edit_op=str(args.get("edit_op") or "").strip() or None,
+            cell_index=args.get("cell_index"),
+            cell_type=str(args.get("cell_type") or "code"),
+            source=str(args["source"]) if args.get("source") is not None else None,
+        )
+
+    if name == "orbitterm_jupyter_kernel":
+        return await jupyter_kernel_op(
+            settings,
+            action=str(args.get("action") or "list"),
+            node=str(args.get("node") or "local"),
+            kernel_id=str(args.get("kernel_id") or "").strip() or None,
+            kernel_name=str(args.get("kernel_name") or "").strip() or None,
+            code=str(args["code"]) if args.get("code") is not None else None,
+            timeout=max(1.0, min(300.0, float(args.get("timeout") or 60.0))),
+        )
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

@@ -36,6 +36,25 @@ from typing import Any
 _SHARE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 
 
+_DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open_url(req: Any, timeout: float | None = None) -> Any:
+    """Open URL bypassing system HTTP_PROXY for loopback/private LAN hosts."""
+    raw_url = req.full_url if hasattr(req, "full_url") else str(req)
+    host = (urllib.parse.urlparse(raw_url).hostname or "").strip().lower()
+    bypass = not host or host in ("localhost", "ip6-localhost") or host.endswith(".local")
+    if not bypass:
+        try:
+            ip = ipaddress.ip_address(host)
+            bypass = ip.is_loopback or ip.is_private
+        except ValueError:
+            bypass = False
+    if bypass:
+        return _DIRECT_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 class _GuestNoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Block HTTP 3xx redirects in `jlab guest` to prevent SSRF to internal metadata services."""
 
@@ -118,7 +137,7 @@ def _api_request(
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_url(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as err:
@@ -1233,21 +1252,222 @@ def _cmd_new_term(args: argparse.Namespace) -> int:
         res = _api_request("POST", "/lab/api/terminals/sibling", payload)
         print(res.get("terminal", ""))
         return 0
-    if args.node and args.node != "local":
-        payload = {}
-        if args.cwd:
-            payload["cwd"] = args.cwd
+    payload = {
+        "action": "create",
+        "node": args.node or "local",
+    }
+    if args.cwd:
+        payload["cwd"] = args.cwd
+    if getattr(args, "alias", None):
+        payload["alias"] = args.alias
+    if getattr(args, "cmd", None):
+        payload["command"] = args.cmd
+    if getattr(args, "wait", 0):
+        payload["waitSeconds"] = float(args.wait)
+    try:
         res = _api_request(
             "POST",
-            f"/lab/api/nodes/{urllib.parse.quote(args.node, safe='')}/terminals",
+            "/lab/api/jupyter/terminals",
             payload,
+            timeout=max(15.0, float(getattr(args, "wait", 0) or 0) + 15.0),
         )
-        print(res.get("name", ""))
+    except RuntimeError as err:
+        if "HTTP 404" not in str(err) and "HTTP 405" not in str(err):
+            raise
+        if args.node and args.node != "local":
+            fb_payload = {"cwd": args.cwd} if args.cwd else {}
+            fb_res = _api_request(
+                "POST",
+                f"/lab/api/nodes/{urllib.parse.quote(args.node, safe='')}/terminals",
+                fb_payload,
+            )
+            print(fb_res.get("name", ""))
+            return 0
+        fb_res = _api_request("POST", "/api/terminals", {"cwd": args.cwd} if args.cwd else {})
+        print(fb_res.get("name", ""))
         return 0
-    payload = {"cwd": args.cwd} if args.cwd else {}
-    res = _api_request("POST", "/api/terminals", payload)
-    print(res.get("name", ""))
+    if getattr(args, "json", False):
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    print(res.get("terminal", ""))
+    if res.get("output"):
+        print(res["output"])
     return 0
+
+
+def _cmd_close_term(args: argparse.Namespace) -> int:
+    res = _api_request(
+        "POST",
+        "/lab/api/jupyter/terminals",
+        {
+            "action": "close",
+            "terminal": args.term,
+            "node": args.node,
+        },
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"Closed terminal: {res.get('terminal', args.term)}")
+    return 0
+
+
+def _cmd_jupyter(args: argparse.Namespace) -> int:
+    sub = args.jupyter_action
+    as_json = bool(getattr(args, "json", False))
+
+    if sub == "connect":
+        payload: dict[str, Any] = {"action": "connect", "url": args.url}
+        if args.token is not None:
+            payload["token"] = args.token
+        if args.node_id:
+            payload["id"] = args.node_id
+        if args.name:
+            payload["name"] = args.name
+        res = _api_request("POST", "/lab/api/jupyter/connect", payload, timeout=20.0)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            st = "ONLINE" if res.get("online") else f"OFFLINE ({res.get('error')})"
+            print(
+                f"Connected '{res.get('nodeId')}' ({res.get('flavor')}) -> {res.get('url')} [{st}, {res.get('latencyMs', 0)}ms]"
+            )
+            print(
+                f"  terminals={len(res.get('terminals') or [])}  kernels={len(res.get('kernels') or [])}  "
+                f"kernelspecs={','.join(res.get('kernelspecs') or []) or '-'}"
+            )
+        return 0 if res.get("ok") else 1
+
+    if sub == "disconnect":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/connect",
+            {"action": "disconnect", "nodeId": args.node_id},
+        )
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"Disconnected Jupyter node '{args.node_id}' (deleted={res.get('deleted')})")
+        return 0
+
+    if sub == "ls":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "list", "node": args.node, "path": args.path or ""},
+        )
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            for e in res.get("entries") or []:
+                tag = "DIR " if e.get("type") == "directory" else ("NB  " if e.get("type") == "notebook" else "FILE")
+                print(f"{tag}  {e.get('path') or e.get('name')}")
+        return 0
+
+    if sub == "read":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "read", "node": args.node, "path": args.path},
+        )
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif res.get("type") == "notebook":
+            for c in res.get("cells") or []:
+                print(f"--- [{c['index']}] {c['cell_type']} ---")
+                print(c.get("source") or "")
+        else:
+            print(res.get("content") or "")
+        return 0
+
+    if sub == "write":
+        text = Path(args.from_file).read_text(encoding="utf-8") if args.from_file else (args.content or "")
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "write", "node": args.node, "path": args.path, "content": text},
+        )
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"Wrote {res.get('path')} ({res.get('type')}) on {args.node}")
+        return 0
+
+    if sub == "mkdir":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "mkdir", "node": args.node, "path": args.path},
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2) if as_json else f"Created dir {res.get('path')} on {args.node}")
+        return 0
+
+    if sub == "mv":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "rename", "node": args.node, "path": args.path, "newPath": args.new_path},
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2) if as_json else f"Renamed {args.path} -> {args.new_path}")
+        return 0
+
+    if sub == "rm":
+        res = _api_request(
+            "POST",
+            "/lab/api/jupyter/contents",
+            {"action": "delete", "node": args.node, "path": args.path},
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2) if as_json else f"Deleted {args.path} on {args.node}")
+        return 0
+
+    if sub == "kernel":
+        k_act = args.kernel_action
+        payload = {"action": k_act, "node": args.node}
+        if getattr(args, "kernel_id", None):
+            payload["kernelId"] = args.kernel_id
+        if getattr(args, "kernel_name", None):
+            payload["kernelName"] = args.kernel_name
+        if k_act == "exec":
+            code = Path(args.file).read_text(encoding="utf-8") if getattr(args, "file", None) else (args.code or "")
+            payload["code"] = code
+            payload["timeout"] = float(args.timeout)
+        timeout = max(20.0, float(getattr(args, "timeout", 60.0) or 60.0) + 10.0)
+        res = _api_request("POST", "/lab/api/jupyter/kernels", payload, timeout=timeout)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("ok") else 1
+        if k_act == "list":
+            for k in res.get("kernels") or []:
+                print(f"{k['id']}  name={k['name']}  state={k['execution_state']}  conns={k['connections']}")
+            if not (res.get("kernels") or []):
+                print(f"No running kernels on {args.node}. specs={','.join(res.get('kernelspecs') or []) or '-'}")
+            return 0
+        if k_act == "start":
+            k = res.get("kernel") or {}
+            print(f"Started kernel {k.get('id')} ({k.get('name')}) on {args.node}")
+            return 0
+        if k_act == "exec":
+            if res.get("stdout"):
+                sys.stdout.write(res["stdout"])
+                if not str(res["stdout"]).endswith("\n"):
+                    sys.stdout.write("\n")
+            if res.get("stderr"):
+                sys.stderr.write(res["stderr"])
+                if not str(res["stderr"]).endswith("\n"):
+                    sys.stderr.write("\n")
+            for r in res.get("results") or []:
+                if isinstance(r, dict) and r.get("text/plain"):
+                    print(r["text/plain"])
+            if res.get("error"):
+                err = res["error"]
+                tb = "\n".join(err.get("traceback") or [])
+                print(tb or f"{err.get('ename')}: {err.get('evalue')}", file=sys.stderr)
+                return 1
+            return 0 if res.get("ok") else 1
+        print(f"Kernel {args.kernel_id} {k_act}: ok={res.get('ok')}")
+        return 0
+
+    raise RuntimeError(f"Unknown jupyter action: {sub}")
 
 
 def _cmd_send(args: argparse.Namespace) -> int:
@@ -1512,7 +1732,7 @@ def _cmd_events(args: argparse.Namespace) -> int:
         emitted += 1
         return limit > 0 and emitted >= limit
 
-    with urllib.request.urlopen(req, timeout=None) as resp:
+    with _open_url(req, timeout=None) as resp:
         cur_event = "message"
         data_lines: list[str] = []
         for raw_b in resp:
@@ -1617,7 +1837,7 @@ def _cmd_upload(args: argparse.Namespace) -> int:
     if token:
         headers["Authorization"] = f"token {token}"
     req = urllib.request.Request(url, data=fpath.read_bytes(), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30.0) as resp:
+    with _open_url(req, timeout=30.0) as resp:
         res = json.loads(resp.read().decode("utf-8", errors="replace"))
     remote_path = str(res.get("path") or "")
     if args.paste and remote_path:
@@ -1998,7 +2218,7 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=130.0) as resp:
+            with _open_url(req, timeout=130.0) as resp:
                 status = getattr(resp, "status", 200)
                 body = resp.read().decode("utf-8", errors="replace").strip()
                 if status == 202 or is_notification or not body:
@@ -2407,7 +2627,7 @@ def main(argv: list[str] | None = None) -> int:
     p_terms.add_argument("--node", "-n", default=None, help="Filter by node ID ('local' or remote node ID)")
     p_terms.set_defaults(func=_cmd_terms)
 
-    p_new = sub.add_parser("new", help="Create a new terminal on local or a remote machine")
+    p_new = sub.add_parser("new", help="Create a new terminal on local or ANY connected Jupyter machine (OrbitTerm or Vanilla)")
     p_new.add_argument("--node", "-n", default="local", help="Target node ID (default: local)")
     p_new.add_argument("--cwd", default=None, help="Initial working directory")
     p_new.add_argument(
@@ -2416,8 +2636,96 @@ def main(argv: list[str] | None = None) -> int:
         help="Spawn a clean same-host, same-CWD sibling shell linked to an interactive Agent terminal",
     )
     p_new.add_argument("--alias", default=None, help="Optional semantic alias (e.g. @gpu01/trainer)")
-    p_new.add_argument("--cmd", default=None, help="Optional command to run immediately in the sibling shell")
+    p_new.add_argument("--cmd", default=None, help="Optional initial command to run in the newly created terminal")
+    p_new.add_argument("--wait", type=float, default=0.0, help="Wait N seconds after initial --cmd and print output")
+    p_new.add_argument("--json", action="store_true")
     p_new.set_defaults(func=_cmd_new_term)
+
+    p_close = sub.add_parser("close", help="Terminate/close a live terminal on local or any connected Jupyter node")
+    p_close.add_argument("term", help="Terminal name, agent://node/term, or @alias")
+    p_close.add_argument("--node", "-n", default=None, help="Optional node ID if term is short remote name")
+    p_close.add_argument("--json", action="store_true")
+    p_close.set_defaults(func=_cmd_close_term)
+
+    p_jup = sub.add_parser(
+        "jupyter",
+        help="Connect and fully control ANY Jupyter server (OrbitTerm or vanilla stock Jupyter): connect, files, notebooks, kernels",
+    )
+    j_sub = p_jup.add_subparsers(dest="jupyter_action", required=True)
+
+    p_jc = j_sub.add_parser("connect", help="Connect any Jupyter URL+Token (pasted /lab?token=... URLs supported)")
+    p_jc.add_argument("url", help="Jupyter server URL (e.g. http://10.0.0.5:8888/lab?token=...)")
+    p_jc.add_argument("--token", default=None, help="Optional token (auto-extracted from URL query if omitted)")
+    p_jc.add_argument("--id", dest="node_id", default=None, help="Short node ID")
+    p_jc.add_argument("--name", default=None, help="Display label")
+    p_jc.add_argument("--json", action="store_true")
+    p_jc.set_defaults(func=_cmd_jupyter)
+
+    p_jd = j_sub.add_parser("disconnect", help="Disconnect a registered Jupyter node")
+    p_jd.add_argument("node_id")
+    p_jd.add_argument("--json", action="store_true")
+    p_jd.set_defaults(func=_cmd_jupyter)
+
+    p_jls = j_sub.add_parser("ls", help="List files/directories on local or any connected Jupyter node")
+    p_jls.add_argument("path", nargs="?", default="")
+    p_jls.add_argument("--node", "-n", default="local")
+    p_jls.add_argument("--json", action="store_true")
+    p_jls.set_defaults(func=_cmd_jupyter)
+
+    p_jrd = j_sub.add_parser("read", help="Read a file or .ipynb notebook on local or any connected Jupyter node")
+    p_jrd.add_argument("path")
+    p_jrd.add_argument("--node", "-n", default="local")
+    p_jrd.add_argument("--json", action="store_true")
+    p_jrd.set_defaults(func=_cmd_jupyter)
+
+    p_jwr = j_sub.add_parser("write", help="Write a file or .ipynb notebook on local or any connected Jupyter node")
+    p_jwr.add_argument("path")
+    p_jwr.add_argument("content", nargs="?", default=None)
+    p_jwr.add_argument("--from-file", default=None, help="Read content from a local file")
+    p_jwr.add_argument("--node", "-n", default="local")
+    p_jwr.add_argument("--json", action="store_true")
+    p_jwr.set_defaults(func=_cmd_jupyter)
+
+    p_jmd = j_sub.add_parser("mkdir", help="Create a directory on local or any connected Jupyter node")
+    p_jmd.add_argument("path")
+    p_jmd.add_argument("--node", "-n", default="local")
+    p_jmd.add_argument("--json", action="store_true")
+    p_jmd.set_defaults(func=_cmd_jupyter)
+
+    p_jmv = j_sub.add_parser("mv", help="Rename/move a file or folder on local or any connected Jupyter node")
+    p_jmv.add_argument("path")
+    p_jmv.add_argument("new_path")
+    p_jmv.add_argument("--node", "-n", default="local")
+    p_jmv.add_argument("--json", action="store_true")
+    p_jmv.set_defaults(func=_cmd_jupyter)
+
+    p_jrm = j_sub.add_parser("rm", help="Delete a file or folder on local or any connected Jupyter node")
+    p_jrm.add_argument("path")
+    p_jrm.add_argument("--node", "-n", default="local")
+    p_jrm.add_argument("--json", action="store_true")
+    p_jrm.set_defaults(func=_cmd_jupyter)
+
+    p_jk = j_sub.add_parser("kernel", help="Control Jupyter kernels on local or any connected Jupyter node")
+    jk_sub = p_jk.add_subparsers(dest="kernel_action", required=True)
+    for k_act, k_help in (
+        ("list", "List running kernels & kernelspecs"),
+        ("start", "Start a new kernel"),
+        ("exec", "Execute code in a kernel"),
+        ("interrupt", "Interrupt a kernel"),
+        ("restart", "Restart a kernel"),
+        ("shutdown", "Shutdown a kernel"),
+    ):
+        pk = jk_sub.add_parser(k_act, help=k_help)
+        pk.add_argument("--node", "-n", default="local")
+        pk.add_argument("--kernel", "-k", dest="kernel_id", default=None)
+        if k_act in ("start", "exec"):
+            pk.add_argument("--name", dest="kernel_name", default=None)
+        if k_act == "exec":
+            pk.add_argument("code", nargs="?", default=None)
+            pk.add_argument("--file", "-f", default=None)
+            pk.add_argument("--timeout", type=float, default=60.0)
+        pk.add_argument("--json", action="store_true")
+        pk.set_defaults(func=_cmd_jupyter)
 
     p_send = sub.add_parser("send", help="Send a command/text into a live local or remote terminal pane")
     p_send.add_argument("--term", "-t", required=True, help="Terminal name or alias (e.g. '1', 'n__gpu01__1', '@gpu01/trainer')")

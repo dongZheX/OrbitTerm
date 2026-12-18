@@ -137,6 +137,16 @@ from .handlers.agent_router_handler import (
     router_register_path,
 )
 from .handlers.harness_setup import HarnessSetupHandler, harness_setup_path
+from .handlers.jupyter_control import (
+    JupyterConnectHandler,
+    JupyterContentsHandler,
+    JupyterKernelsHandler,
+    JupyterTerminalsHandler,
+    jupyter_connect_path,
+    jupyter_contents_path,
+    jupyter_kernels_path,
+    jupyter_terminals_path,
+)
 from .handlers.mcp_handler import OrbitTermMcpHandler, mcp_endpoint_path
 from .handlers.rex_features_handler import (
     PortProxyHandler,
@@ -1076,6 +1086,10 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((bus_kv_path, BusKvHandler))
         handlers.append((bus_roles_path, BusRolesHandler))
         handlers.append((mcp_endpoint_path, OrbitTermMcpHandler))
+        handlers.append((jupyter_connect_path, JupyterConnectHandler))
+        handlers.append((jupyter_terminals_path, JupyterTerminalsHandler))
+        handlers.append((jupyter_contents_path, JupyterContentsHandler))
+        handlers.append((jupyter_kernels_path, JupyterKernelsHandler))
         handlers.append((router_agents_path, AgentRouterAgentsHandler))
         handlers.append((router_operate_path, AgentRouterOperateHandler))
         handlers.append((router_register_path, AgentRouterRegisterHandler))
@@ -1251,16 +1265,34 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         def _persist_last_hub() -> None:
             try:
                 from pathlib import Path as _Path
+                import socket as _socket
                 import time as _time
+                from .handlers.terminal_mesh_handler import _detect_lan_ip
 
+                port = getattr(self.serverapp, "port", 0)
+                b_url = str(self.serverapp.web_app.settings.get("base_url") or "/").rstrip("/")
                 conn_url = getattr(self.serverapp, "connection_url", "") or ""
                 hub_base = conn_url.split("?", 1)[0].rstrip("/")
-                if not hub_base:
-                    port = getattr(self.serverapp, "port", 0)
-                    if port:
-                        b_url = str(self.serverapp.web_app.settings.get("base_url") or "/").rstrip("/")
-                        hub_base = f"http://127.0.0.1:{port}{b_url}"
+                if not hub_base and port:
+                    hub_base = f"http://127.0.0.1:{port}{b_url}"
                 hub_token = getattr(getattr(self.serverapp, "identity_provider", None), "token", "") or ""
+
+                # Log the concrete reachable LAN/K8S IP URL when bound to 0.0.0.0 / * / ::
+                bind_ip = str(getattr(self.serverapp, "ip", "") or "").strip()
+                lan_ip = _detect_lan_ip()
+                lan_url = ""
+                if port and lan_ip and bind_ip in ("0.0.0.0", "", "*", "::"):
+                    proto = "https" if getattr(self.serverapp, "certfile", None) else "http"
+                    tok_q = f"?token={hub_token}" if hub_token else ""
+                    lan_url = f"{proto}://{lan_ip}:{port}{b_url}/lab{tok_q}"
+                    short_host = (_socket.gethostname().split(".", 1)[0] or "srv").strip()
+                    self.log.info("[OrbitTerm] Network URL   : %s", lan_url)
+                    self.log.info(
+                        '[OrbitTerm] Connect (Mac) : jlab jupyter connect "%s" --id %s',
+                        lan_url,
+                        short_host,
+                    )
+
                 if hub_base:
                     cfg_dir = os.environ.get("JUPYTER_CONFIG_DIR")
                     hub_dir = _Path(cfg_dir).expanduser() if cfg_dir else (_Path.home() / ".jupyter")
@@ -1272,6 +1304,7 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
                         json.dump(
                             {
                                 "url": hub_base,
+                                "lanUrl": lan_url or None,
                                 "token": hub_token,
                                 "pid": os.getpid(),
                                 "updatedAt": _time.time(),

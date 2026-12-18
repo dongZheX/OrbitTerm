@@ -139,7 +139,10 @@ class _NoRedirectProxyHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_PROXY_OPENER = urllib.request.build_opener(_NoRedirectProxyHandler())
+# Bypass system HTTP_PROXY for local 127.0.0.1 port forwarding.
+_PROXY_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _NoRedirectProxyHandler()
+)
 
 
 def proxy_local_http_sync(

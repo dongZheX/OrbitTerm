@@ -1,8 +1,9 @@
 """One-click multi-harness MCP + Skill auto-configurator for OrbitTerm.
 
 Detects and configures installed AI coding harnesses so agents automatically gain
-OrbitTerm's 13 native MCP tools (`orbitterm_*`, including the OrbitSwitch Agent
-Router) and the built-in `orbitterm` Skill with zero manual JSON/TOML editing:
+OrbitTerm's 19 native MCP tools (`orbitterm_*`, including the Universal Jupyter
+Full-Control Driver and OrbitSwitch Agent Router) and the built-in `orbitterm`
+Skill with zero manual JSON/TOML editing:
 
   - Claude Code (`claude`): ~/.claude.json + ~/.claude/skills/orbitterm/SKILL.md
   - OpenAI Codex (`codex`): ~/.codex/config.toml + ~/.codex/skills/orbitterm/SKILL.md
@@ -48,6 +49,17 @@ mounted; otherwise run the equivalent `jlab` CLI commands — `JLAB_SERVER_URL` 
 active Hub outside terminals).
 
 ## Core Operating Rules
+
+0. **Take Full Control of ANY Jupyter Server (OrbitTerm OR Stock Vanilla Jupyter)**:
+   - Have a URL + Token for any Jupyter / JupyterLab instance (even plain stock Jupyter without OrbitTerm)?
+     Call `orbitterm_connect_jupyter(url="http://host:8888/lab?token=...")` (CLI: `jlab jupyter connect <url>`).
+   - **Full Terminal Control** on `local` or any connected Jupyter:
+     - Spawn a brand-new terminal (and optionally run a command right away): `orbitterm_create_terminal(node="<id>", command="...", wait_seconds=2)` (`jlab new -n <id> --cmd "..." --wait 2`).
+     - Send shell commands / control keys (`ctrl+c`, `tab`, `up`, `enter`, etc.): `orbitterm_send_shell`, `orbitterm_terminal_keys`.
+     - Read screen output / one-shot shell exec / close terminal: `orbitterm_read_output`, `orbitterm_exec`, `orbitterm_close_terminal` (`jlab close <term>`).
+   - **Full Filesystem, `.ipynb` Notebook & Kernel Control** on `local` or any connected Jupyter:
+     - `orbitterm_jupyter_files` (`list`, `read`, `write`, `mkdir`, `rename`, `delete`, `notebook_edit`) / `jlab jupyter ls|read|write|mkdir|mv|rm`.
+     - `orbitterm_jupyter_kernel` (`list`, `start`, `exec`, `interrupt`, `restart`, `shutdown`) / `jlab jupyter kernel ...`.
 
 1. **Use the OrbitSwitch Agent Router FIRST (Single Unified Protocol)**:
    - Call `orbitterm_router_discover(ready=true)` (CLI: `jlab router ls --ready`) to discover
@@ -156,29 +168,41 @@ except Exception:
 ' || true)"
 fi
 if [[ -z "$TARGET_WHEEL" ]]; then
-  TARGET_WHEEL="https://github.com/${REPO}/releases/download/v0.7.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl"
+  TARGET_WHEEL="https://github.com/${REPO}/releases/download/v0.8.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl"
 fi
 
 mkdir -p "$(dirname "$VENV_DIR")" "$BIN_DIR"
 if command -v uv >/dev/null 2>&1; then
   [[ -x "$VENV_DIR/bin/python" ]] || uv venv "$VENV_DIR" --python 3.12 2>/dev/null || uv venv "$VENV_DIR"
-  uv pip install --python "$VENV_DIR/bin/python" --upgrade "$TARGET_WHEEL"
+  uv pip install --python "$VENV_DIR/bin/python" --upgrade --reinstall-package jupyterlab "$TARGET_WHEEL"
 else
   [[ -x "$VENV_DIR/bin/python" ]] || python3 -m venv "$VENV_DIR"
   "$VENV_DIR/bin/pip" install --upgrade "$TARGET_WHEEL"
+  "$VENV_DIR/bin/pip" install --force-reinstall --no-deps --no-cache-dir "$TARGET_WHEEL"
 fi
 
 printf '#!/usr/bin/env bash\nexec "%s/bin/jlab" "$@"\n' "$VENV_DIR" > "$BIN_DIR/jlab"
-printf '#!/usr/bin/env bash\nexec "%s/bin/jupyter" lab --ip=0.0.0.0 --no-browser "$@"\n' "$VENV_DIR" > "$BIN_DIR/orbitterm"
+cat > "$BIN_DIR/orbitterm" <<EOF
+#!/usr/bin/env bash
+EXTRA_ARGS=()
+if [[ "\$(id -u)" -eq 0 ]]; then
+  EXTRA_ARGS+=(--allow-root)
+fi
+exec "$VENV_DIR/bin/jupyter" lab --ip=0.0.0.0 --no-browser "\${EXTRA_ARGS[@]}" "\$@"
+EOF
 chmod 755 "$BIN_DIR/jlab" "$BIN_DIR/orbitterm"
+if [[ -d "/usr/local/bin" && -w "/usr/local/bin" && "$BIN_DIR" != "/usr/local/bin" ]]; then
+  ln -sf "$BIN_DIR/orbitterm" /usr/local/bin/orbitterm 2>/dev/null || true
+  ln -sf "$BIN_DIR/jlab" /usr/local/bin/jlab 2>/dev/null || true
+fi
 
 if [[ "$DO_SETUP" -eq 1 ]]; then
   "$VENV_DIR/bin/jlab" setup || true
 fi
 if [[ "$DO_START" -eq 1 ]]; then
-  exec "$VENV_DIR/bin/jupyter" lab --ip=0.0.0.0 --port="$PORT" --no-browser
+  exec "$BIN_DIR/orbitterm" --port="$PORT"
 fi
-echo "[orbitterm] Installed! Run '$BIN_DIR/orbitterm --port $PORT' to start."
+echo "[orbitterm] Installed! Run 'orbitterm --port $PORT' to start."
 """
 
 

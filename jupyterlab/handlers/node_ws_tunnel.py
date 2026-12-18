@@ -661,7 +661,9 @@ class NodeWsManager:
     def ensure_forward_connections(self) -> None:
         registry = get_remote_node_registry(self.settings)
         desired = {
-            n["id"]: n for n in registry.list_nodes() if n.get("enabled", True)
+            n["id"]: n
+            for n in registry.list_nodes()
+            if n.get("enabled", True) and registry.get_node_flavor(n["id"]) != "vanilla"
         }
         # Stop removed/disabled forward connectors
         for nid in list(self._forward_tasks.keys()):

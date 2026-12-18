@@ -964,6 +964,17 @@ class TerminalHistoryHandler(APIHandler):
             node = registry.get_node(node_id)
             if node is None:
                 raise web.HTTPError(404, f"Remote node '{node_id}' not found.")
+            from .jupyter_control import _is_http_404_or_405, get_vanilla_terminal_pool
+
+            if registry.get_node_flavor(node_id) == "vanilla":
+                try:
+                    content, _ = await get_vanilla_terminal_pool(self.settings).read_plain(
+                        node, remote_name, lines=500, max_chars=max_chars
+                    )
+                    self.finish(json.dumps({"name": name, "content": content, "plain": plain}))
+                    return
+                except Exception as err:
+                    raise web.HTTPError(502, f"Vanilla terminal history error: {err}") from err
             try:
                 q = f"plain={'1' if plain else '0'}&maxChars={max_chars}"
                 data = await asyncio.to_thread(
@@ -978,6 +989,16 @@ class TerminalHistoryHandler(APIHandler):
                 self.finish(json.dumps({"name": name, "content": content, "plain": plain}))
                 return
             except urllib.error.HTTPError as err:
+                if _is_http_404_or_405(err):
+                    registry.set_node_flavor(node_id, "vanilla")
+                    try:
+                        content, _ = await get_vanilla_terminal_pool(self.settings).read_plain(
+                            node, remote_name, lines=500, max_chars=max_chars
+                        )
+                        self.finish(json.dumps({"name": name, "content": content, "plain": plain}))
+                        return
+                    except Exception as v_err:
+                        raise web.HTTPError(502, f"Vanilla terminal history error: {v_err}") from v_err
                 raise web.HTTPError(err.code, f"Remote history error: {err.reason}") from err
             except Exception as err:
                 raise web.HTTPError(502, f"Remote node unreachable: {err}") from err
