@@ -110,7 +110,7 @@ except Exception:
       return
     fi
   fi
-  printf 'https://github.com/%s/releases/download/v0.8.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl\n' "$REPO"
+  printf 'https://github.com/%s/releases/download/v0.9.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl\n' "$REPO"
 }
 
 TARGET_WHEEL="$(resolve_wheel)"

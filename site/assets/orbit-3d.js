@@ -161,7 +161,7 @@ function createHubSwitchboardTextures() {
   ctx.fillText('ORBITSWITCH FABRIC · REV 0.7', 42, 48);
   ctx.fillText('PROTO: ORBITTERM-ROUTER/1.0', 42, h - 30);
   ctx.textAlign = 'right';
-  ctx.fillText('13 MCP · ZERO-COPY WS', w - 42, h - 30);
+  ctx.fillText('19 MCP · ZERO-COPY WS', w - 42, h - 30);
 
   const map = new THREE.CanvasTexture(diffC);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -1120,7 +1120,7 @@ export function initOrbit3D({ canvas, wrap, pinsLayer, onInitError }) {
     { id: 'sibling', pos: new THREE.Vector3(5.65, 2.22, -0.55), dot: '#7dd3fc', title: 'SIBLING SHELL #2', sub: 'SAME CWD · torchrun' },
     { id: 'gpu2', pos: new THREE.Vector3(5.5, -0.78, 1.95), dot: '#60a5fa', title: 'agent://gpu02/1', sub: 'H100 · BUSY' },
     { id: 'stap', pos: new THREE.Vector3(-5.3, -0.35, -1.55), dot: '#fbbf24', title: 'agent://stap/rev', sub: 'STAP LINK · READY' },
-    { id: 'mcp', pos: new THREE.Vector3(-5.2, 1.88, 1.35), dot: '#ffffff', title: 'CLAUDE / AGY MCP', sub: '13 NATIVE TOOLS' },
+    { id: 'mcp', pos: new THREE.Vector3(-5.2, 1.88, 1.35), dot: '#ffffff', title: 'CLAUDE / AGY MCP', sub: '19 NATIVE TOOLS' },
     { id: 'fw', pos: new THREE.Vector3(3.35, 2.28, 0.1), dot: '#f87171', title: 'NAT / FIREWALL', sub: 'OUTBOUND WS · NO SSH' }
   ];
 

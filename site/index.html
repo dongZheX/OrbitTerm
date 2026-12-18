@@ -7,7 +7,7 @@
   <title>OrbitTerm — 3D Architecture, Rust PTY Engine &amp; OrbitSwitch</title>
   <meta
     name="description"
-    content="Interactive 3D runtime explorer for OrbitTerm: persistent Rust binary-WS PTY daemon, OrbitSwitch multi-machine Agent Router, Rex Studio themes, and 1-click 6-Harness setup."
+    content="Interactive 3D runtime explorer for OrbitTerm v0.9.0: persistent Rust binary-WS PTY daemon, Full-Screen Topology Canvas (Mesh/Clusters/Fleet), Universal Control of any stock Jupyter Server, OrbitSwitch Router, and 19 native MCP tools."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -957,6 +957,96 @@
     .h-chip strong { display: block; font-size: 12.5px; color: var(--ink-0); }
     .h-chip span { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-2); }
 
+    /* v0.9.0 Highlights Bento Grid */
+    .release-bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 22px;
+    }
+
+    .bento-card {
+      position: relative;
+      min-width: 0;
+      padding: 22px 24px;
+      border-radius: var(--r-lg);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015));
+      border: 1px solid var(--rim);
+      box-shadow: inset 0 1px 0 var(--rim-top), 0 16px 40px rgba(0, 0, 0, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .bento-card:hover {
+      border-color: var(--rim-strong);
+      transform: translateY(-2px);
+    }
+
+    .bento-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: flex-start;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 3px 9px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--rim-top);
+    }
+
+    .bento-badge.is-ice {
+      background: var(--ice-soft);
+      border-color: rgba(96, 165, 250, 0.35);
+      color: var(--ice);
+    }
+
+    .bento-badge.is-emerald {
+      background: var(--emerald-soft);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: var(--emerald);
+    }
+
+    .bento-badge.is-copper {
+      background: var(--copper-soft);
+      border-color: rgba(232, 131, 58, 0.35);
+      color: var(--copper);
+    }
+
+    .bento-card h3 {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink-0);
+      line-height: 1.3;
+    }
+
+    .bento-card p {
+      font-size: 13.5px;
+      color: var(--ink-1);
+      line-height: 1.6;
+    }
+
+    .bento-code {
+      margin-top: auto;
+      max-width: 100%;
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: rgba(5, 6, 8, 0.72);
+      border: 1px solid var(--rim);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #dbe4f3;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+    }
+
+    .bento-code::-webkit-scrollbar { display: none; }
+
     /* Footer */
     .footer {
       max-width: 1360px;
@@ -983,7 +1073,8 @@
 
     @media (max-width: 1024px) {
       .hero-top,
-      .deploy-grid { grid-template-columns: 1fr; }
+      .deploy-grid,
+      .release-bento { grid-template-columns: minmax(0, 1fr); }
       .pipe-metrics { grid-template-columns: repeat(2, 1fr); }
       .pm-cell { border-bottom: 1px solid var(--rim); }
       .nav-links { display: none; }
@@ -1035,13 +1126,13 @@
           </svg>
         </span>
         <span>OrbitTerm</span>
-        <span class="ver-tag">v0.7.0</span>
+        <span class="ver-tag">v0.9.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#engine-3d"><span class="zh-only">3D 运行机制</span><span class="en-only">3D Engine</span></a>
         <a href="#pipe-lab"><span class="zh-only">二进制通道实测</span><span class="en-only">Binary Conduit</span></a>
-        <a href="#spatial"><span class="zh-only">工作台实拍</span><span class="en-only">Workspace</span></a>
+        <a href="#spatial"><span class="zh-only">全屏拓扑与工作台</span><span class="en-only">Topology &amp; UI</span></a>
         <a href="#install"><span class="zh-only">一键部署</span><span class="en-only">Deploy</span></a>
       </nav>
 
@@ -1065,18 +1156,18 @@
           <div>
             <div class="hero-kicker">
               <span class="kicker-dot"></span>
-              <span>INTERACTIVE 3D RUNTIME · RUST PTY + ORBITSWITCH ROUTER</span>
+              <span>V0.9.0 · RUST PTY + FULL-SCREEN TOPOLOGY CANVAS + UNIVERSAL JUPYTER CONTROL</span>
             </div>
             <h1>
-              <span class="zh-only">还是 <code>jupyter lab</code>。<br /><span class="dim">底下是持久化 Rust 引擎与 3D 跨机 Agent 交换矩阵。</span></span>
-              <span class="en-only">Still <code>jupyter lab</code>.<br /><span class="dim">Powered by a detached Rust PTY &amp; Agent Switch.</span></span>
+              <span class="zh-only">还是 <code>jupyter lab</code>。<br /><span class="dim">底下是 Rust 引擎、全屏集群拓扑与全权 Jupyter 操控中枢。</span></span>
+              <span class="en-only">Still <code>jupyter lab</code>.<br /><span class="dim">Rust PTY, Full-Screen Mesh Topology &amp; Universal Jupyter Control.</span></span>
             </h1>
           </div>
 
           <div>
             <p class="hero-desc">
-              <span class="zh-only">拖动下方 3D 架构自由旋转，或点击底部 5 个运行机制，直观观察<strong>重启不掉会话</strong>、<strong>免 SSH 反向隧道穿透 NAT</strong>、<strong>OrbitSwitch 动态路由</strong>与<strong>兄弟 Shell 防打扰</strong>的真实运转。</span>
-              <span class="en-only">Drag to orbit the 3D architecture or trigger the 5 live runtime scenarios below to watch <strong>zero-loss restarts</strong>, <strong>NAT-traversing Reverse WS tunnels</strong>, <strong>OrbitSwitch routing</strong>, and <strong>sibling shell isolation</strong> in real time.</span>
+              <span class="zh-only">拖动下方 3D 架构自由旋转，探索<strong>重启不掉会话</strong>、<strong>免 SSH 反向隧道</strong>、<strong>全屏交互拓扑画布（Mesh / Clusters / Fleet）</strong>与<strong>19 个原生 MCP 工具接管任意原生 Jupyter Server</strong>。</span>
+              <span class="en-only">Orbit the live 3D architecture to explore <strong>zero-loss restarts</strong>, <strong>NAT-piercing Reverse WS</strong>, <strong>Full-Screen Mesh / Clusters / Fleet Topology</strong>, and <strong>19 native MCP tools controlling any stock Jupyter Server</strong>.</span>
             </p>
             <div class="install-capsule">
               <code><span class="sig">$</span>curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash</code>
@@ -1200,26 +1291,29 @@
       </div>
     </section>
 
-    <!-- 3. SPATIAL 3D TILT PRODUCT SHOWCASE -->
+    <!-- 3. SPATIAL 3D TILT PRODUCT SHOWCASE + V0.9.0 CAPABILITIES -->
     <section id="spatial" class="sec">
       <div class="wrap">
         <div class="sec-head">
           <div>
-            <div class="sec-eyebrow">03 / SPATIAL WORKSPACE · DUAL STUDIO THEMES</div>
+            <div class="sec-eyebrow">03 / FULL-SCREEN TOPOLOGY CANVAS · DUAL STUDIO THEMES</div>
             <h2 class="sec-title">
-              <span class="zh-only">整页双主题与实拍驾驶舱</span>
-              <span class="en-only">Whole-page dual themes &amp; live cockpit.</span>
+              <span class="zh-only">全屏交互拓扑画布与整页实拍驾驶舱</span>
+              <span class="en-only">Full-screen Topology Canvas &amp; live studio cockpit.</span>
             </h2>
           </div>
           <p class="sec-sub">
-            <span class="zh-only">移动光标感受立体景深与镜面高光，切换查看 <strong>Classic / Rex Studio 深浅色</strong>、<strong>OrbitSwitch 总控</strong>、<strong>远端端口预览</strong>与 <strong>⌘K 跨机快切</strong>实拍。</span>
-            <span class="en-only">Move your pointer across the glass frame and inspect real captures of <strong>Rex Studio Dark/Light</strong>, <strong>OrbitSwitch Router</strong>, <strong>Remote Port Preview</strong>, and <strong>⌘K Picker</strong>.</span>
+            <span class="zh-only">新增独立 <strong>Topology 侧边栏 + 主区全屏画布</strong>（<strong>Mesh / Clusters / Fleet</strong> 三视图轻松驾驭 50–500 台算力节点），并支持 <strong>Rex Studio 深浅色</strong>与<strong>任意原生 Jupyter Server 全权接管</strong>。</span>
+            <span class="en-only">Inspect the new dedicated <strong>Topology Sidebar &amp; Full-Screen Canvas</strong> (<strong>Mesh / Clusters / Fleet</strong> scaling to 50–500+ hosts), <strong>Rex Studio Dark/Light</strong>, and <strong>Universal Jupyter Control</strong>.</span>
           </p>
         </div>
 
         <div class="spatial-shell">
           <div class="shot-bar" role="tablist">
-            <button type="button" class="shot-btn active" data-shot="hero"><span class="zh-only">多 Agent 分屏</span><span class="en-only">Multi-Agent Split</span></button>
+            <button type="button" class="shot-btn active" data-shot="topo-clusters"><span class="zh-only">NEW · 集群拓扑总览</span><span class="en-only">NEW · Topology Clusters</span></button>
+            <button type="button" class="shot-btn" data-shot="topo-mesh"><span class="zh-only">NEW · 交互网格钻取</span><span class="en-only">NEW · Mesh Canvas</span></button>
+            <button type="button" class="shot-btn" data-shot="topo-fleet"><span class="zh-only">NEW · GPU 机架矩阵</span><span class="en-only">NEW · Fleet Matrix</span></button>
+            <button type="button" class="shot-btn" data-shot="hero"><span class="zh-only">多 Agent 分屏</span><span class="en-only">Multi-Agent Split</span></button>
             <button type="button" class="shot-btn" data-shot="rex-dark"><span class="zh-only">Rex 深色活动流</span><span class="en-only">Rex Dark</span></button>
             <button type="button" class="shot-btn" data-shot="rex-light"><span class="zh-only">Rex 白天模式</span><span class="en-only">Rex Light</span></button>
             <button type="button" class="shot-btn" data-shot="router"><span class="zh-only">OrbitSwitch 路由器</span><span class="en-only">Agent Router</span></button>
@@ -1230,43 +1324,85 @@
 
           <div class="tilt-arena" id="tilt-arena">
             <div class="tilt-card" id="tilt-card">
-              <img id="shot-img" src="assets/01-hero-workspace.png" alt="OrbitTerm Workspace" />
+              <img id="shot-img" src="assets/11-topology-canvas-clusters.png" alt="OrbitTerm Full-Screen Topology Canvas" />
               <div class="tilt-sheen" id="tilt-sheen"></div>
             </div>
           </div>
 
           <div class="spatial-caption">
-            <span id="shot-zh" class="zh-only">左窗格 Claude Code 等待审批（橙色高亮 + ⌥⌘A 一键直达）；右窗格 agy 经二进制 Rust PTY 60 FPS 丝滑刷屏。</span>
-            <span id="shot-en" class="en-only">Left: Claude Code waiting for approval (amber highlight + ⌥⌘A jump). Right: agy streaming over binary Rust PTY at 60 FPS.</span>
-            <span class="spatial-tag" id="shot-tag">Rust Binary WS · 60 FPS</span>
+            <span id="shot-zh" class="zh-only">全新 Topology 侧边栏（>6 机自动切换高密度健康条）+ 主区全屏画布：自动按集群聚簇气泡展示 46 台 GPU 主机，右侧滑出抽屉一键只读 Inspect、审批 Waiting Agent 或直接起 claude / agy / codex 远端终端。</span>
+            <span id="shot-en" class="en-only">New Topology Sidebar (auto fleet strip above 6 hosts) + Full-Screen Canvas: semantic cluster super-nodes for 46 GPU hosts with a slide-over Inspector Drawer for read-only Inspect, Approvals, and 1-click remote terminal/agent launch.</span>
+            <span class="spatial-tag" id="shot-tag">v0.9.0 · Topology Canvas</span>
+          </div>
+        </div>
+
+        <div class="release-bento">
+          <div class="bento-card">
+            <span class="bento-badge is-ice">V0.9.0 · TOPOLOGY CANVAS</span>
+            <h3>
+              <span class="zh-only">独立拓扑侧边栏 + 全屏交互式三视图画布</span>
+              <span class="en-only">Topology Sidebar + Full-Screen Mesh / Clusters / Fleet</span>
+            </h3>
+            <p>
+              <span class="zh-only">左侧常驻迷你雷达与高密度健康条，点 <strong>⤢ Full Map</strong> 展开主工作区全屏画布：滚轮缩放、拖拽排布、鹰眼 Minimap、集群语义钻取与按 GPU 排序的主机矩阵，点任意子节点即可在右侧抽屉新建终端。</span>
+              <span class="en-only">Compact sidebar radar auto-switches to a fleet health strip above 6 hosts. Open <strong>⤢ Full Map</strong> for pan/zoom Mesh, semantic Cluster super-nodes, GPU-sorted Fleet matrix, and a slide-over Inspector Drawer.</span>
+            </p>
+            <div class="bento-code">Mesh (Pan/Zoom/Minimap) · Clusters · Fleet (50–500+ hosts)</div>
+          </div>
+
+          <div class="bento-card">
+            <span class="bento-badge is-emerald">V0.8.0 · UNIVERSAL JUPYTER</span>
+            <h3>
+              <span class="zh-only">全权接管任意原生 Jupyter Server（零改造）</span>
+              <span class="en-only">Full Control Over Any Unmodified Jupyter Server</span>
+            </h3>
+            <p>
+              <span class="zh-only">无需在远端服务器安装 OrbitTerm：只需提供 URL + Token（支持无 Token 自动 XSRF 协商与子路径部署），AI Agent 即可远程新建/执行/关闭终端、读写编辑 Notebook 文件、直接调度远端 Kernel 执行 Python。</span>
+              <span class="en-only">Zero server changes required: pass any stock Jupyter URL + Token (with auto-XSRF &amp; subpath support) to create/exec/close terminals, read/edit files &amp; notebooks, and run code on remote kernels.</span>
+            </p>
+            <div class="bento-code">jlab jupyter connect "http://host:8888/lab?token=..." --id gpu01</div>
+          </div>
+
+          <div class="bento-card">
+            <span class="bento-badge is-copper">19 MCP TOOLS · K8S PROXY-SAFE</span>
+            <h3>
+              <span class="zh-only">19 个原生 MCP 工具 + 内网代理免 503 踩坑</span>
+              <span class="en-only">19 Native MCP Tools &amp; Corporate Proxy Immunity</span>
+            </h3>
+            <p>
+              <span class="zh-only">一键写入 6 大 Harness 的 19 个 MCP 工具覆盖终端、文件、Notebook、Kernel 与路由；内置环回/私网直连绕过企业 <code>http_proxy</code> 503，全局 <code>orbitterm</code> 命令启动即打印具体局域网连接 URL。</span>
+              <span class="en-only">19 MCP tools wired into 6 Harnesses cover terminals, files, notebooks, kernels, and routing. Automatic loopback/RFC1918 proxy bypass eliminates corporate K8S <code>http_proxy</code> 503 errors.</span>
+            </p>
+            <div class="bento-code">orbitterm --port 8888  # prints concrete LAN URL + Connect cmd</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 4. INTERACTIVE 4-MODE DEPLOYMENT WORKBENCH -->
+    <!-- 4. INTERACTIVE 5-MODE DEPLOYMENT WORKBENCH -->
     <section id="install" class="sec">
       <div class="wrap">
         <div class="sec-head">
           <div>
             <div class="sec-eyebrow">04 / ZERO-FRICTION DEPLOYMENT</div>
             <h2 class="sec-title">
-              <span class="zh-only">一条命令装好主控机，3 秒接入整片算力集群</span>
-              <span class="en-only">One command for the Hub. Three seconds per GPU worker.</span>
+              <span class="zh-only">一条命令装好主控机，3 秒接入任意集群或原生 Jupyter</span>
+              <span class="en-only">One command for the Hub. Three seconds per GPU box or stock Jupyter.</span>
             </h2>
           </div>
           <p class="sec-sub">
-            <span class="zh-only">单 <code>.whl</code> 内置 macOS ARM64 &amp; Linux x86_64 Rust 二进制；远端 GPU 机器<strong>无需安装 JupyterLab，也不需要启动 AI Agent</strong>。</span>
-            <span class="en-only">Single wheel bundles static macOS ARM64 &amp; Linux x86_64 Rust binaries. Remote boxes need <strong>zero JupyterLab and zero remote AI Agent</strong>.</span>
+            <span class="zh-only">单 <code>.whl</code> 内置 macOS ARM64 &amp; Linux x86_64 Rust 二进制；远端算力机可走<strong>免 SSH 反向隧道</strong>，也可直接用 URL + Token <strong>全权接管未改造的原生 Jupyter</strong>。</span>
+            <span class="en-only">Single wheel bundles static macOS ARM64 &amp; Linux x86_64 Rust binaries. Join remote boxes via <strong>Zero-SSH Reverse WS</strong> or control any <strong>stock Jupyter Server</strong> by URL + Token.</span>
           </p>
         </div>
 
         <div class="deploy-box">
           <div class="mode-pills" role="tablist">
             <button type="button" class="mode-btn active" data-inst="hub"><span class="zh-only">01 · 主控机一键安装</span><span class="en-only">01 · Install Hub</span></button>
-            <button type="button" class="mode-btn" data-inst="worker"><span class="zh-only">02 · 免 SSH 远端入群</span><span class="en-only">02 · Zero-SSH Worker</span></button>
-            <button type="button" class="mode-btn" data-inst="ssh"><span class="zh-only">03 · SSH 一键推送</span><span class="en-only">03 · SSH Push Deploy</span></button>
-            <button type="button" class="mode-btn" data-inst="harness"><span class="zh-only">04 · 6 大 Harness 自动配置</span><span class="en-only">04 · 6 Harnesses MCP</span></button>
+            <button type="button" class="mode-btn" data-inst="jupyter"><span class="zh-only">02 · 接管任意 Jupyter</span><span class="en-only">02 · Control Any Jupyter</span></button>
+            <button type="button" class="mode-btn" data-inst="worker"><span class="zh-only">03 · 免 SSH 反向入群</span><span class="en-only">03 · Zero-SSH Worker</span></button>
+            <button type="button" class="mode-btn" data-inst="ssh"><span class="zh-only">04 · SSH 一键推送</span><span class="en-only">04 · SSH Push Deploy</span></button>
+            <button type="button" class="mode-btn" data-inst="harness"><span class="zh-only">05 · 6 大 Harness MCP</span><span class="en-only">05 · 6 Harnesses MCP</span></button>
           </div>
 
           <div class="deploy-grid">
@@ -1291,7 +1427,7 @@
 
   <footer class="footer">
     <div>
-      <strong style="color: var(--ink-0); font-weight: 600;">OrbitTerm</strong> · v0.7.0-orbitterm
+      <strong style="color: var(--ink-0); font-weight: 600;">OrbitTerm</strong> · v0.9.0-orbitterm
       <p style="margin-top: 6px; max-width: 560px;">
         <span class="zh-only">基于 JupyterLab 二次开发（BSD 3-Clause），保留 <code>jupyter lab</code> 使用习惯。独立社区项目，与 Project Jupyter 官方无隶属或背书关系。</span>
         <span class="en-only">Built on JupyterLab under the BSD 3-Clause License. Independent community fork not affiliated with Project Jupyter.</span>
@@ -1299,7 +1435,7 @@
     </div>
     <div class="footer-links">
       <a href="https://github.com/dongZheX/OrbitTerm" target="_blank" rel="noopener noreferrer">GitHub</a>
-      <a href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm" target="_blank" rel="noopener noreferrer">v0.7.0 Release</a>
+      <a href="https://github.com/dongZheX/OrbitTerm/releases/tag/v0.9.0-orbitterm" target="_blank" rel="noopener noreferrer">v0.9.0 Release</a>
       <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer">中文文档</a>
       <a href="https://github.com/dongZheX/OrbitTerm/blob/main/README.md" target="_blank" rel="noopener noreferrer">English Docs</a>
     </div>
@@ -1528,6 +1664,24 @@
       // 3. SPATIAL 3D TILT PRODUCT SHOWCASE
       // =======================================================================
       const SHOTS = {
+        'topo-clusters': {
+          src: 'assets/11-topology-canvas-clusters.png',
+          tag: 'v0.9.0 · Topology Canvas',
+          zh: '全新 Topology 侧边栏（>6 机自动切换高密度健康条）+ 主区全屏画布：自动按集群聚簇气泡展示 46 台 GPU 主机，右侧滑出抽屉一键只读 Inspect、审批 Waiting Agent 或直接起 claude / agy / codex 远端终端。',
+          en: 'New Topology Sidebar (auto fleet strip above 6 hosts) + Full-Screen Canvas: semantic cluster super-nodes for 46 GPU hosts with a slide-over Inspector Drawer for read-only Inspect, Approvals, and 1-click remote terminal/agent launch.'
+        },
+        'topo-mesh': {
+          src: 'assets/12-topology-canvas-mesh.png',
+          tag: 'v0.9.0 · Pan/Zoom Mesh',
+          zh: '点击集群卡片「Zoom into Mesh →」进入语义钻取网格画布：支持滚轮缩放、自由拖拽节点、鹰眼 Minimap、动态 WS 延迟连线与卡片右上角 + 一键在目标算力机直开终端。',
+          en: 'Click "Zoom into Mesh →" on any cluster for semantic-zoom interactive node graph: wheel zoom, node drag, clickable Minimap, live WS latency edges, and 1-click + terminal spawn on every host.'
+        },
+        'topo-fleet': {
+          src: 'assets/13-topology-canvas-fleet.png',
+          tag: 'v0.9.0 · Fleet Matrix',
+          zh: '高密度机架矩阵视图（Fleet）：专为 50–500 台大规模算力集群打造，一键按 GPU 显存占用、CPU、延迟或待审批告警排序，同时兼容 OrbitTerm 与未改造的原生 VANILLA Jupyter 节点。',
+          en: 'High-density Fleet Matrix built for 50–500+ host clusters: sort live by GPU VRAM, CPU, latency, or health priority across both OrbitTerm and stock VANILLA Jupyter servers.'
+        },
         hero: {
           src: 'assets/01-hero-workspace.png',
           tag: 'Rust Binary WS · 60 FPS',
@@ -1618,6 +1772,8 @@
         mode: 'hub',
         port: '8888',
         autoStart: true,
+        jupUrl: 'http://10.24.1.11:8888/lab?token=your-jupyter-token',
+        jupId: 'gpu01',
         hubUrl: 'http://192.168.1.10:8888',
         token: '<your-hub-token>',
         nodeId: '$(hostname -s)',
@@ -1637,6 +1793,11 @@
           const tail = st.autoStart ? ` -s -- --start --port ${st.port || '8888'}` : '';
           return `curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash${tail}`;
         }
+        if (st.mode === 'jupyter') {
+          const url = st.jupUrl || 'http://host:8888/lab?token=...';
+          const nid = st.jupId || 'gpu01';
+          return `# 1. Connect any OrbitTerm or unmodified stock Jupyter Server\njlab jupyter connect "${url}" --id ${nid}\n\n# 2. Create terminal, run commands, read files, or exec remote kernel\njlab jupyter new-term --node ${nid} --cmd "nvidia-smi"\njlab jupyter ls ${nid} /\njlab jupyter exec-code ${nid} "import torch; print(torch.cuda.device_count())"`;
+        }
         if (st.mode === 'worker') {
           const hub = (st.hubUrl || 'http://<hub>:8888').replace(/\/+$/, '');
           const idArg = st.nodeId === '$(hostname -s)' ? '"$(hostname -s)"' : `'${st.nodeId}'`;
@@ -1647,14 +1808,14 @@
           const fullFlag = st.sshFull ? ' --install-full' : '';
           return `jlab deploy ${st.sshTarget || 'user@gpu-host'}${idFlag}${fullFlag}`;
         }
-        return `# Auto-detect and configure all 6 installed Agent Harnesses\njlab setup\n\n# Inspect status or cleanly revert\njlab setup --list\njlab setup --uninstall`;
+        return `# Auto-detect and configure all 6 installed Agent Harnesses (19 MCP tools)\njlab setup\n\n# Inspect status or cleanly revert\njlab setup --list\njlab setup --uninstall`;
       }
 
       function renderInstaller() {
         const zh = currentLang === 'zh';
         controlsEl.innerHTML = '';
         if (st.mode === 'hub') {
-          labelEl.textContent = zh ? '主控机执行（自动建隔离 venv + 自动跑 jlab setup）' : 'Run on Hub (isolated venv + auto jlab setup)';
+          labelEl.textContent = zh ? '主控机执行（全局 orbitterm 命令 + 自动配齐 19 个 MCP 工具）' : 'Run on Hub (global orbitterm CLI + 19 MCP tools auto-wired)';
           controlsEl.innerHTML = `
             <div class="fields">
               <div class="field"><label>${zh ? '监听端口' : 'Port'}</label><input type="text" id="f-port" value="${st.port}" /></div>
@@ -1666,16 +1827,38 @@
           document.getElementById('f-start').addEventListener('change', e => { st.autoStart = e.target.checked; outEl.textContent = buildCmd(); });
           noteEl.innerHTML = zh
             ? `<h4>这条命令会自动完成</h4><ul class="note-ul">
-                <li>自动拉取 <strong>v0.7.0</strong> 预编译 <code>.whl</code>（内置 macOS ARM64 &amp; Linux x86_64 Rust PTY）</li>
-                <li>优先用 <code>uv</code> 建隔离虚拟环境 <code>~/.orbitterm/venv</code>，零污染系统 Python</li>
-                <li>自动在 <code>~/.local/bin</code> 写入 <code>orbitterm</code> 与 <code>jlab</code> 快捷命令</li>
-                <li>自动执行 <code>jlab setup</code>，把 13 个 MCP 工具与内置 Skill 配进本机全部 AI Agent</li>
+                <li>自动拉取 <strong>v0.9.0</strong> 预编译 <code>.whl</code>（内置 macOS ARM64 &amp; Linux x86_64 Rust PTY）</li>
+                <li>优先用 <code>uv</code> 建隔离环境 <code>~/.orbitterm/venv</code>，自动链接全局 <code>orbitterm</code> 与 <code>jlab</code> 命令</li>
+                <li>启动时直接打印真实局域网 IP 访问链接与一键 <code>jlab jupyter connect</code> 接入命令</li>
+                <li>自动执行 <code>jlab setup</code>，把 <strong>19 个 MCP 工具</strong>与内置 Skill 配进本机全部 AI Agent</li>
               </ul>`
             : `<h4>What this single command does</h4><ul class="note-ul">
-                <li>Pulls latest <strong>v0.7.0</strong> wheel with bundled macOS ARM64 &amp; Linux x86_64 Rust PTY</li>
-                <li>Creates isolated <code>~/.orbitterm/venv</code> via <code>uv</code></li>
-                <li>Installs <code>orbitterm</code> &amp; <code>jlab</code> shims in <code>~/.local/bin</code></li>
-                <li>Runs <code>jlab setup</code> to wire 13 MCP tools + Skill into all detected Harnesses</li>
+                <li>Pulls latest <strong>v0.9.0</strong> wheel with bundled macOS ARM64 &amp; Linux x86_64 Rust PTY</li>
+                <li>Creates isolated <code>~/.orbitterm/venv</code> via <code>uv</code> and installs global <code>orbitterm</code> &amp; <code>jlab</code> shims</li>
+                <li>Prints concrete LAN IP URL and ready-to-paste <code>jlab jupyter connect</code> banner on startup</li>
+                <li>Runs <code>jlab setup</code> to wire <strong>19 MCP tools</strong> + Skill into all 6 detected Harnesses</li>
+              </ul>`;
+        } else if (st.mode === 'jupyter') {
+          labelEl.textContent = zh ? '在主控机执行，全权操控远端原生 Jupyter / OrbitTerm（单向网络可用）' : 'Run on Hub — full control over any stock Jupyter or OrbitTerm server';
+          controlsEl.innerHTML = `
+            <div class="fields">
+              <div class="field"><label>${zh ? '远端 Jupyter URL（可带 ?token=）' : 'Remote Jupyter URL (with ?token=)'}</label><input type="text" id="f-jurl" value="${st.jupUrl}" /></div>
+              <div class="field"><label>${zh ? '节点 ID' : 'Node ID'}</label><input type="text" id="f-jid" value="${st.jupId}" /></div>
+            </div>`;
+          document.getElementById('f-jurl').addEventListener('input', e => { st.jupUrl = e.target.value.trim(); outEl.textContent = buildCmd(); });
+          document.getElementById('f-jid').addEventListener('input', e => { st.jupId = e.target.value.trim(); outEl.textContent = buildCmd(); });
+          noteEl.innerHTML = zh
+            ? `<h4>全权接管原生 Jupyter Server</h4><ul class="note-ul">
+                <li><strong>远端无需改造、无需反连本地 Mac</strong>：适合公司 K8S 服务器无法访问本地电脑的单向网络</li>
+                <li>自动识别 <code>orbitterm</code>（走 WS-FWD）与原生 <code>vanilla</code> Jupyter（自动协商 XSRF + <code>terminado</code>）</li>
+                <li>全面覆盖：新建/执行/关闭终端、读写编辑 <code>.ipynb</code> Notebook 与文件、直连远端 Kernel 跑代码</li>
+                <li>也可直接在侧边栏 <strong>Topology → + Connect</strong> 点按钮接入并在全屏画布中可视化管理</li>
+              </ul>`
+            : `<h4>Full Control Over Any Stock Jupyter</h4><ul class="note-ul">
+                <li><strong>Zero remote changes &amp; works over one-way networks</strong> (Mac → K8S server)</li>
+                <li>Auto-detects <code>orbitterm</code> (WS-FWD) vs stock <code>vanilla</code> Jupyter (auto XSRF + <code>terminado</code>)</li>
+                <li>Full lifecycle: create/exec/close terminals, read/edit files &amp; notebooks, execute remote kernel code</li>
+                <li>Or paste directly into <strong>Topology Sidebar → + Connect</strong> to visualize in Full-Screen Canvas</li>
               </ul>`;
         } else if (st.mode === 'worker') {
           labelEl.textContent = zh ? '在远端 GPU / NAT 算力机粘贴执行（后台常驻）' : 'Paste on remote GPU/NAT box (--daemon)';

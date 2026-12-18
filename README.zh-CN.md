@@ -4,12 +4,12 @@
 
 ### 给 JupyterLab 换上 Rust 心脏、Rex Studio 双主题与跨机器 Agent 路由器。
 
-**还是你熟悉的 `jupyter lab` 命令 · 帧数砍掉 98% · 一行命令配齐 6 大 Agent Harness · 内置 OrbitSwitch 交换机一键发现并操控全网 Ready Agent。**
+**还是你熟悉的 `jupyter lab` 命令 · 帧数砍掉 98% · 全屏交互拓扑画布（Mesh / Clusters / Fleet）· 19 个原生 MCP 工具全权接管任意原生 Jupyter Server 与全网 Ready Agent。**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [**交互式展示网站 & 一键安装生成器 →**](https://dongzhex.github.io/OrbitTerm/)
 
 [![Showcase](https://img.shields.io/badge/展示网站-交互式一键安装向导-10b981?style=for-the-badge)](https://dongzhex.github.io/OrbitTerm/)
-[![Release](https://img.shields.io/badge/release-v0.7.0--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.7.0-orbitterm)
+[![Release](https://img.shields.io/badge/release-v0.9.0--orbitterm-6366f1?style=for-the-badge)](https://github.com/dongZheX/OrbitTerm/releases/tag/v0.9.0-orbitterm)
 [![Rust PTY](https://img.shields.io/badge/PTY_引擎-Rust_二进制直通-f97316?style=for-the-badge)](#-硬核实测rust-pty-vs-原生-terminado)
 [![OrbitSwitch](https://img.shields.io/badge/Agent_路由器-orbitterm--router%2F1.0-38bdf8?style=for-the-badge)](#-orbitswitch-统一-agent-交换机与路由器)
 [![License](https://img.shields.io/badge/BSD--3--Clause-基于_JupyterLab_改写-3b82f6?style=for-the-badge)](LICENSE)
@@ -32,7 +32,7 @@
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh | bash
 ```
-这条命令会自动用 `uv`（或 `venv`）创建隔离环境 `~/.orbitterm/venv`，在 `~/.local/bin` 安装 `orbitterm` 与 `jlab`，并自动执行 `jlab setup`，把 **13 个原生 MCP 工具** 和 **内置 `orbitterm` Skill** 原子写入本机已安装的所有 AI 编程工具（自动生成 `.orbitterm.bak` 备份，随时可 `jlab setup --uninstall` 干净卸载）：
+这条命令会自动用 `uv`（或 `venv`）创建隔离环境 `~/.orbitterm/venv`，自动配置全局 `orbitterm` 与 `jlab` 命令（自动链接到 `/usr/local/bin` / `~/.local/bin` 并写入 shell `PATH`），并自动执行 `jlab setup`，把 **19 个原生 MCP 工具** 和 **内置 `orbitterm` Skill** 原子写入本机已安装的所有 AI 编程工具（自动生成 `.orbitterm.bak` 备份，随时可 `jlab setup --uninstall` 干净卸载）：
 
 | Agent Harness | 自动写入的配置文件 | 内置 Skill |
 | --- | --- | --- |
@@ -43,12 +43,21 @@ curl -fsSL https://raw.githubusercontent.com/dongZheX/OrbitTerm/main/install.sh 
 | **Gemini CLI** | `~/.gemini/settings.json` | `~/.agents/skills/orbitterm/SKILL.md` |
 | **OpenCode** | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/orbitterm/SKILL.md` |
 
-启动 OrbitTerm Hub（也可以直接跑熟悉的 `jupyter lab`）：
+启动 OrbitTerm Hub（启动后自动打印具体局域网 IP 访问链接与一键 `jlab jupyter connect` 命令，也支持在 `install.sh` 直接传 `--start --daemon --port --token`）：
 ```bash
 orbitterm --port 8888
 ```
 
-### 2. 远端 GPU / 内网服务器零安装入群（免 SSH · 免装 Jupyter · 免启 Agent）
+### 2. 全权接管任意原生 Jupyter Server（远端零改造 · 适合单向内网）
+如果远端服务器已经跑了**原生未改造的 Jupyter Server**（或 K8S GPU 服务器无法反连本地 Mac），只需提供 URL + Token（自动协商无 Token 场景下的 XSRF、支持 `/user/<name>` 子路径、自动绕过企业内网 `http_proxy` 避免 503）：
+```bash
+jlab jupyter connect "http://10.24.1.11:8888/lab?token=..." --id gpu01
+jlab jupyter new-term --node gpu01 --cmd "nvidia-smi"         # 远程新建终端并执行命令
+jlab jupyter ls gpu01 /workspace                               # 远程列目录 / 读写编辑 Notebook 与文件
+jlab jupyter exec-code gpu01 "import torch; print(torch.cuda.device_count())"  # 调度远端 Kernel 跑 Python
+```
+
+### 3. 远端 GPU / 内网服务器零安装入群（免 SSH · 免装 Jupyter · 免启 Agent）
 > **新机器上需要安装 JupyterLab 或单独启动 AI Agent 吗？**
 > **完全不需要！** 只要目标机器有 Python 3，执行下面一条命令即后台常驻（`--daemon`）反向连接你的 Hub，穿透 NAT/防火墙，**不需要 SSH 也不需要开放入站端口**。
 
@@ -59,7 +68,7 @@ curl -fsSL -H 'Authorization: token <HUB_TOKEN>' \
   | bash -s -- --daemon --hub 'http://<HUB_IP>:8888' --token '<HUB_TOKEN>' --id "$(hostname -s)"
 ```
 
-### 3. 如果机器能 SSH：主控机一键推送部署（连粘贴都省了）
+### 4. 如果机器能 SSH：主控机一键推送部署（连粘贴都省了）
 ```bash
 jlab deploy user@gpu-server --id gpu01                 # 3 秒静默推送轻量 Worker 守护进程
 jlab deploy user@gpu-server --id gpu01 --install-full  # 可选：在远端完整安装 OrbitTerm + Harness
@@ -67,9 +76,37 @@ jlab deploy user@gpu-server --id gpu01 --install-full  # 可选：在远端完�
 
 ### 手动安装 `.whl`（备选）
 ```bash
-uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.7.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
+uv pip install https://github.com/dongZheX/OrbitTerm/releases/download/v0.9.0-orbitterm/jupyterlab-4.7.0rc0-py3-none-any.whl
 jupyter lab --ip=0.0.0.0 --port=8888 --no-browser
 ```
+
+---
+
+## 独立拓扑侧边栏 & 全屏交互式拓扑画布（v0.9.0）
+
+不管手里是 2 台 GPU 还是跨集群 200+ 台机器，直接在 JupyterLab 内一站式观测并操控整个算力网络：
+
+- **左侧独立 Topology 侧边栏**：常驻紧凑迷你雷达（机器 **> 6 台自动切换为高密度集群健康色块条**，不撑爆侧栏），实时展示 `CPU / RAM / GPU` 进度条、延迟与所有存活 Agent/Terminal；支持点击 **`Enter →`** 钻取子节点、顶部 **`+ Connect`** 一键接入任意 OrbitTerm 或原生 Jupyter，以及直接新建终端 / 快捷启动 `+ claude / + agy / + codex`。
+- **主工作区全屏交互画布（`⤢ Full Map`）**：像 Terminal 一样作为独立主 Tab 打开，内置 **3 种自适应视图**：
+  1. **Mesh 交互网格**：无限点阵画布，支持滚轮缩放、拖拽平移、节点自由拖拽排布、动态 WS 延迟连线、多同心圆防重叠布局与左下角可点击 **鹰眼 Minimap**。
+  2. **Clusters 聚簇语义钻取**：节点数 > 24 时自动启用，按集群聚合成超级气泡卡片，点击 **`Zoom into Mesh →`** 即可只展开该集群深入操作。
+  3. **Fleet 高密度主机矩阵**：专为 50–500 台机器打造，一键按 **GPU 显存占用 / CPU / 延迟 / 健康优先级** 排序筛选。
+- **右侧滑出节点详情抽屉（Inspector Drawer）**：点中任意节点立即滑出完整面板——查看 GPU 型号与实时监控、零写入只读 `Inspect` 屏幕上下文、审批 Waiting Agent 或直接在该节点新建并打开终端。
+
+<div align="center">
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/showcase/11-topology-canvas-clusters.png" alt="OrbitTerm 全屏集群拓扑与右侧抽屉" width="100%" />
+      <br /><sub><em>Clusters 聚簇气泡 + 侧栏高密度健康条 + 右侧滑出节点抽屉</em></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/showcase/12-topology-canvas-mesh.png" alt="OrbitTerm 语义钻取交互网格画布" width="100%" />
+      <br /><sub><em>Mesh 语义钻取画布（滚轮缩放 / 拖拽 / 鹰眼 Minimap）</em></sub>
+    </td>
+  </tr>
+</table>
+</div>
 
 ---
 
@@ -97,7 +134,7 @@ jlab router peer add partner https://hub/lab/share/t/<token> --tags review  # �
 
 ## 一眼看懂：原生 JupyterLab vs OrbitTerm
 
-| 日常痛点 | 原生 JupyterLab | **OrbitTerm v0.7.0** |
+| 日常痛点 | 原生 JupyterLab | **OrbitTerm v0.9.0** |
 | --- | --- | --- |
 | **启动命令** | `jupyter lab` | **还是 `jupyter lab`** — 零成本无缝覆盖替换 |
 | **底层 PTY 引擎** | Python `terminado` + JSON 文本 WS | **独立 Rust PTY 守护进程** + 零拷贝二进制 `Uint8Array` WS |
@@ -105,7 +142,8 @@ jlab router peer add partner https://hub/lab/share/t/<token> --tags review  # �
 | **重启 `jupyter lab`** | 终端和 `claude-code` 全部被杀 | **零丢失持久化** + **Session Restore** 一键恢复目录与 Agent 续跑 |
 | **整页界面风格** | 单一陈旧主题 | 顶栏一键切换 **Orbit Classic** / **Rex Studio** 双主题（深浅色全联动） |
 | **6 个 Agent 并行** | 6 个一模一样的绿点 | **OSC 7501 活动流**（Waiting / Working / Done / Idle）+ **`⌥⌘A` 一键直达** |
-| **跨机器多 Agent 协作** | 仅限单机 | **免 SSH 反向 WS 集群** + **OrbitSwitch 路由器** + **13 个原生 MCP 工具** |
+| **大规模集群观测与运维** | 仅限单机 | **Topology 独立侧边栏 + 全屏交互画布**（`Mesh` / `Clusters` / `Fleet`） |
+| **跨机协作与原生 Jupyter** | 无远端控制平面 | **免 SSH 反向 WS** + **原生 Jupyter 全权接管** + **19 个原生 MCP 工具** |
 | **远端 Web 服务与传文件** | `ssh -L` / `scp` / 贴图报错 `xclip` | **远端端口右分屏直接预览** + **`Cmd+V` / 拖拽跨机上传文件** |
 | **多 Agent 审阅代码** | 终端里硬啃 `git diff` | **一键 Git Worktree 隔离** + **左右分屏彩色可视化 Diff** |
 | **手机 / iPad 应急审批** | 几乎没法点 | **抽屉侧栏 + 底部 15 键快捷栏**，掏出手机就能敲 `y` |
@@ -196,7 +234,10 @@ jlab router peer add partner https://hub/lab/share/t/<token> --tags review  # �
 
 **内置 `jlab` 命令行工具：**
 ```bash
-jlab setup                                     # 一键为 6 大 Agent Harness 配置 MCP + Skill
+jlab setup                                     # 一键为 6 大 Agent Harness 配置 19 个 MCP 工具 + Skill
+jlab jupyter connect "http://host:8888/lab?token=..." --id gpu01  # 接管任意 OrbitTerm 或原生 Jupyter
+jlab jupyter new-term --node gpu01 --cmd "nvidia-smi"             # 远程新建终端并运行命令
+jlab jupyter exec-code gpu01 "print(1 + 1)"    # 调度远端 Jupyter Kernel 执行 Python
 jlab deploy user@gpu01 --id gpu01              # 免手工 SSH 推送轻量 Worker 守护进程
 jlab router ls --ready                         # 通过 OrbitSwitch 发现全网所有 Ready Agent
 jlab router ask auto --select-tag gpu "跑评测"  # 按标签动态路由给空闲 GPU Agent
