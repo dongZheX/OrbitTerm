@@ -2494,6 +2494,38 @@ function activate(
   }
   app.shell.add(sidebar, 'left', { rank: 150, type: 'Terminals' });
 
+  let topologyCanvasWidget: import('./topologycanvas').TopologyCanvasWidget | null =
+    null;
+  const openFullTopologyCanvas = async (
+    focusNodeId?: string | null
+  ): Promise<void> => {
+    if (!topologyCanvasWidget || topologyCanvasWidget.isDisposed) {
+      const { TopologyCanvasWidget } = await import('./topologycanvas');
+      topologyCanvasWidget = new TopologyCanvasWidget(
+        serviceManager.serverSettings,
+        {
+          openTerminal: (name: string) => {
+            void openOrCreateTerminalWidget(name, 'tab-after');
+          },
+          openRemoteMachines,
+          openAgentRouter,
+          openHarnessSetup
+        },
+        translator
+      );
+      topologyCanvasWidget.disposed.connect(() => {
+        topologyCanvasWidget = null;
+      });
+    }
+    if (!topologyCanvasWidget.isAttached) {
+      app.shell.add(topologyCanvasWidget, 'main');
+    }
+    if (focusNodeId !== undefined) {
+      topologyCanvasWidget.focusNode(focusNodeId);
+    }
+    app.shell.activateById(topologyCanvasWidget.id);
+  };
+
   const topologySidebarPromise = import('./topologysidebar').then(
     ({ TopologySidebarWidget }) => {
       const topologySidebar = new TopologySidebarWidget(
@@ -2502,6 +2534,7 @@ function activate(
           openTerminal: (name: string) => {
             void openOrCreateTerminalWidget(name, 'tab-after');
           },
+          openFullCanvas: openFullTopologyCanvas,
           openRemoteMachines,
           openAgentRouter,
           openHarnessSetup
@@ -2674,6 +2707,13 @@ function activate(
     execute: async () => {
       const widget = await topologySidebarPromise;
       app.shell.activateById(widget.id);
+    }
+  });
+  commands.addCommand('terminal:open-topology-canvas', {
+    label: trans.__('Open OrbitSwitch Full-Screen Topology Map'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      await openFullTopologyCanvas();
     }
   });
   commands.addCommand(CommandIDs.configureAlerts, {

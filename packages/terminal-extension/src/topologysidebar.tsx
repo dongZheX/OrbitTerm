@@ -4,378 +4,297 @@
 import type { ServerConnection } from '@jupyterlab/services';
 import type { ITranslator, TranslationBundle } from '@jupyterlab/translation';
 import { nullTranslator } from '@jupyterlab/translation';
-import { LabIcon, ReactWidget, refreshIcon } from '@jupyterlab/ui-components';
+import { ReactWidget, refreshIcon } from '@jupyterlab/ui-components';
 import type { Message } from '@lumino/messaging';
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react';
-import type {
-  ILocalSystemStats,
-  IRemoteNodeInfo,
-  IRouterAgentRoute,
-  IRouterPeerInfo
-} from './agentapi';
+import React, { useCallback, useMemo, useState } from 'react';
+import type { IRouterAgentRoute } from './agentapi';
 import {
   closeJupyterTerminal,
   connectJupyterNode,
   createJupyterTerminal,
   deleteRemoteNode,
   deleteRouterPeer,
-  fetchLocalSystemStats,
-  fetchRemoteNodes,
-  fetchRouterAgents,
-  fetchRouterPeers,
   operateRouterRoute
 } from './agentapi';
+import type {
+  IInspectSnapshot,
+  ITopologyActions,
+  ITopologyClusterGroup,
+  ITopologyNodeItem
+} from './topologyshared';
+import {
+  formatTransportBadge,
+  getGpuPercent,
+  getTransportClass,
+  orbitTopologyIcon,
+  RouteItemCard,
+  routeMatchesSearch,
+  shortNodeLabel,
+  TelemetryBar,
+  useTopologyData
+} from './topologyshared';
 
-const TOPOLOGY_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="jp-icon3">
-  <circle cx="5.5" cy="12" r="2.75"/>
-  <circle cx="18.5" cy="5.5" r="2.25"/>
-  <circle cx="18.5" cy="12" r="2.25"/>
-  <circle cx="18.5" cy="18.5" r="2.25"/>
-  <path d="M8.1 10.9L16.3 6.5M8.25 12H16.25M8.1 13.1L16.3 17.5"/>
-</svg>`;
+export { orbitTopologyIcon };
+export type ITopologySidebarActions = ITopologyActions;
 
-export const orbitTopologyIcon = new LabIcon({
-  name: 'orbitterm:topology',
-  svgstr: TOPOLOGY_ICON_SVG
-});
+type SidebarFilter = 'all' | 'agents' | 'ready' | 'remote';
 
-export interface ITopologySidebarActions {
-  openTerminal: (name: string) => void;
-  openRemoteMachines?: () => Promise<void>;
-  openAgentRouter?: () => Promise<void>;
-  openHarnessSetup?: () => Promise<void>;
-}
-
-interface INodeStats {
-  cpuPercent?: number | null;
-  memUsedGb?: number | null;
-  memTotalGb?: number | null;
-  gpu?: {
-    name?: string;
-    utilPercent?: number;
-    vramUsedGb?: number;
-    vramTotalGb?: number;
-  } | null;
-}
-
-interface ITopologyNodeItem {
-  id: string;
-  name: string;
-  kind: 'local' | 'remote' | 'peer';
-  url?: string;
-  online: boolean;
-  transport: string;
-  flavor?: string;
-  latencyMs: number;
-  stats: INodeStats | null;
-  error?: string | null;
-  routes: IRouterAgentRoute[];
-  peerInfo?: IRouterPeerInfo;
-}
-
-type TopologyFilter = 'all' | 'agents' | 'ready' | 'remote';
-
-interface IInspectSnapshot {
-  address: string;
-  loading: boolean;
-  error?: string;
-  cwd?: string | null;
-  branch?: string | null;
-  tail: string[];
-}
-
-function formatTransportBadge(
-  node: ITopologyNodeItem,
-  trans: TranslationBundle
-): string {
-  if (node.kind === 'local') {
-    return trans.__('LOCAL HUB');
-  }
-  if (node.kind === 'peer') {
-    return node.peerInfo?.kind === 'stap'
-      ? trans.__('STAP LINK')
-      : trans.__('PEER HUB');
-  }
-  if (!node.online) {
-    return trans.__('OFFLINE');
-  }
-  if (node.transport === 'ws-forward') {
-    return trans.__('WS-FWD');
-  }
-  if (node.transport === 'ws-tunnel') {
-    return trans.__('WS-TUN');
-  }
-  if (node.flavor === 'vanilla') {
-    return trans.__('VANILLA');
-  }
-  return trans.__('HTTP');
-}
-
-function readinessClass(readiness: IRouterAgentRoute['readiness']): string {
-  switch (readiness) {
-    case 'ready':
-      return 'is-ready';
-    case 'waiting':
-      return 'is-waiting';
-    case 'busy':
-      return 'is-busy';
-    case 'leased':
-      return 'is-leased';
-    case 'error':
-    case 'offline':
-      return 'is-error';
-    case 'readonly':
-      return 'is-muted';
-  }
-}
-
-function shortNodeLabel(id: string): string {
-  if (id.length <= 14) {
-    return id;
-  }
-  return `${id.slice(0, 12)}…`;
-}
-
-function TelemetryBar(props: {
-  stats: INodeStats | null;
-  trans: TranslationBundle;
-}): React.ReactElement | null {
-  const { stats, trans } = props;
-  if (!stats) {
-    return null;
-  }
-  const hasCpu = typeof stats.cpuPercent === 'number';
-  const hasMem =
-    typeof stats.memUsedGb === 'number' &&
-    typeof stats.memTotalGb === 'number' &&
-    stats.memTotalGb > 0;
-  const gpu = stats.gpu;
-  const hasGpu =
-    gpu != null &&
-    typeof gpu.vramUsedGb === 'number' &&
-    typeof gpu.vramTotalGb === 'number' &&
-    gpu.vramTotalGb > 0;
-
-  if (!hasCpu && !hasMem && !hasGpu) {
-    return null;
-  }
-
-  const memPct =
-    hasMem && stats.memUsedGb != null && stats.memTotalGb != null
-      ? Math.min(100, Math.round((stats.memUsedGb / stats.memTotalGb) * 100))
-      : 0;
-  const gpuPct =
-    hasGpu && gpu?.vramUsedGb != null && gpu?.vramTotalGb != null
-      ? Math.min(100, Math.round((gpu.vramUsedGb / gpu.vramTotalGb) * 100))
-      : 0;
-
-  return (
-    <div className="jp-OrbitTopo-telemetry">
-      {hasCpu && (
-        <div className="jp-OrbitTopo-metric">
-          <span className="jp-OrbitTopo-metricLabel">{trans.__('CPU')}</span>
-          <span className="jp-OrbitTopo-metricVal">
-            {`${Math.round(stats.cpuPercent ?? 0)}%`}
-          </span>
-        </div>
-      )}
-      {hasMem && (
-        <div className="jp-OrbitTopo-metric">
-          <span className="jp-OrbitTopo-metricLabel">{trans.__('RAM')}</span>
-          <span className="jp-OrbitTopo-metricVal">
-            {`${(stats.memUsedGb ?? 0).toFixed(0)}/${(stats.memTotalGb ?? 0).toFixed(0)}G`}
-          </span>
-          <span className="jp-OrbitTopo-miniTrack">
-            <span
-              className="jp-OrbitTopo-miniFill is-ram"
-              style={{ width: `${memPct}%` }}
-            />
-          </span>
-        </div>
-      )}
-      {hasGpu && (
-        <div className="jp-OrbitTopo-metric">
-          <span className="jp-OrbitTopo-metricLabel">{trans.__('GPU')}</span>
-          <span className="jp-OrbitTopo-metricVal">
-            {`${(gpu?.vramUsedGb ?? 0).toFixed(1)}/${(gpu?.vramTotalGb ?? 0).toFixed(0)}G`}
-          </span>
-          <span className="jp-OrbitTopo-miniTrack">
-            <span
-              className="jp-OrbitTopo-miniFill is-gpu"
-              style={{ width: `${gpuPct}%` }}
-            />
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TopologySvgMap(props: {
+function TopologyMiniRadar(props: {
   nodes: ITopologyNodeItem[];
+  clusters: ITopologyClusterGroup[];
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
+  onOpenFullMap?: (focusNodeId?: string | null) => void;
   trans: TranslationBundle;
 }): React.ReactElement {
-  const { nodes, selectedNodeId, onSelectNode, trans } = props;
+  const {
+    nodes,
+    clusters,
+    selectedNodeId,
+    onSelectNode,
+    onOpenFullMap,
+    trans
+  } = props;
   const localNode = nodes.find(n => n.kind === 'local');
   const satellites = nodes.filter(n => n.kind !== 'local');
-  const visibleSats = satellites.slice(0, 5);
-  const extraCount = Math.max(0, satellites.length - visibleSats.length);
+
+  // When managing > 6 remote machines, switch to a compact Fleet Health Matrix
+  // so 50-500 nodes stay scannable without bloating sidebar height.
+  if (satellites.length > 6) {
+    const remoteClusters = clusters.filter(c => c.kind !== 'local');
+    return (
+      <div
+        className="jp-OrbitTopo-mapWrap is-fleetStrip"
+        onDoubleClick={() => onOpenFullMap?.(selectedNodeId)}
+      >
+        <div className="jp-OrbitTopo-stripHead">
+          <span className="jp-OrbitTopo-stripTitle">
+            {trans.__(
+              '%1 clusters · %2 hosts',
+              remoteClusters.length,
+              satellites.length
+            )}
+          </span>
+          {onOpenFullMap && (
+            <button
+              type="button"
+              className="jp-OrbitTopo-expandPill"
+              onClick={() => onOpenFullMap(selectedNodeId)}
+              title={trans.__('Open interactive full-screen Topology Canvas')}
+            >
+              {trans.__('⤢ Full Map')}
+            </button>
+          )}
+        </div>
+        <div className="jp-OrbitTopo-stripClusters">
+          {remoteClusters.map(cl => (
+            <div key={cl.id} className="jp-OrbitTopo-stripCluster">
+              <div className="jp-OrbitTopo-stripClusterMeta">
+                <span className="jp-OrbitTopo-stripClusterName">
+                  {cl.label}
+                </span>
+                <span className="jp-OrbitTopo-stripClusterStat">
+                  {`${cl.onlineCount}/${cl.nodes.length}`}
+                </span>
+              </div>
+              <div className="jp-OrbitTopo-stripDots">
+                {cl.nodes.map(n => {
+                  const hasWait = n.routes.some(r => r.readiness === 'waiting');
+                  const hasAgent = n.routes.some(r => r.isAgent);
+                  const gpuPct = getGpuPercent(n.stats);
+                  const dotState = !n.online
+                    ? 'is-offline'
+                    : hasWait
+                      ? 'is-waiting'
+                      : hasAgent
+                        ? 'is-agent'
+                        : 'is-online';
+                  const tip = [
+                    n.name,
+                    n.online
+                      ? `${formatTransportBadge(n, trans)}${n.latencyMs > 0 ? ` ${n.latencyMs}ms` : ''}`
+                      : trans.__('Offline'),
+                    `${n.routes.filter(r => r.isAgent).length}A / ${n.routes.length}T`,
+                    gpuPct !== null ? `GPU ${gpuPct}%` : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      className={`jp-OrbitTopo-stripDot ${dotState} ${selectedNodeId === n.id ? 'is-selected' : ''}`}
+                      title={tip}
+                      aria-label={tip}
+                      onClick={() =>
+                        onSelectNode(selectedNodeId === n.id ? null : n.id)
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   const svgW = 300;
-  const rowGap = 32;
-  const svgH = Math.max(118, visibleSats.length * rowGap + 34);
+  const rowGap = 28;
+  const svgH = Math.max(92, Math.min(186, satellites.length * rowGap + 30));
   const hubX = 56;
   const hubY = Math.round(svgH / 2);
   const satX = 216;
-
   const localAgents = localNode?.routes.filter(r => r.isAgent).length ?? 0;
   const localTerms = localNode?.routes.length ?? 0;
 
   return (
-    <div className="jp-OrbitTopo-mapWrap">
-      <svg
-        className="jp-OrbitTopo-svg"
-        viewBox={`0 0 ${svgW} ${svgH}`}
-        role="img"
-        aria-label={trans.__('OrbitSwitch live network topology')}
-      >
-        <defs>
-          <radialGradient id="orbitTopoHubGlow" cx="50%" cy="50%" r="55%">
-            <stop offset="0%" stopColor="rgba(59,130,246,0.28)" />
-            <stop offset="100%" stopColor="rgba(59,130,246,0)" />
-          </radialGradient>
-        </defs>
-
-        <circle cx={hubX} cy={hubY} r="44" fill="url(#orbitTopoHubGlow)" />
-
-        {/* Edges from Local Hub to satellite child nodes */}
-        {visibleSats.map((sat, idx) => {
-          const totalH = (visibleSats.length - 1) * rowGap;
-          const sy = hubY - totalH / 2 + idx * rowGap;
-          const midX = (hubX + satX) / 2;
-          const d = `M ${hubX + 34} ${hubY} C ${midX} ${hubY}, ${midX} ${sy}, ${satX - 58} ${sy}`;
-          const isSel = selectedNodeId === sat.id;
-          const edgeClass = [
-            'jp-OrbitTopo-edge',
-            sat.online ? 'is-online' : 'is-offline',
-            sat.transport === 'ws-forward' || sat.transport === 'ws-tunnel'
-              ? 'is-ws'
-              : sat.kind === 'peer'
-                ? 'is-peer'
-                : 'is-http',
-            isSel ? 'is-selected' : ''
-          ]
-            .filter(Boolean)
-            .join(' ');
-          return <path key={`edge-${sat.id}`} d={d} className={edgeClass} />;
-        })}
-
-        {/* Local Hub node */}
-        <g
-          className={`jp-OrbitTopo-svgNode is-hub ${selectedNodeId === 'local' ? 'is-selected' : ''}`}
-          onClick={() =>
-            onSelectNode(selectedNodeId === 'local' ? null : 'local')
-          }
+    <div
+      className="jp-OrbitTopo-mapWrap"
+      onDoubleClick={() => onOpenFullMap?.(selectedNodeId)}
+    >
+      {onOpenFullMap && (
+        <button
+          type="button"
+          className="jp-OrbitTopo-mapExpandBtn"
+          onClick={() => onOpenFullMap(selectedNodeId)}
+          title={trans.__(
+            'Open interactive full-screen Topology Canvas (zoom, pan, clusters & fleet view)'
+          )}
         >
-          <rect
-            x={hubX - 38}
-            y={hubY - 22}
-            width="76"
-            height="44"
-            rx="10"
-            className="jp-OrbitTopo-svgBox"
-          />
-          <circle
-            cx={hubX - 24}
-            cy={hubY - 7}
-            r="3.5"
-            className="jp-OrbitTopo-svgDot is-online"
-          />
-          <text x={hubX - 15} y={hubY - 3} className="jp-OrbitTopo-svgTitle">
-            {trans.__('HUB')}
-          </text>
-          <text x={hubX - 26} y={hubY + 12} className="jp-OrbitTopo-svgSub">
-            {`${localAgents}A · ${localTerms}T`}
-          </text>
-        </g>
+          {trans.__('⤢ Full Map')}
+        </button>
+      )}
+      <div className="jp-OrbitTopo-svgFrame">
+        <svg
+          className="jp-OrbitTopo-svg"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          role="img"
+          aria-label={trans.__('OrbitSwitch live network topology')}
+        >
+          <defs>
+            <radialGradient id="orbitTopoHubGlow" cx="50%" cy="50%" r="55%">
+              <stop offset="0%" stopColor="rgba(59,130,246,0.28)" />
+              <stop offset="100%" stopColor="rgba(59,130,246,0)" />
+            </radialGradient>
+          </defs>
 
-        {/* Satellite child nodes */}
-        {visibleSats.length === 0 ? (
-          <text x="132" y={hubY + 4} className="jp-OrbitTopo-svgEmpty">
-            {trans.__('No remote nodes connected yet')}
-          </text>
-        ) : (
-          visibleSats.map((sat, idx) => {
-            const totalH = (visibleSats.length - 1) * rowGap;
+          <circle cx={hubX} cy={hubY} r="38" fill="url(#orbitTopoHubGlow)" />
+
+          {satellites.map((sat, idx) => {
+            const totalH = (satellites.length - 1) * rowGap;
             const sy = hubY - totalH / 2 + idx * rowGap;
+            const midX = (hubX + satX) / 2;
+            const d = `M ${hubX + 34} ${hubY} C ${midX} ${hubY}, ${midX} ${sy}, ${satX - 58} ${sy}`;
             const isSel = selectedNodeId === sat.id;
-            const agCount = sat.routes.filter(r => r.isAgent).length;
-            const tCount = sat.routes.length;
-            const hasWaiting = sat.routes.some(r => r.readiness === 'waiting');
-            const dotClass = !sat.online
-              ? 'is-offline'
-              : hasWaiting
-                ? 'is-waiting'
-                : 'is-online';
-            return (
-              <g
-                key={`node-${sat.id}`}
-                className={`jp-OrbitTopo-svgNode ${sat.online ? 'is-online' : 'is-offline'} ${isSel ? 'is-selected' : ''}`}
-                onClick={() => onSelectNode(isSel ? null : sat.id)}
-              >
-                <rect
-                  x={satX - 58}
-                  y={sy - 13}
-                  width="136"
-                  height="26"
-                  rx="7"
-                  className="jp-OrbitTopo-svgBox"
-                />
-                <circle
-                  cx={satX - 47}
-                  cy={sy}
-                  r="3.2"
-                  className={`jp-OrbitTopo-svgDot ${dotClass}`}
-                />
-                <text
-                  x={satX - 38}
-                  y={sy + 3.5}
-                  className="jp-OrbitTopo-svgTitle"
-                >
-                  {shortNodeLabel(sat.name)}
-                </text>
-                <text
-                  x={satX + 70}
-                  y={sy + 3.5}
-                  textAnchor="end"
-                  className="jp-OrbitTopo-svgSub"
-                >
-                  {`${agCount}A/${tCount}T`}
-                </text>
-              </g>
-            );
-          })
-        )}
+            const edgeClass = [
+              'jp-OrbitTopo-edge',
+              sat.online ? 'is-online' : 'is-offline',
+              sat.transport === 'ws-forward' || sat.transport === 'ws-tunnel'
+                ? 'is-ws'
+                : sat.kind === 'peer'
+                  ? 'is-peer'
+                  : 'is-http',
+              isSel ? 'is-selected' : ''
+            ]
+              .filter(Boolean)
+              .join(' ');
+            return <path key={`edge-${sat.id}`} d={d} className={edgeClass} />;
+          })}
 
-        {extraCount > 0 && (
-          <text
-            x={satX + 10}
-            y={svgH - 4}
-            textAnchor="middle"
-            className="jp-OrbitTopo-svgSub"
+          <g
+            className={`jp-OrbitTopo-svgNode is-hub ${selectedNodeId === 'local' ? 'is-selected' : ''}`}
+            onClick={() =>
+              onSelectNode(selectedNodeId === 'local' ? null : 'local')
+            }
           >
-            {trans.__('+%1 more nodes', extraCount)}
-          </text>
-        )}
-      </svg>
+            <rect
+              x={hubX - 36}
+              y={hubY - 20}
+              width="72"
+              height="40"
+              rx="9"
+              className="jp-OrbitTopo-svgBox"
+            />
+            <circle
+              cx={hubX - 22}
+              cy={hubY - 6}
+              r="3.2"
+              className="jp-OrbitTopo-svgDot is-online"
+            />
+            <text
+              x={hubX - 13}
+              y={hubY - 2.5}
+              className="jp-OrbitTopo-svgTitle"
+            >
+              {trans.__('HUB')}
+            </text>
+            <text x={hubX - 24} y={hubY + 11} className="jp-OrbitTopo-svgSub">
+              {`${localAgents}A · ${localTerms}T`}
+            </text>
+          </g>
+
+          {satellites.length === 0 ? (
+            <text x="128" y={hubY + 4} className="jp-OrbitTopo-svgEmpty">
+              {trans.__('No remote nodes connected')}
+            </text>
+          ) : (
+            satellites.map((sat, idx) => {
+              const totalH = (satellites.length - 1) * rowGap;
+              const sy = hubY - totalH / 2 + idx * rowGap;
+              const isSel = selectedNodeId === sat.id;
+              const agCount = sat.routes.filter(r => r.isAgent).length;
+              const tCount = sat.routes.length;
+              const hasWaiting = sat.routes.some(
+                r => r.readiness === 'waiting'
+              );
+              const dotClass = !sat.online
+                ? 'is-offline'
+                : hasWaiting
+                  ? 'is-waiting'
+                  : 'is-online';
+              return (
+                <g
+                  key={`node-${sat.id}`}
+                  className={`jp-OrbitTopo-svgNode ${sat.online ? 'is-online' : 'is-offline'} ${isSel ? 'is-selected' : ''}`}
+                  onClick={() => onSelectNode(isSel ? null : sat.id)}
+                >
+                  <rect
+                    x={satX - 58}
+                    y={sy - 12}
+                    width="136"
+                    height="24"
+                    rx="7"
+                    className="jp-OrbitTopo-svgBox"
+                  />
+                  <circle
+                    cx={satX - 47}
+                    cy={sy}
+                    r="3"
+                    className={`jp-OrbitTopo-svgDot ${dotClass}`}
+                  />
+                  <text
+                    x={satX - 38}
+                    y={sy + 3.5}
+                    className="jp-OrbitTopo-svgTitle"
+                  >
+                    {shortNodeLabel(sat.name, 13)}
+                  </text>
+                  <text
+                    x={satX + 70}
+                    y={sy + 3.5}
+                    textAnchor="end"
+                    className="jp-OrbitTopo-svgSub"
+                  >
+                    {`${agCount}A/${tCount}T`}
+                  </text>
+                </g>
+              );
+            })
+          )}
+        </svg>
+      </div>
     </div>
   );
 }
@@ -391,16 +310,19 @@ interface ITopologyPanelProps {
 function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
   const { serverSettings, actions, trans, isVisibleRef, refreshToken } = props;
 
-  const [localStats, setLocalStats] = useState<ILocalSystemStats | null>(null);
-  const [remoteNodes, setRemoteNodes] = useState<IRemoteNodeInfo[]>([]);
-  const [routes, setRoutes] = useState<IRouterAgentRoute[]>([]);
-  const [peers, setPeers] = useState<IRouterPeerInfo[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const {
+    nodes: topologyNodes,
+    clusters,
+    summary,
+    loading,
+    errorMsg,
+    setErrorMsg,
+    refreshAll
+  } = useTopologyData(serverSettings, trans, isVisibleRef, refreshToken);
 
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [filter, setFilter] = useState<TopologyFilter>('all');
+  const [filter, setFilter] = useState<SidebarFilter>('all');
   const [search, setSearch] = useState<string>('');
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>(
     {}
@@ -421,140 +343,12 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
   const [busyRoute, setBusyRoute] = useState<string | null>(null);
   const [inspectData, setInspectData] = useState<IInspectSnapshot | null>(null);
 
-  const refreshInFlight = useRef<boolean>(false);
-
-  const refreshAll = useCallback(
-    async (silent = false) => {
-      if (refreshInFlight.current) {
-        return;
-      }
-      refreshInFlight.current = true;
-      if (!silent) {
-        setLoading(true);
-      }
-      try {
-        const [statsRes, nodesRes, routerRes, peersRes] = await Promise.all([
-          fetchLocalSystemStats(serverSettings),
-          fetchRemoteNodes(serverSettings).catch(() => [] as IRemoteNodeInfo[]),
-          fetchRouterAgents(serverSettings).catch(() => null),
-          fetchRouterPeers(serverSettings).catch(() => [] as IRouterPeerInfo[])
-        ]);
-        setLocalStats(statsRes);
-        setRemoteNodes(nodesRes);
-        setRoutes(routerRes?.agents ?? []);
-        setPeers(peersRes);
-        setErrorMsg(null);
-      } catch (err) {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : trans.__('Failed to load topology')
-        );
-      } finally {
-        refreshInFlight.current = false;
-        setLoading(false);
-      }
-    },
-    [serverSettings, trans]
-  );
-
-  useEffect(() => {
-    void refreshAll(false);
-  }, [refreshAll, refreshToken]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (isVisibleRef.current && !document.hidden) {
-        void refreshAll(true);
-      }
-    }, 3500);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [refreshAll, isVisibleRef]);
-
   const showTransientNotice = useCallback((msg: string) => {
     setNoticeMsg(msg);
     window.setTimeout(() => {
       setNoticeMsg(prev => (prev === msg ? null : prev));
     }, 3200);
   }, []);
-
-  const topologyNodes = useMemo<ITopologyNodeItem[]>(() => {
-    const localRoutes = routes.filter(r => r.source === 'local');
-    const items: ITopologyNodeItem[] = [
-      {
-        id: 'local',
-        name: trans.__('Local Hub'),
-        kind: 'local',
-        online: true,
-        transport: 'local',
-        flavor: 'orbitterm',
-        latencyMs: 0,
-        stats: localStats,
-        routes: localRoutes
-      }
-    ];
-
-    for (const rn of remoteNodes) {
-      const nodeRoutes = routes.filter(
-        r => r.source === 'node' && r.nodeId === rn.id
-      );
-      items.push({
-        id: rn.id,
-        name: rn.name || rn.id,
-        kind: 'remote',
-        url: rn.url,
-        online: rn.online,
-        transport: rn.transport ?? (rn.online ? 'http' : 'offline'),
-        flavor: rn.flavor,
-        latencyMs: rn.latencyMs ?? 0,
-        stats: rn.stats,
-        error: rn.error,
-        routes: nodeRoutes
-      });
-    }
-
-    for (const p of peers) {
-      const peerKey = `peer:${p.id}`;
-      const peerRoutes = routes.filter(
-        r =>
-          (r.source === 'peer' &&
-            r.address.startsWith(`agent://peer:${p.id}/`)) ||
-          (r.source === 'stap' && r.address === `agent://stap/${p.id}`)
-      );
-      const anyOnline = peerRoutes.some(r => r.readiness !== 'offline');
-      items.push({
-        id: peerKey,
-        name: p.name || p.id,
-        kind: 'peer',
-        url: p.url ?? p.shareUrl,
-        online: peerRoutes.length === 0 ? true : anyOnline,
-        transport: p.kind,
-        latencyMs: 0,
-        stats: null,
-        routes: peerRoutes,
-        peerInfo: p
-      });
-    }
-
-    return items;
-  }, [localStats, remoteNodes, routes, peers, trans]);
-
-  const summary = useMemo(() => {
-    const onlineNodes = topologyNodes.filter(n => n.online).length;
-    const totalAgents = routes.filter(r => r.isAgent).length;
-    const readyCount = routes.filter(r => r.ready).length;
-    const waitingCount = routes.filter(r => r.readiness === 'waiting').length;
-    return {
-      onlineNodes,
-      totalNodes: topologyNodes.length,
-      totalAgents,
-      totalTerms: routes.length,
-      readyCount,
-      waitingCount
-    };
-  }, [topologyNodes, routes]);
 
   const filterRoute = useCallback(
     (route: IRouterAgentRoute): boolean => {
@@ -567,24 +361,7 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
       if (filter === 'remote' && route.source === 'local') {
         return false;
       }
-      const q = search.trim().toLowerCase();
-      if (!q) {
-        return true;
-      }
-      const haystack = [
-        route.address,
-        route.terminal,
-        route.nodeId,
-        route.nodeName,
-        route.alias ?? '',
-        route.agentKind ?? '',
-        route.cwd ?? '',
-        route.foregroundProcess ?? '',
-        ...route.tags
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+      return routeMatchesSearch(route, search);
     },
     [filter, search]
   );
@@ -605,6 +382,7 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         q.length > 0 &&
         (node.name.toLowerCase().includes(q) ||
           node.id.toLowerCase().includes(q) ||
+          node.cluster.toLowerCase().includes(q) ||
           (node.url ?? '').toLowerCase().includes(q));
       if (nodeMatch && filter === 'all') {
         return true;
@@ -624,6 +402,9 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         : null,
     [topologyNodes, selectedNodeId]
   );
+
+  // Auto-collapse route lists in overview when managing > 8 nodes to keep scrolling snappy.
+  const isLargeFleet = topologyNodes.length > 8;
 
   const handleCreateTerminalOnNode = useCallback(
     async (
@@ -658,7 +439,14 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         setSpawningNode(null);
       }
     },
-    [serverSettings, actions, showTransientNotice, trans, refreshAll]
+    [
+      serverSettings,
+      actions,
+      showTransientNotice,
+      trans,
+      refreshAll,
+      setErrorMsg
+    ]
   );
 
   const handleConnectJupyter = useCallback(
@@ -707,7 +495,8 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
       serverSettings,
       showTransientNotice,
       trans,
-      refreshAll
+      refreshAll,
+      setErrorMsg
     ]
   );
 
@@ -813,7 +602,8 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
       showTransientNotice,
       trans,
       refreshAll,
-      inspectData
+      inspectData,
+      setErrorMsg
     ]
   );
 
@@ -838,193 +628,15 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         );
       }
     },
-    [serverSettings, selectedNodeId, showTransientNotice, trans, refreshAll]
+    [
+      serverSettings,
+      selectedNodeId,
+      showTransientNotice,
+      trans,
+      refreshAll,
+      setErrorMsg
+    ]
   );
-
-  const renderRouteCard = (route: IRouterAgentRoute): React.ReactElement => {
-    const canOpenLocalOrNode =
-      route.source === 'local' || route.source === 'node';
-    const isBusy = busyRoute === route.address;
-    const isInspecting = inspectData?.address === route.address;
-    const kindLabel = route.agentKind
-      ? route.agentKind.toUpperCase()
-      : route.isAgent
-        ? trans.__('AGENT')
-        : trans.__('SHELL');
-
-    return (
-      <div
-        key={route.address}
-        className={`jp-OrbitTopo-route ${route.isAgent ? 'is-agent' : 'is-shell'} ${readinessClass(route.readiness)}`}
-      >
-        <div
-          className="jp-OrbitTopo-routeMain"
-          onClick={() => {
-            if (canOpenLocalOrNode && route.terminal) {
-              actions.openTerminal(route.terminal);
-            }
-          }}
-          title={
-            canOpenLocalOrNode
-              ? trans.__('Click to open terminal %1', route.terminal)
-              : route.address
-          }
-        >
-          <div className="jp-OrbitTopo-routeTop">
-            <span
-              className={`jp-OrbitTopo-readiness ${readinessClass(route.readiness)}`}
-            >
-              {route.readiness.toUpperCase()}
-            </span>
-            <span
-              className={`jp-OrbitTopo-kindBadge ${route.isAgent ? 'is-agent' : ''}`}
-            >
-              {kindLabel}
-            </span>
-            <span className="jp-OrbitTopo-routeTitle">
-              {route.alias ?? route.address.replace(/^agent:\/\//, '')}
-            </span>
-          </div>
-
-          <div className="jp-OrbitTopo-routeMeta">
-            <span className="jp-OrbitTopo-mono">{route.address}</span>
-            {route.foregroundProcess && (
-              <span className="jp-OrbitTopo-proc">
-                {`· ${route.foregroundProcess}`}
-              </span>
-            )}
-          </div>
-
-          {route.cwd && (
-            <div className="jp-OrbitTopo-cwd" title={route.cwd}>
-              {route.cwd}
-            </div>
-          )}
-
-          {route.lease && (
-            <div className="jp-OrbitTopo-lease">
-              {trans.__(
-                'Leased by %1 (%2s left)',
-                route.lease.owner,
-                Math.round(route.lease.remainingSeconds)
-              )}
-            </div>
-          )}
-
-          {route.tags.length > 0 && (
-            <div className="jp-OrbitTopo-tags">
-              {route.tags.slice(0, 6).map(tag => (
-                <span key={tag} className="jp-OrbitTopo-tag">
-                  {`#${tag}`}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="jp-OrbitTopo-routeActions">
-          {canOpenLocalOrNode && route.terminal && (
-            <button
-              type="button"
-              className="jp-OrbitTopo-actBtn is-primary"
-              disabled={isBusy}
-              onClick={() => actions.openTerminal(route.terminal)}
-            >
-              {trans.__('Open')}
-            </button>
-          )}
-          {canOpenLocalOrNode && (
-            <button
-              type="button"
-              className="jp-OrbitTopo-actBtn"
-              disabled={isBusy}
-              title={trans.__(
-                'Spawn a clean sibling shell in the same host and directory without touching this PTY'
-              )}
-              onClick={() => void handleRouteAction(route, 'sibling')}
-            >
-              {trans.__('+ Sibling')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`jp-OrbitTopo-actBtn ${isInspecting ? 'is-active' : ''}`}
-            disabled={isBusy}
-            title={trans.__('Read-only inspect context (zero PTY writes)')}
-            onClick={() => {
-              if (isInspecting) {
-                setInspectData(null);
-              } else {
-                void handleRouteAction(route, 'inspect');
-              }
-            }}
-          >
-            {trans.__('Inspect')}
-          </button>
-          {route.readiness === 'waiting' && (
-            <button
-              type="button"
-              className="jp-OrbitTopo-actBtn is-warn"
-              disabled={isBusy}
-              onClick={() => void handleRouteAction(route, 'approve')}
-            >
-              {trans.__('Approve')}
-            </button>
-          )}
-          {(route.readiness === 'busy' || route.isAgent) &&
-            route.readiness !== 'readonly' && (
-              <button
-                type="button"
-                className="jp-OrbitTopo-actBtn"
-                disabled={isBusy}
-                onClick={() => void handleRouteAction(route, 'interrupt')}
-              >
-                {trans.__('Ctrl+C')}
-              </button>
-            )}
-          {canOpenLocalOrNode && route.terminal && (
-            <button
-              type="button"
-              className="jp-OrbitTopo-actBtn is-danger"
-              disabled={isBusy}
-              title={trans.__('Terminate this terminal session')}
-              onClick={() => void handleRouteAction(route, 'close')}
-            >
-              {trans.__('Close')}
-            </button>
-          )}
-        </div>
-
-        {isInspecting && inspectData && (
-          <div className="jp-OrbitTopo-inspectBox">
-            {inspectData.loading ? (
-              <div className="jp-OrbitTopo-muted">
-                {trans.__('Reading read-only context…')}
-              </div>
-            ) : inspectData.error ? (
-              <div className="jp-OrbitTopo-errorText">{inspectData.error}</div>
-            ) : (
-              <>
-                <div className="jp-OrbitTopo-inspectMeta">
-                  <span>{inspectData.cwd ?? trans.__('Unknown CWD')}</span>
-                  {inspectData.branch && (
-                    <span className="jp-OrbitTopo-tag">
-                      {`git:${inspectData.branch}`}
-                    </span>
-                  )}
-                </div>
-                <pre className="jp-OrbitTopo-inspectPre">
-                  {inspectData.tail.length > 0
-                    ? inspectData.tail.join('\n')
-                    : trans.__('(No recent screen output)')}
-                </pre>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
 
   return (
     <div className="jp-OrbitTopo">
@@ -1125,11 +737,17 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         </form>
       )}
 
-      {/* Visual SVG Topology Map */}
-      <TopologySvgMap
+      {/* Compact Mini Radar (capped scale) or High-Density Fleet Strip (>6 nodes) */}
+      <TopologyMiniRadar
         nodes={topologyNodes}
+        clusters={clusters}
         selectedNodeId={selectedNodeId}
         onSelectNode={setSelectedNodeId}
+        onOpenFullMap={
+          actions.openFullCanvas
+            ? focusId => void actions.openFullCanvas?.(focusId)
+            : undefined
+        }
         trans={trans}
       />
 
@@ -1193,25 +811,21 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
         ) : (
           visibleNodes.map(node => {
             const isDrilled = selectedNodeId === node.id;
-            const isCollapsed = !isDrilled && Boolean(collapsedNodes[node.id]);
+            const defaultCollapsed =
+              isLargeFleet &&
+              !isDrilled &&
+              !node.routes.some(r => r.readiness === 'waiting');
+            const isCollapsed = isDrilled
+              ? false
+              : (collapsedNodes[node.id] ?? defaultCollapsed);
             const nodeRoutes = isDrilled
               ? node.routes
               : node.routes.filter(filterRoute);
             const canSpawn = node.kind === 'local' || node.kind === 'remote';
             const isSpawning = spawningNode === node.id;
-
             const agentCount = node.routes.filter(r => r.isAgent).length;
             const termCount = node.routes.length;
-            const transportClass = !node.online
-              ? 'is-offline'
-              : node.kind === 'local'
-                ? 'is-local'
-                : node.transport === 'ws-forward' ||
-                    node.transport === 'ws-tunnel'
-                  ? 'is-ws'
-                  : node.kind === 'peer'
-                    ? 'is-peer'
-                    : 'is-http';
+            const transportClass = getTransportClass(node);
 
             return (
               <div
@@ -1227,7 +841,7 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                         if (!isDrilled) {
                           setCollapsedNodes(prev => ({
                             ...prev,
-                            [node.id]: !prev[node.id]
+                            [node.id]: !(prev[node.id] ?? defaultCollapsed)
                           }));
                         }
                       }}
@@ -1400,7 +1014,18 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                         )}
                       </div>
                     ) : (
-                      nodeRoutes.map(renderRouteCard)
+                      nodeRoutes.map(route => (
+                        <RouteItemCard
+                          key={route.address}
+                          route={route}
+                          trans={trans}
+                          busyRoute={busyRoute}
+                          inspectData={inspectData}
+                          onOpenTerminal={actions.openTerminal}
+                          onAction={(r, act) => void handleRouteAction(r, act)}
+                          onClearInspect={() => setInspectData(null)}
+                        />
+                      ))
                     )}
                   </div>
                 )}
