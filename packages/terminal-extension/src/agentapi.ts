@@ -304,7 +304,11 @@ export function connectAgentEventsStream(
         },
         settings
       );
-      if (response.status === 401 || response.status === 403 || response.status === 404) {
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        response.status === 404
+      ) {
         // Auth rejected or endpoint unavailable: stay cleanly on fallback polling.
         setAgentEventsConnected(false);
         return;
@@ -384,7 +388,12 @@ export function connectAgentEventsStream(
   };
 }
 
-export type AlertWebhookType = 'auto' | 'feishu' | 'wecom' | 'slack' | 'generic';
+export type AlertWebhookType =
+  | 'auto'
+  | 'feishu'
+  | 'wecom'
+  | 'slack'
+  | 'generic';
 
 export interface IAlertConfig {
   soundEnabled: boolean;
@@ -484,6 +493,7 @@ export interface IRemoteNodeInfo {
   color: string;
   hasToken: boolean;
   online: boolean;
+  flavor?: string;
   transport?: 'ws-forward' | 'ws-tunnel' | 'http' | 'offline';
   latencyMs: number;
   terminalCount: number;
@@ -558,11 +568,9 @@ export async function deleteRemoteNode(
   settings: ServerConnection.ISettings,
   nodeId: string
 ): Promise<void> {
-  await requestJson(
-    settings,
-    `lab/api/nodes/${encodeURIComponent(nodeId)}`,
-    { method: 'DELETE' }
-  );
+  await requestJson(settings, `lab/api/nodes/${encodeURIComponent(nodeId)}`, {
+    method: 'DELETE'
+  });
 }
 
 export async function testRemoteNode(
@@ -995,5 +1003,134 @@ export async function deleteRouterPeer(
     settings,
     `lab/api/router/peers/${encodeURIComponent(peerId)}`,
     { method: 'DELETE' }
+  );
+}
+
+export interface ILocalSystemStats {
+  cpuPercent?: number | null;
+  memUsedGb?: number | null;
+  memTotalGb?: number | null;
+  gpu?: {
+    name: string;
+    utilPercent: number;
+    vramUsedGb: number;
+    vramTotalGb: number;
+  } | null;
+}
+
+export async function fetchLocalSystemStats(
+  settings: ServerConnection.ISettings
+): Promise<ILocalSystemStats | null> {
+  try {
+    return await requestJson<ILocalSystemStats>(
+      settings,
+      'lab/api/system-stats'
+    );
+  } catch {
+    return null;
+  }
+}
+
+export interface IConnectJupyterResult {
+  ok: boolean;
+  nodeId: string;
+  name: string;
+  url: string;
+  flavor: string;
+  online: boolean;
+  latencyMs: number;
+  error?: string | null;
+  terminals: Array<{ name: string; remoteName: string }>;
+  kernels: Array<{ id: string; name: string; execution_state: string }>;
+  kernelspecs: string[];
+}
+
+export async function connectJupyterNode(
+  settings: ServerConnection.ISettings,
+  payload: { url: string; token?: string; id?: string; name?: string }
+): Promise<IConnectJupyterResult> {
+  return requestJson<IConnectJupyterResult>(
+    settings,
+    'lab/api/jupyter/connect',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'connect', ...payload })
+    }
+  );
+}
+
+export interface ICreateJupyterTerminalResult {
+  ok: boolean;
+  terminal: string;
+  address: string;
+  nodeId: string;
+  remoteName?: string | null;
+  flavor?: string;
+  alias?: string | null;
+}
+
+export async function createJupyterTerminal(
+  settings: ServerConnection.ISettings,
+  payload: {
+    node: string;
+    cwd?: string;
+    alias?: string;
+    command?: string;
+  }
+): Promise<ICreateJupyterTerminalResult> {
+  return requestJson<ICreateJupyterTerminalResult>(
+    settings,
+    'lab/api/jupyter/terminals',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'create', ...payload })
+    }
+  );
+}
+
+export async function closeJupyterTerminal(
+  settings: ServerConnection.ISettings,
+  terminal: string
+): Promise<{ ok: boolean; terminal: string; closed: boolean }> {
+  return requestJson(settings, 'lab/api/jupyter/terminals', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'close', terminal })
+  });
+}
+
+export interface IRouterOperateResponse {
+  ok: boolean;
+  op: string;
+  routedTo?: string;
+  result?: Record<string, unknown>;
+  error?: string;
+}
+
+export async function operateRouterRoute(
+  settings: ServerConnection.ISettings,
+  payload: {
+    op:
+      | 'inspect'
+      | 'read'
+      | 'exec_sibling'
+      | 'approve'
+      | 'interrupt'
+      | 'send'
+      | 'ask';
+    target: string;
+    command?: string;
+    prompt?: string;
+    alias?: string;
+    lines?: number;
+    turns?: number;
+  }
+): Promise<IRouterOperateResponse> {
+  return requestJson<IRouterOperateResponse>(
+    settings,
+    'lab/api/router/operate',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
   );
 }

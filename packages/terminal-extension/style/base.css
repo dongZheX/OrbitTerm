@@ -3421,3 +3421,1006 @@
   cursor: pointer;
   user-select: none;
 }
+
+/* ============================================================================
+ * Dedicated OrbitSwitch Network Topology Left Sidebar
+ * ============================================================================ */
+
+.jp-OrbitTopo-widget {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-family: var(--jp-ui-font-family);
+}
+
+.jp-OrbitTopo {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.jp-OrbitTopo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--jp-border-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-titleBlock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.jp-OrbitTopo-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--jp-ui-font-color0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-OrbitTopo-summary {
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-headerBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-topBtn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.jp-OrbitTopo-topBtn:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.jp-OrbitTopo-topBtn.is-active {
+  background: var(--jp-layout-color3);
+  border-color: var(--jp-border-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-iconBtn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-iconBtn:hover {
+  background: var(--jp-layout-color3);
+}
+
+.jp-OrbitTopo-svgIcon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+/* Quick Connect Form */
+.jp-OrbitTopo-connectBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--jp-layout-color2);
+  border-bottom: 1px solid var(--jp-border-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-connectTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-connectRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jp-OrbitTopo-connectActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.jp-OrbitTopo-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  outline: none;
+}
+
+.jp-OrbitTopo-input:focus {
+  border-color: var(--jp-brand-color1);
+}
+
+/* Live SVG Topology Map */
+.jp-OrbitTopo-mapWrap {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--jp-border-color2);
+  background: linear-gradient(
+    180deg,
+    rgba(15, 23, 42, 0.06) 0%,
+    rgba(15, 23, 42, 0.02) 100%
+  );
+  flex-shrink: 0;
+}
+
+[data-jp-theme-light='false'] .jp-OrbitTopo-mapWrap {
+  background: linear-gradient(
+    180deg,
+    rgba(2, 6, 23, 0.45) 0%,
+    rgba(15, 23, 42, 0.18) 100%
+  );
+}
+
+.jp-OrbitTopo-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+
+.jp-OrbitTopo-edge {
+  fill: none;
+  stroke: var(--jp-border-color1);
+  stroke-width: 1.5;
+  opacity: 0.72;
+  transition: stroke-width 0.16s ease, opacity 0.16s ease;
+}
+
+.jp-OrbitTopo-edge.is-ws.is-online {
+  stroke: #34d399;
+  stroke-dasharray: 5 3;
+}
+
+.jp-OrbitTopo-edge.is-http.is-online {
+  stroke: #f59e0b;
+}
+
+.jp-OrbitTopo-edge.is-peer.is-online {
+  stroke: #818cf8;
+  stroke-dasharray: 3 3;
+}
+
+.jp-OrbitTopo-edge.is-offline {
+  stroke: var(--jp-ui-font-color3);
+  stroke-dasharray: 2 3;
+  opacity: 0.4;
+}
+
+.jp-OrbitTopo-edge.is-selected {
+  stroke-width: 2.4;
+  opacity: 1;
+}
+
+.jp-OrbitTopo-svgNode {
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-svgBox {
+  fill: var(--jp-layout-color1);
+  stroke: var(--jp-border-color1);
+  stroke-width: 1.1;
+  transition: stroke 0.16s ease, fill 0.16s ease;
+}
+
+.jp-OrbitTopo-svgNode:hover .jp-OrbitTopo-svgBox {
+  stroke: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-svgNode.is-selected .jp-OrbitTopo-svgBox {
+  stroke: var(--jp-brand-color1);
+  stroke-width: 1.8;
+  fill: var(--jp-layout-color2);
+}
+
+.jp-OrbitTopo-svgNode.is-hub .jp-OrbitTopo-svgBox {
+  stroke: rgba(59, 130, 246, 0.7);
+}
+
+.jp-OrbitTopo-svgDot.is-online {
+  fill: #22c55e;
+}
+
+.jp-OrbitTopo-svgDot.is-waiting {
+  fill: #f59e0b;
+}
+
+.jp-OrbitTopo-svgDot.is-offline {
+  fill: #64748b;
+}
+
+.jp-OrbitTopo-svgTitle {
+  fill: var(--jp-ui-font-color0);
+  font-size: 9.5px;
+  font-weight: 600;
+  font-family: var(--jp-code-font-family);
+}
+
+.jp-OrbitTopo-svgSub {
+  fill: var(--jp-ui-font-color2);
+  font-size: 8.5px;
+  font-family: var(--jp-code-font-family);
+}
+
+.jp-OrbitTopo-svgEmpty {
+  fill: var(--jp-ui-font-color2);
+  font-size: 9.5px;
+}
+
+/* Breadcrumb & Filter Controls */
+.jp-OrbitTopo-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: var(--jp-layout-color2);
+  border-bottom: 1px solid var(--jp-border-color2);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-backBtn {
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-brand-color1);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-backBtn:hover {
+  background: var(--jp-layout-color3);
+}
+
+.jp-OrbitTopo-crumbSep {
+  color: var(--jp-ui-font-color3);
+}
+
+.jp-OrbitTopo-crumbCur {
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--jp-border-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color0);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.jp-OrbitTopo-search:focus {
+  border-color: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.jp-OrbitTopo-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jp-border-color2);
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-pill.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitTopo-notice {
+  padding: 6px 10px;
+  font-size: 11px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+  border-bottom: 1px solid rgba(34, 197, 94, 0.28);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-errorBanner {
+  padding: 6px 10px;
+  font-size: 11px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+  border-bottom: 1px solid rgba(239, 68, 68, 0.28);
+  flex-shrink: 0;
+}
+
+/* Body & Node Cards */
+.jp-OrbitTopo-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jp-OrbitTopo-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-nodeCard {
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 10px;
+  background: var(--jp-layout-color2);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitTopo-nodeCard.is-drilled {
+  border-color: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-nodeCard.is-offline {
+  opacity: 0.72;
+}
+
+.jp-OrbitTopo-nodeHead {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.jp-OrbitTopo-nodeHeadTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-nodeHeadSub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-nodeBadges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.jp-OrbitTopo-nodeTitleBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.jp-OrbitTopo-chevron {
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-dot.is-online {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.65);
+}
+
+.jp-OrbitTopo-dot.is-offline {
+  background: #64748b;
+}
+
+.jp-OrbitTopo-nodeName {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-transportBadge {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  background: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color2);
+  border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-transportBadge.is-ws {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.jp-OrbitTopo-transportBadge.is-local {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #60a5fa;
+}
+
+.jp-OrbitTopo-transportBadge.is-peer {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #818cf8;
+}
+
+.jp-OrbitTopo-transportBadge.is-offline {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.32);
+  color: #f87171;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-transportBadge.is-ws {
+  color: #047857;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-transportBadge.is-local {
+  color: #1d4ed8;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-transportBadge.is-peer {
+  color: #4338ca;
+}
+
+.jp-OrbitTopo-nodeCounts {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-miniBtn {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-miniBtn:hover {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-miniBtn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitTopo-miniBtn.is-primary:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.jp-OrbitTopo-nodeUrl {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Telemetry Bars */
+.jp-OrbitTopo-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitTopo-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+}
+
+.jp-OrbitTopo-metricLabel {
+  color: var(--jp-ui-font-color2);
+  font-weight: 600;
+}
+
+.jp-OrbitTopo-metricVal {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-miniTrack {
+  width: 28px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--jp-layout-color3);
+  overflow: hidden;
+}
+
+.jp-OrbitTopo-miniFill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.jp-OrbitTopo-miniFill.is-ram {
+  background: #3b82f6;
+}
+
+.jp-OrbitTopo-miniFill.is-gpu {
+  background: #10b981;
+}
+
+/* Child-node Spawn Panel */
+.jp-OrbitTopo-spawnPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--jp-layout-color1);
+  border: 1px dashed var(--jp-border-color1);
+}
+
+.jp-OrbitTopo-spawnHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+  flex-wrap: wrap;
+}
+
+.jp-OrbitTopo-quickLaunch {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.jp-OrbitTopo-presetBtn {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-presetBtn:hover {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-spawnFields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitTopo-spawnSubmit {
+  width: 100%;
+  padding: 5px 10px;
+  text-align: center;
+}
+
+/* Routes List & Agent/Terminal Cards */
+.jp-OrbitTopo-routesList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitTopo-nodeEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--jp-layout-color1);
+  font-size: 11px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-linkBtn {
+  border: none;
+  background: transparent;
+  color: var(--jp-brand-color1);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-route {
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 8px;
+  background: var(--jp-layout-color1);
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.jp-OrbitTopo-route.is-agent {
+  border-left: 3px solid #3b82f6;
+}
+
+.jp-OrbitTopo-route.is-waiting {
+  border-left: 3px solid #f59e0b;
+}
+
+.jp-OrbitTopo-routeMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-routeTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-readiness {
+  font-family: var(--jp-code-font-family);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-readiness.is-ready {
+  background: rgba(34, 197, 94, 0.16);
+  color: #22c55e;
+}
+
+.jp-OrbitTopo-readiness.is-waiting {
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+}
+
+.jp-OrbitTopo-readiness.is-busy {
+  background: rgba(59, 130, 246, 0.18);
+  color: #3b82f6;
+}
+
+.jp-OrbitTopo-readiness.is-leased {
+  background: rgba(168, 85, 247, 0.18);
+  color: #a855f7;
+}
+
+.jp-OrbitTopo-readiness.is-error {
+  background: rgba(239, 68, 68, 0.18);
+  color: #ef4444;
+}
+
+.jp-OrbitTopo-readiness.is-muted {
+  background: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-kindBadge {
+  font-family: var(--jp-code-font-family);
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color2);
+  border: 1px solid var(--jp-border-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-kindBadge.is-agent {
+  color: var(--jp-brand-color1);
+  border-color: rgba(59, 130, 246, 0.4);
+}
+
+.jp-OrbitTopo-routeTitle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-routeMeta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+}
+
+.jp-OrbitTopo-mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-proc {
+  color: var(--jp-ui-font-color1);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-cwd {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-lease {
+  font-size: 10px;
+  color: #a855f7;
+  font-weight: 600;
+}
+
+.jp-OrbitTopo-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.jp-OrbitTopo-tag {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-routeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.jp-OrbitTopo-actBtn {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-actBtn:hover:not(:disabled) {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-actBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.jp-OrbitTopo-actBtn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitTopo-actBtn.is-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+.jp-OrbitTopo-actBtn.is-active {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-actBtn.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #f59e0b;
+}
+
+.jp-OrbitTopo-actBtn.is-danger:hover:not(:disabled) {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.jp-OrbitTopo-inspectBox {
+  margin-top: 2px;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--jp-layout-color2);
+  border: 1px solid var(--jp-border-color2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jp-OrbitTopo-inspectMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-inspectPre {
+  margin: 0;
+  max-height: 150px;
+  overflow: auto;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--jp-ui-font-color0);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.jp-OrbitTopo-muted {
+  font-size: 11px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitTopo-errorText {
+  font-size: 11px;
+  color: #ef4444;
+}
+
+.jp-OrbitTopo-nodeFooter {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitTopo-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-footBtn {
+  flex: 1 1 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.jp-OrbitTopo-footBtn:hover {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+}

@@ -2494,6 +2494,34 @@ function activate(
   }
   app.shell.add(sidebar, 'left', { rank: 150, type: 'Terminals' });
 
+  const topologySidebarPromise = import('./topologysidebar').then(
+    ({ TopologySidebarWidget }) => {
+      const topologySidebar = new TopologySidebarWidget(
+        serviceManager.serverSettings,
+        {
+          openTerminal: (name: string) => {
+            void openOrCreateTerminalWidget(name, 'tab-after');
+          },
+          openRemoteMachines,
+          openAgentRouter,
+          openHarnessSetup
+        },
+        translator
+      );
+      if (restorer) {
+        restorer.add(topologySidebar, 'orbit-topology-sidebar');
+      }
+      app.shell.add(topologySidebar, 'left', {
+        rank: 160,
+        type: 'OrbitSwitch Topology'
+      });
+      return topologySidebar;
+    }
+  );
+  void topologySidebarPromise.catch(err => {
+    console.warn('Failed to initialize OrbitSwitch Topology sidebar:', err);
+  });
+
   let sidebarNotifyQueued = false;
   const notifySidebar = () => {
     if (sidebarNotifyQueued) {
@@ -2638,6 +2666,14 @@ function activate(
     describedBy: { args: { type: 'object', properties: {} } },
     execute: async () => {
       await openAgentRouter();
+    }
+  });
+  commands.addCommand('terminal:open-topology-sidebar', {
+    label: trans.__('Show OrbitSwitch Network Topology Sidebar'),
+    describedBy: { args: { type: 'object', properties: {} } },
+    execute: async () => {
+      const widget = await topologySidebarPromise;
+      app.shell.activateById(widget.id);
     }
   });
   commands.addCommand(CommandIDs.configureAlerts, {
