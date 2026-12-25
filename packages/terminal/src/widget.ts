@@ -144,8 +144,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     );
     this.node.appendChild(escapeInstructions);
 
-    // Buffer session message while waiting for the terminal
+    // Buffer session messages (both text and binary Rust PTY replay/data)
+    // while xterm.js loads asynchronously so nothing is dropped or parsed at 80x24.
     let buffer = '';
+    const binaryBuffer: Uint8Array[] = [];
     const bufferMessage = (
       sender: TerminalNS.ITerminalConnection,
       msg: TerminalNS.IMessage
@@ -153,7 +155,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       // eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
       switch (msg.type) {
         case 'stdout':
-          if (msg.content) {
+          if (msg.binaryContent && msg.binaryContent.byteLength > 0) {
+            binaryBuffer.push(msg.binaryContent);
+          } else if (msg.content) {
             buffer += msg.content[0] as string;
           }
           break;
@@ -179,6 +183,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         session.messageReceived.disconnect(bufferMessage, this);
         if (this.isDisposed) {
           buffer = '';
+          binaryBuffer.length = 0;
           term.dispose();
           this._ready.resolve();
           return;
@@ -193,8 +198,14 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         this._isReady = true;
         this._ready.resolve();
 
+        if (binaryBuffer.length > 0) {
+          for (const chunk of binaryBuffer) {
+            this._enqueueBinaryOutput(chunk);
+          }
+          binaryBuffer.length = 0;
+        }
         if (buffer) {
-          this._term.write(buffer);
+          this._enqueueOutput(buffer);
           buffer = '';
         }
         session.messageReceived.connect(this._onMessage, this);
@@ -367,6 +378,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       window.clearTimeout(this._resizeSendTimer);
       this._resizeSendTimer = null;
     }
+    if (this._redrawNudgeTimer !== null) {
+      window.clearTimeout(this._redrawNudgeTimer);
+      this._redrawNudgeTimer = null;
+    }
     if (this._escapeResetTimer !== null) {
       window.clearTimeout(this._escapeResetTimer);
       this._escapeResetTimer = null;
@@ -422,6 +437,56 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       await this.session.reconnect();
       this._term.clear();
     }
+  }
+
+  /**
+   * Re-fit, clear stuck TUI sync/style state, and nudge PTY SIGWINCH to force
+   * coding-agent TUIs (e.g. agy / Claude Code / Codex) to repaint cleanly
+   * without dropping scrollback or reconnecting.
+   */
+  redraw(): void {
+    if (this.isDisposed || !this._isReady || !this._term) {
+      return;
+    }
+    if (this._resizeSendTimer !== null) {
+      window.clearTimeout(this._resizeSendTimer);
+      this._resizeSendTimer = null;
+    }
+    if (this._redrawNudgeTimer !== null) {
+      window.clearTimeout(this._redrawNudgeTimer);
+      this._redrawNudgeTimer = null;
+    }
+    this._term.write('\x1b[?2026l\x1b[0m');
+    if (this._options.autoFit) {
+      this._fitAddon.fit();
+    }
+    this._offsetWidth = this.node.offsetWidth;
+    this._offsetHeight = this.node.offsetHeight;
+    try {
+      this._term.clearTextureAtlas();
+    } catch {
+      // Ignore when DOM renderer is active.
+    }
+    const mode = this._options.resizeMode ?? 'follow-active';
+    const rows = this._term.rows;
+    const cols = this._term.cols;
+    if (mode !== 'passive' && rows > 0 && cols > 0) {
+      const nudgeCols = cols > 2 ? cols - 1 : cols + 1;
+      this.session.send({
+        type: 'set_size',
+        content: [rows, nudgeCols, this._offsetHeight, this._offsetWidth]
+      });
+      this._redrawNudgeTimer = window.setTimeout(() => {
+        this._redrawNudgeTimer = null;
+        if (!this.isDisposed && this._term) {
+          this._sendRawSessionSize();
+          this._term.refresh(0, Math.max(0, this._term.rows - 1));
+        }
+      }, 65);
+    }
+    this._term.refresh(0, Math.max(0, rows - 1));
+    this._needsResize = false;
+    this._term.focus();
   }
 
   /**
@@ -742,9 +807,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     if (this._termOpened && !this._webglAddon && !this._webglContextLost) {
       this._applyRenderer(this._options.renderer ?? 'auto');
     }
-    if (this._pendingBinaryBytes > 0 || this._pendingOutput.length > 0) {
-      this._flushPendingOutput();
-    }
+    // Always re-fit before flushing buffered output so TUI frames are parsed
+    // at the current viewport columns instead of a stale/80-col width.
+    this._needsResize = true;
     this.update();
   }
 
@@ -797,10 +862,15 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         ?.setAttribute('aria-describedby', this._escapeInstructionsId);
       this._mountMobileAccessoryBar();
       this._termOpened = true;
+      this._needsResize = true;
     }
 
     if (this._needsResize) {
       this._resizeTerminal();
+    }
+
+    if (this._pendingBinaryBytes > 0 || this._pendingOutput.length > 0) {
+      this._flushPendingOutput();
     }
   }
 
@@ -1150,7 +1220,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       case 'stdout':
         if (msg.binaryContent && msg.binaryContent.byteLength > 0) {
           this._enqueueBinaryOutput(msg.binaryContent);
-          if (this._termOpened && !this.isVisible) {
+          if (this._shouldDeferOutput()) {
             this._scanHiddenBinaryOsc7501(msg.binaryContent);
           }
           this._observeBinaryStdoutForAgentState(msg.binaryContent);
@@ -1160,7 +1230,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         } else if (msg.content) {
           const chunk = msg.content[0] as string;
           this._enqueueOutput(chunk);
-          if (this._termOpened && !this.isVisible && chunk.includes('\x1b]7501;')) {
+          if (this._shouldDeferOutput() && chunk.includes('\x1b]7501;')) {
             for (const payload of extractOsc7501Payloads(chunk)) {
               this._handleOsc7501Data(payload);
             }
@@ -1180,6 +1250,15 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
   }
 
+  private _shouldDeferOutput(): boolean {
+    if (this._termOpened) {
+      return !this.isVisible;
+    }
+    // Defer pre-open output when autoFit is enabled so OP_REPLAY and live TUI
+    // frames are parsed after fitAddon.fit() rather than at xterm's default 80x24.
+    return Boolean(this._options.autoFit);
+  }
+
   private _enqueueBinaryOutput(chunk: Uint8Array): void {
     if (chunk.byteLength === 0) {
       return;
@@ -1194,9 +1273,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this._pendingBinaryChunks.push(chunk);
     this._pendingBinaryBytes += chunk.byteLength;
 
-    // While the pane is hidden in a background tab, buffer bounded output
-    // without running 60 FPS xterm VT parsing/layout on the main thread.
-    if (this._termOpened && !this.isVisible) {
+    // While hidden or awaiting initial fit(), buffer bounded output instead of
+    // parsing at an unopened 80x24 or stale width (which breaks TUI reflow).
+    if (this._shouldDeferOutput()) {
       this._trimHiddenBinaryBuffer();
       return;
     }
@@ -1252,7 +1331,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     this._pendingOutput += chunk;
-    if (this._termOpened && !this.isVisible) {
+    if (this._shouldDeferOutput()) {
       const maxHiddenChars = 512 * 1024;
       if (this._pendingOutput.length > maxHiddenChars) {
         this._pendingOutput = this._pendingOutput.slice(-maxHiddenChars);
@@ -1289,15 +1368,43 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     while (start < bytes.byteLength && (bytes[start] & 0xc0) === 0x80) {
       start += 1;
     }
-    // If the trimmed head does not start with ESC or newline, skip up to the
-    // first newline (within 256 bytes) to avoid dangling escape parameter text.
+    // Prefer aligning to the next DEC Mode 2026 frame start (`\x1b[?2026h`)
+    // or line boundary so trimmed TUI output never starts mid-spinner line.
     if (start < bytes.byteLength && bytes[start] !== 0x1b && bytes[start] !== 0x0a) {
-      const scanEnd = Math.min(bytes.byteLength, start + 256);
+      const scanEnd = Math.min(bytes.byteLength, start + 4096);
+      let bsuPos = -1;
+      let nlPos = -1;
+      let crPos = -1;
       for (let i = start; i < scanEnd; i++) {
-        if (bytes[i] === 0x0a) {
-          start = i + 1;
+        const b = bytes[i];
+        if (
+          bsuPos === -1 &&
+          b === 0x1b &&
+          i + 7 < scanEnd &&
+          bytes[i + 1] === 0x5b &&
+          bytes[i + 2] === 0x3f &&
+          bytes[i + 3] === 0x32 &&
+          bytes[i + 4] === 0x30 &&
+          bytes[i + 5] === 0x32 &&
+          bytes[i + 6] === 0x36 &&
+          bytes[i + 7] === 0x68
+        ) {
+          bsuPos = i;
           break;
         }
+        if (nlPos === -1 && b === 0x0a) {
+          nlPos = i + 1;
+        }
+        if (crPos === -1 && b === 0x0d) {
+          crPos = i;
+        }
+      }
+      if (bsuPos !== -1) {
+        start = bsuPos;
+      } else if (nlPos !== -1) {
+        start = nlPos;
+      } else if (crPos !== -1) {
+        start = crPos;
       }
     }
     return start > 0 ? bytes.subarray(start) : bytes;
@@ -1313,9 +1420,19 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       }
     }
     if (start < text.length && text[start] !== '\x1b' && text[start] !== '\n') {
-      const nl = text.indexOf('\n', start);
-      if (nl !== -1 && nl - start < 256) {
-        start = nl + 1;
+      const bsu = text.indexOf('\x1b[?2026h', start);
+      if (bsu !== -1 && bsu - start < 4096) {
+        start = bsu;
+      } else {
+        const nl = text.indexOf('\n', start);
+        if (nl !== -1 && nl - start < 4096) {
+          start = nl + 1;
+        } else {
+          const cr = text.indexOf('\r', start);
+          if (cr !== -1 && cr - start < 4096) {
+            start = cr;
+          }
+        }
       }
     }
     return start > 0 ? text.slice(start) : text;
@@ -1326,8 +1443,9 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     this._hiddenOutputDropped = false;
-    // CAN (0x18) returns xterm's VT parser from any OSC/DCS/CSI state to GROUND.
-    this._term.write('\x18\x1b[0m');
+    // CAN (0x18) returns xterm's VT parser from any OSC/DCS/CSI state to GROUND,
+    // ESU closes any interrupted synchronized update, and \r resets column to 0.
+    this._term.write('\x18\x1b[?2026l\x1b[0m\r\n');
     if (this._pendingBinaryChunks.length > 0) {
       const head = this._pendingBinaryChunks[0];
       const aligned = this._alignTrimmedBinaryHead(head);
@@ -1471,7 +1589,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
 
     if (
       needMoreFrames &&
-      (!this._termOpened || this.isVisible) &&
+      !this._shouldDeferOutput() &&
       typeof window !== 'undefined' &&
       typeof window.requestAnimationFrame === 'function'
     ) {
@@ -2233,6 +2351,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     window.addEventListener('online', this._onNetworkOrVisibilityRecover);
+    window.addEventListener('focus', this._onWindowFocusSync);
     document.addEventListener(
       'visibilitychange',
       this._onNetworkOrVisibilityRecover
@@ -2245,6 +2364,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       return;
     }
     window.removeEventListener('online', this._onNetworkOrVisibilityRecover);
+    window.removeEventListener('focus', this._onWindowFocusSync);
     document.removeEventListener(
       'visibilitychange',
       this._onNetworkOrVisibilityRecover
@@ -2252,9 +2372,19 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     this._recoveryListenersAttached = false;
   }
 
+  private _onWindowFocusSync = (): void => {
+    if (this.isDisposed || !this.isVisible || !this._termOpened) {
+      return;
+    }
+    this._syncSizeIfActive();
+  };
+
   private _onNetworkOrVisibilityRecover = (): void => {
     if (this.isDisposed || document.visibilityState === 'hidden') {
       return;
+    }
+    if (this.isVisible && this._termOpened) {
+      this._syncSizeIfActive();
     }
     if (this.session.connectionStatus !== 'disconnected') {
       return;
@@ -2278,6 +2408,18 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       } catch {
         // Ignore when DOM renderer is active.
       }
+    }
+    const mode = this._options.resizeMode ?? 'follow-active';
+    const canResizeNow = this._canResizePty(this._lastSentSize === null);
+    // Keep xterm.js cols locked to PTY cols while unfocused/hidden in
+    // follow-active mode so incoming TUI frames are never parsed at a drifted width.
+    if (
+      mode === 'follow-active' &&
+      this._lastSentSize !== null &&
+      !canResizeNow
+    ) {
+      this._needsResize = true;
+      return;
     }
     if (this._options.autoFit) {
       this._fitAddon.fit();
@@ -2325,13 +2467,6 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
       if (!allowInitialUnfocused && !document.hasFocus()) {
         return false;
       }
-      if (
-        !allowInitialUnfocused &&
-        !this._isTerminalFocused() &&
-        this._lastSentSize !== null
-      ) {
-        return false;
-      }
     }
     return true;
   }
@@ -2345,6 +2480,10 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     }
     const mode = this._options.resizeMode ?? 'follow-active';
     if (mode === 'passive') {
+      return;
+    }
+    if (this._needsResize) {
+      this._resizeTerminal();
       return;
     }
     if (
@@ -2391,11 +2530,33 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
     ) {
       return;
     }
-    // Send initial size immediately on connect; debounce subsequent resizes
-    // (sidebar toggle, splitter drag, fullscreen) so full-screen TUIs like agy
-    // or Claude Code receive one clean SIGWINCH instead of a redraw storm.
-    if (allowInitial) {
+    // Send immediately on the leading edge for local terminals (sidebar toggle,
+    // tab switch, fullscreen) so xterm.js and PTY cols stay locked together,
+    // while using trailing settle for high-RTT remote nodes to avoid SIGWINCH storms.
+    const isRemote = this.session.name.startsWith('n__');
+    const settleMs = isRemote ? 320 : 90;
+    if (allowInitial || (!isRemote && this._resizeSendTimer === null)) {
       this._sendRawSessionSize();
+      if (allowInitial) {
+        return;
+      }
+      this._resizeSendTimer = window.setTimeout(() => {
+        this._resizeSendTimer = null;
+        if (this.isDisposed || !this._term) {
+          return;
+        }
+        if (!this._canResizePty(false)) {
+          return;
+        }
+        if (
+          this._lastSentSize &&
+          this._lastSentSize.rows === this._term.rows &&
+          this._lastSentSize.cols === this._term.cols
+        ) {
+          return;
+        }
+        this._sendRawSessionSize();
+      }, settleMs);
       return;
     }
     if (this._resizeSendTimer !== null) {
@@ -2417,7 +2578,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
         return;
       }
       this._sendRawSessionSize();
-    }, 150);
+    }, settleMs);
   }
 
   private _setThemeAttribute(theme: string | null | undefined) {
@@ -3057,6 +3218,7 @@ export class Terminal extends Widget implements ITerminal.ITerminal {
   private _agentSilenceTimer: number | null = null;
   private _titleChangeTimer: number | null = null;
   private _resizeSendTimer: number | null = null;
+  private _redrawNudgeTimer: number | null = null;
   private _shownSshClipboardTip = false;
   private _imageFileInput: HTMLInputElement | null = null;
   private _escapePressedOnce = false;

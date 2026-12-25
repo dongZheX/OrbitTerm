@@ -18,8 +18,7 @@ import { ITranslator, nullTranslator } from '@jupyterlab/translation';
 const COMMAND_HELP_OPEN = 'help:open';
 const NEWS_API_URL = '/lab/api/news';
 const UPDATE_API_URL = '/lab/api/update';
-const PRIVACY_URL =
-  'https://jupyterlab.readthedocs.io/en/latest/privacy_policies.html';
+const RELEASES_URL = 'https://github.com/dongZheX/OrbitTerm/releases';
 
 /**
  * Call the announcement API
@@ -107,24 +106,24 @@ export const announcements: JupyterFrontEndPlugin<void> = {
       if (mustFetchNews === 'none') {
         const notificationId = Notification.emit(
           trans.__(
-            'Would you like to get notified about official Jupyter news?'
+            'Would you like to get notified about OrbitTerm repository releases?'
           ),
           'default',
           {
             autoClose: false,
             actions: [
               {
-                label: trans.__('Open privacy policy'),
-                caption: PRIVACY_URL,
+                label: trans.__('View releases'),
+                caption: RELEASES_URL,
                 callback: event => {
                   event.preventDefault();
                   if (app.commands.hasCommand(COMMAND_HELP_OPEN)) {
                     void app.commands.execute(COMMAND_HELP_OPEN, {
-                      text: trans.__('Privacy policies'),
-                      url: PRIVACY_URL
+                      text: trans.__('OrbitTerm Releases'),
+                      url: RELEASES_URL
                     });
                   } else {
-                    window.open(PRIVACY_URL, '_blank', 'noreferrer');
+                    window.open(RELEASES_URL, '_blank', 'noreferrer');
                   }
                 },
                 displayType: 'link'
@@ -249,7 +248,7 @@ export const announcements: JupyterFrontEndPlugin<void> = {
                 {
                   label: trans.__('Ignore all updates'),
                   caption: trans.__(
-                    'Do not prompt me if a new JupyterLab version is available.'
+                    'Do not prompt me if a new OrbitTerm release is available.'
                   ),
                   callback: () => {
                     settings

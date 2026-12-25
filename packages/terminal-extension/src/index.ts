@@ -39,6 +39,7 @@ import {
 import { ITranslator } from '@jupyterlab/translation';
 import {
   copyIcon,
+  LabIcon,
   linkIcon,
   pasteIcon,
   refreshIcon,
@@ -74,6 +75,7 @@ import type {
 import {
   connectAgentEventsStream,
   createGitWorktree,
+  createJupyterTerminal,
   createRemoteNodeTerminal,
   createSiblingTerminal,
   DEFAULT_ALERT_CONFIG,
@@ -91,9 +93,11 @@ import {
   saveSharedTerminalWorkspace,
   sendAlertWebhook
 } from './agentapi';
+import type { AgentStudioTab, AgentStudioWidget } from './agentstudio';
 import type * as AlertsNS from './alerts';
 import type { TabTitleAlertController, WindowAlertKind } from './alerts';
 import { SystemStatusWidget } from './systemstatus';
+import type { TopologyCanvasWidget } from './topologycanvas';
 
 /**
  * The command IDs used by the terminal plugin.
@@ -580,6 +584,9 @@ function activate(
   let syncPanesEnabled = false;
   let zoomedDock: DockPanel | null = null;
   let savedZoomLayout: DockPanel.ILayoutConfig | null = null;
+  let zoomedActiveWidget: Widget | null = null;
+  let zoomUnzoomScheduled = false;
+  const zoomWatchedWidgets = new Set<Widget>();
   let observedDock: DockPanel | null = null;
   let headerSyncQueued = false;
   const serverTelemetry = new Map<string, IServerTerminalTelemetry>();
@@ -724,15 +731,44 @@ function activate(
   });
 
   const alertedPanes = new Set<string>();
-  const clearPaneAlertLatch = (termName: string): void => {
-    alertedPanes.delete(termName);
-    tabTitleAlerts?.clearAlert(termName);
-    for (const key of Array.from(lastAlertedStamp.keys())) {
+  const mutedAlertPanes = new Set<string>();
+  const activeToastIds = new Map<string, string>();
+  const dismissPaneToasts = (termName: string): void => {
+    for (const [key, toastId] of Array.from(activeToastIds.entries())) {
       if (key.startsWith(`${termName}:`)) {
-        lastAlertedStamp.delete(key);
+        Notification.dismiss(toastId);
+        activeToastIds.delete(key);
       }
     }
   };
+  const clearPaneAlertLatch = (
+    termName: string,
+    options?: { resetCooldown?: boolean; unmute?: boolean }
+  ): void => {
+    alertedPanes.delete(termName);
+    tabTitleAlerts?.clearAlert(termName);
+    dismissPaneToasts(termName);
+    if (options?.unmute) {
+      mutedAlertPanes.delete(termName);
+    }
+    if (options?.resetCooldown !== false) {
+      for (const key of Array.from(lastAlertedStamp.keys())) {
+        if (key.startsWith(`${termName}:`)) {
+          lastAlertedStamp.delete(key);
+        }
+      }
+    }
+  };
+
+  const isPaneVisibleInWindow = (
+    widget: MainAreaWidget<ITerminal.ITerminal> | undefined
+  ): boolean =>
+    Boolean(
+      widget &&
+        !widget.isDisposed &&
+        widget.isVisible &&
+        (typeof document === 'undefined' || !document.hidden)
+    );
 
   const triggerWindowAlert = (
     name: string,
@@ -740,16 +776,19 @@ function activate(
     summary: string | null,
     snippetOverride?: string
   ): void => {
+    if (mutedAlertPanes.has(name)) {
+      return;
+    }
     const isAutoAgentAlert =
       kind === 'needs_attention' || kind === 'error' || kind === 'done';
-    // Alert at most once per pane until the user focuses, types in, or
-    // acknowledges the pane (badges & tab indicator remain visible).
+    // Alert at most once per pane until the user types in or explicitly
+    // acknowledges it (status dots and header pills stay visible).
     if (isAutoAgentAlert && alertedPanes.has(name)) {
       return;
     }
     const now = Date.now();
     const cooldownKey = `${name}:${kind}`;
-    const cooldownMs = kind === 'watch' || kind === 'notify' ? 2000 : 8000;
+    const cooldownMs = kind === 'watch' || kind === 'notify' ? 5000 : 60000;
     const prev = lastAlertedStamp.get(cooldownKey) ?? 0;
     if (now - prev < cooldownMs) {
       return;
@@ -779,19 +818,34 @@ function activate(
             ? 'success'
             : 'info';
 
-    Notification.emit(`${title}: ${body}`, toastKind, {
+    const prevToastId = activeToastIds.get(cooldownKey);
+    if (prevToastId) {
+      Notification.dismiss(prevToastId);
+      activeToastIds.delete(cooldownKey);
+    }
+    const toastId = Notification.emit(`${title}: ${body}`, toastKind, {
       autoClose: 7500,
       actions: [
         {
+          label: trans.__('Mute'),
+          caption: trans.__('Silence further popups for this terminal'),
+          callback: () => {
+            mutedAlertPanes.add(name);
+            tabTitleAlerts?.clearAlert(name);
+            dismissPaneToasts(name);
+          }
+        },
+        {
           label: trans.__('Jump'),
           callback: () => {
-            alertedPanes.delete(name);
             tabTitleAlerts?.clearAlert(name);
+            dismissPaneToasts(name);
             void openOrCreateTerminalWidget(name, 'tab-after');
           }
         }
       ]
     });
+    activeToastIds.set(cooldownKey, toastId);
 
     if (alertConfig.soundEnabled) {
       void getAlertsModule().then(mod => {
@@ -1190,9 +1244,85 @@ function activate(
     });
   };
 
-  const openHarnessSetup = async (): Promise<void> => {
-    const { showHarnessSetupDialog } = await import('./harnesssetup');
-    await showHarnessSetupDialog(serviceManager.serverSettings, trans);
+  let agentStudioWidget: AgentStudioWidget | null = null;
+
+  const openHarnessSetup = async (
+    initialNodeId?: string,
+    initialTab?: AgentStudioTab
+  ): Promise<void> => {
+    if (!agentStudioWidget || agentStudioWidget.isDisposed) {
+      const { AgentStudioWidget } = await import('./agentstudio');
+      agentStudioWidget = new AgentStudioWidget(
+        serviceManager.serverSettings,
+        {
+          onOpenTerminal: (name: string) => {
+            void serviceManager.terminals
+              .refreshRunning()
+              .catch(() => undefined)
+              .then(() => openOrCreateTerminalWidget(name, 'tab-after'))
+              .then(() => {
+                notifySidebar();
+              });
+          },
+          onLaunchCommand: async (nodeId: string, command: string) => {
+            try {
+              const created = await createJupyterTerminal(
+                serviceManager.serverSettings,
+                {
+                  node: nodeId || 'local',
+                  command
+                }
+              );
+              if (!created.ok || !created.terminal) {
+                throw new Error(
+                  trans.__('Failed to create terminal for command.')
+                );
+              }
+              await serviceManager.terminals.refreshRunning();
+              const opened = await openOrCreateTerminalWidget(
+                created.terminal,
+                'tab-after'
+              );
+              if (opened && !opened.isDisposed) {
+                app.shell.activateById(opened.id);
+              }
+              notifySidebar();
+            } catch (err) {
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : trans.__('Failed to launch command in terminal.');
+              Notification.error(msg, { autoClose: 5000 });
+              throw err;
+            }
+          }
+        },
+        translator
+      );
+      agentStudioWidget.disposed.connect(() => {
+        agentStudioWidget = null;
+      });
+    }
+    if (!agentStudioWidget.isAttached) {
+      app.shell.add(agentStudioWidget, 'main');
+    }
+    // Collapse the outer left sidebar so Agent Studio gets full breathing room
+    // instead of showing two competing sidebars side by side.
+    const maybeLabShell = app.shell as {
+      leftCollapsed?: boolean;
+      collapseLeft?: () => void;
+    };
+    if (
+      typeof maybeLabShell.collapseLeft === 'function' &&
+      !maybeLabShell.leftCollapsed
+    ) {
+      maybeLabShell.collapseLeft();
+    }
+    agentStudioWidget.focusTarget(
+      initialNodeId || 'local',
+      initialTab ?? (initialNodeId ? 'harnesses' : 'proxy')
+    );
+    app.shell.activateById(agentStudioWidget.id);
   };
 
   const openAgentRouter = async (): Promise<void> => {
@@ -1527,7 +1657,10 @@ function activate(
     syncMinimalDockTabBars();
     const current = app.shell.currentWidget;
     const isFullscreen = app.commands.isToggled('application:toggle-zen-mode');
-    const zoomed = savedZoomLayout !== null;
+    const zoomed =
+      zoomedDock !== null &&
+      !zoomedDock.isDisposed &&
+      zoomedDock.mode === 'single-document';
 
     // Identify visible terminal panes and locate the spatial top-left corner
     // ONLY in Full Screen mode (avoiding forced layout reflows in normal mode).
@@ -1765,8 +1898,216 @@ function activate(
     });
   };
 
-  const isPaneZoomed = (): boolean =>
-    zoomedDock !== null && zoomedDock.mode === 'single-document';
+  const sanitizeDockAreaConfig = (
+    area: DockLayout.AreaConfig | null,
+    seen: Set<Widget> = new Set()
+  ): DockLayout.AreaConfig | null => {
+    if (!area) {
+      return null;
+    }
+    if (area.type === 'tab-area') {
+      const prevCurrent =
+        area.currentIndex >= 0 && area.currentIndex < area.widgets.length
+          ? area.widgets[area.currentIndex]
+          : null;
+      const widgets: Widget[] = [];
+      for (const widget of area.widgets) {
+        if (!widget.isDisposed && !seen.has(widget)) {
+          seen.add(widget);
+          widgets.push(widget);
+        }
+      }
+      if (widgets.length === 0) {
+        return null;
+      }
+      const nextCurrent = prevCurrent ? widgets.indexOf(prevCurrent) : -1;
+      const currentIndex =
+        nextCurrent >= 0
+          ? nextCurrent
+          : Math.min(Math.max(0, area.currentIndex), widgets.length - 1);
+      return { type: 'tab-area', widgets, currentIndex };
+    }
+    const children: DockLayout.AreaConfig[] = [];
+    const sizes: number[] = [];
+    for (let i = 0; i < area.children.length; i++) {
+      const child = sanitizeDockAreaConfig(area.children[i], seen);
+      if (!child) {
+        continue;
+      }
+      const size = Math.abs(area.sizes[i] ?? 0);
+      if (child.type === 'tab-area' || child.orientation !== area.orientation) {
+        children.push(child);
+        sizes.push(size);
+      } else {
+        children.push(...child.children);
+        sizes.push(...child.sizes);
+      }
+    }
+    if (children.length === 0) {
+      return null;
+    }
+    if (children.length === 1) {
+      return children[0];
+    }
+    const total = sizes.reduce((sum, s) => sum + s, 0);
+    const normalizedSizes =
+      total > 0
+        ? sizes.map(s => s / total)
+        : Array.from({ length: children.length }, () => 1 / children.length);
+    return {
+      type: 'split-area',
+      orientation: area.orientation,
+      children,
+      sizes: normalizedSizes
+    };
+  };
+
+  let restoreFromZoom: (options?: { preserveSelected?: boolean }) => void;
+
+  const onZoomWidgetDisposed = (sender: Widget): void => {
+    zoomWatchedWidgets.delete(sender);
+    if (!zoomedDock || zoomedDock.isDisposed) {
+      clearZoomState();
+      return;
+    }
+    const wasVisible =
+      sender.isVisible ||
+      app.shell.currentWidget === sender ||
+      sender === zoomedActiveWidget;
+    const remainingCount = Array.from(zoomedDock.widgets()).filter(
+      w => !w.isDisposed && w !== sender
+    ).length;
+    if (wasVisible || remainingCount <= 1) {
+      if (!zoomUnzoomScheduled) {
+        zoomUnzoomScheduled = true;
+        // Wait for Widget.dispose() to finish unparenting before restoring.
+        queueMicrotask(() => {
+          if (zoomUnzoomScheduled && zoomedDock && !zoomedDock.isDisposed) {
+            restoreFromZoom({ preserveSelected: false });
+          }
+        });
+      }
+    }
+  };
+
+  const watchZoomWidgets = (dock: DockPanel): void => {
+    for (const widget of dock.widgets()) {
+      if (!widget.isDisposed && !zoomWatchedWidgets.has(widget)) {
+        zoomWatchedWidgets.add(widget);
+        widget.disposed.connect(onZoomWidgetDisposed);
+      }
+    }
+  };
+
+  const onZoomDockLayoutModified = (): void => {
+    if (!zoomedDock || zoomedDock.isDisposed) {
+      clearZoomState();
+      return;
+    }
+    if (zoomedDock.mode !== 'single-document') {
+      clearZoomState();
+      syncMinimalTabMode();
+      sidebar.notifyExternalChange();
+      commands.notifyCommandChanged(CommandIDs.toggleZoomPane);
+      return;
+    }
+    watchZoomWidgets(zoomedDock);
+    const currentSelected = zoomedDock.selectedWidgets().next().value;
+    if (currentSelected && !currentSelected.isDisposed) {
+      zoomedActiveWidget = currentSelected;
+    }
+  };
+
+  const clearZoomState = (): void => {
+    if (zoomedDock && !zoomedDock.isDisposed) {
+      zoomedDock.layoutModified.disconnect(onZoomDockLayoutModified);
+    }
+    for (const widget of zoomWatchedWidgets) {
+      widget.disposed.disconnect(onZoomWidgetDisposed);
+    }
+    zoomWatchedWidgets.clear();
+    zoomedDock = null;
+    savedZoomLayout = null;
+    zoomedActiveWidget = null;
+    zoomUnzoomScheduled = false;
+  };
+
+  restoreFromZoom = (options?: { preserveSelected?: boolean }): void => {
+    const dock = zoomedDock;
+    const saved = savedZoomLayout;
+    const prevZoomed = zoomedActiveWidget;
+    clearZoomState();
+    if (!dock || dock.isDisposed) {
+      return;
+    }
+    const liveWidgets = Array.from(dock.widgets()).filter(w => !w.isDisposed);
+    const selectedBefore = dock.selectedWidgets().next().value ?? null;
+    dock.mode = 'multiple-document';
+
+    // Strip disposed widgets so Lumino cannot resurrect closed panes, and
+    // re-attach any live widgets opened while zoomed so their tabs survive.
+    const inConfig = new Set<Widget>();
+    const sanitizedMain = saved
+      ? sanitizeDockAreaConfig(saved.main, inConfig)
+      : null;
+    const extras = liveWidgets.filter(w => !inConfig.has(w));
+    if (sanitizedMain) {
+      dock.restoreLayout({ main: sanitizedMain });
+      const refWidget =
+        Array.from(inConfig).find(w => !w.isDisposed && w.parent === dock) ??
+        null;
+      for (const extra of extras) {
+        if (!extra.isDisposed && !extra.parent) {
+          dock.addWidget(
+            extra,
+            refWidget ? { mode: 'tab-after', ref: refWidget } : { mode: 'tab-after' }
+          );
+        }
+      }
+    } else if (liveWidgets.length > 0) {
+      const idx =
+        selectedBefore && !selectedBefore.isDisposed
+          ? Math.max(0, liveWidgets.indexOf(selectedBefore))
+          : liveWidgets.length - 1;
+      dock.restoreLayout({
+        main: {
+          type: 'tab-area',
+          widgets: liveWidgets,
+          currentIndex: idx
+        }
+      });
+    }
+
+    const focusCandidate =
+      options?.preserveSelected !== false &&
+      selectedBefore &&
+      !selectedBefore.isDisposed &&
+      selectedBefore.parent === dock
+        ? selectedBefore
+        : prevZoomed && !prevZoomed.isDisposed && prevZoomed.parent === dock
+          ? prevZoomed
+          : dock.selectedWidgets().next().value
+            ? null
+            : (liveWidgets.find(w => !w.isDisposed && w.parent === dock) ??
+              null);
+    if (focusCandidate) {
+      dock.activateWidget(focusCandidate);
+    }
+    syncMinimalTabMode();
+    sidebar.notifyExternalChange();
+    commands.notifyCommandChanged(CommandIDs.toggleZoomPane);
+  };
+
+  const isPaneZoomed = (): boolean => {
+    if (
+      zoomedDock &&
+      (zoomedDock.isDisposed || zoomedDock.mode !== 'single-document')
+    ) {
+      clearZoomState();
+      return false;
+    }
+    return zoomedDock !== null && zoomedDock.mode === 'single-document';
+  };
 
   const isSyncPanesEnabled = (): boolean => syncPanesEnabled;
 
@@ -1785,30 +2126,28 @@ function activate(
     if (!dock) {
       return;
     }
-    if (dock.mode === 'single-document' && zoomedDock === dock) {
-      dock.mode = 'multiple-document';
-      if (savedZoomLayout) {
-        try {
-          dock.restoreLayout(savedZoomLayout);
-        } catch {
-          // Keep current multi-document layout if a widget was disposed.
-        }
-      }
-      savedZoomLayout = null;
-      zoomedDock = null;
-    } else {
-      const active =
-        targetWidget ?? tracker.currentWidget ?? app.shell.currentWidget;
-      if (!active) {
-        return;
-      }
-      savedZoomLayout = dock.saveLayout();
-      zoomedDock = dock;
-      dock.mode = 'single-document';
-      dock.activateWidget(active);
+    if (isPaneZoomed() && zoomedDock === dock) {
+      restoreFromZoom();
+      return;
     }
+    if (zoomedDock && zoomedDock !== dock) {
+      clearZoomState();
+    }
+    const active =
+      targetWidget ?? tracker.currentWidget ?? app.shell.currentWidget;
+    if (!active || active.isDisposed) {
+      return;
+    }
+    savedZoomLayout = dock.saveLayout();
+    zoomedDock = dock;
+    zoomedActiveWidget = active;
+    dock.mode = 'single-document';
+    dock.activateWidget(active);
+    dock.layoutModified.connect(onZoomDockLayoutModified);
+    watchZoomWidgets(dock);
     syncMinimalTabMode();
     sidebar.notifyExternalChange();
+    commands.notifyCommandChanged(CommandIDs.toggleZoomPane);
   };
 
   const ensureUnzoomed = (): void => {
@@ -1950,10 +2289,13 @@ function activate(
     };
     visit(layout.main);
     if (swappedCount === 2) {
-      dock.restoreLayout(layout);
-      app.shell.activateById(widgetA.id);
-      syncMinimalTabMode();
-      return true;
+      const sanitizedMain = sanitizeDockAreaConfig(layout.main);
+      if (sanitizedMain) {
+        dock.restoreLayout({ main: sanitizedMain });
+        app.shell.activateById(widgetA.id);
+        syncMinimalTabMode();
+        return true;
+      }
     }
     return false;
   };
@@ -2011,8 +2353,12 @@ function activate(
         normalize(child);
       }
     };
-    normalize(layout.main);
-    dock.restoreLayout(layout);
+    const sanitizedMain = sanitizeDockAreaConfig(layout.main);
+    if (!sanitizedMain) {
+      return;
+    }
+    normalize(sanitizedMain);
+    dock.restoreLayout({ main: sanitizedMain });
     syncMinimalTabMode();
   };
 
@@ -2028,10 +2374,13 @@ function activate(
       return;
     }
     ensureUnzoomed();
-    const others = Array.from(dock.widgets()).filter(w => w !== target);
+    const others = Array.from(dock.widgets()).filter(
+      w => !w.isDisposed && w !== target
+    );
     if (others.length === 0) {
       return;
     }
+    dock.mode = 'multiple-document';
     const layout: DockPanel.ILayoutConfig = {
       main: {
         type: 'tab-area',
@@ -2043,6 +2392,7 @@ function activate(
     app.shell.activateById(target.id);
     target.content.activate();
     syncMinimalTabMode();
+    sidebar.notifyExternalChange();
   };
 
   const focusPaneInDirection = (
@@ -2494,8 +2844,7 @@ function activate(
   }
   app.shell.add(sidebar, 'left', { rank: 150, type: 'Terminals' });
 
-  let topologyCanvasWidget: import('./topologycanvas').TopologyCanvasWidget | null =
-    null;
+  let topologyCanvasWidget: TopologyCanvasWidget | null = null;
   const openFullTopologyCanvas = async (
     focusNodeId?: string | null
   ): Promise<void> => {
@@ -2555,6 +2904,60 @@ function activate(
     console.warn('Failed to initialize OrbitSwitch Topology sidebar:', err);
   });
 
+  const agentStudioSidebarPromise = import('./agentstudio').then(
+    ({ AgentStudioSidebarWidget }) => {
+      const studioSidebar = new AgentStudioSidebarWidget(
+        serviceManager.serverSettings,
+        openHarnessSetup,
+        translator
+      );
+      app.shell.add(studioSidebar, 'left', {
+        rank: 170,
+        type: 'Agent Studio'
+      });
+
+      // Treat the Activity Bar key icon as a direct full-screen launcher so
+      // clicking it never opens a redundant second Agent Studio sidebar.
+      const interceptStudioTab = (ev: Event): void => {
+        const target = ev.target;
+        if (!(target instanceof Element)) {
+          return;
+        }
+        const tab = target.closest(
+          '.lm-TabBar-tab[data-id="jp-orbit-agent-studio-sidebar"]'
+        );
+        if (!tab) {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.type === 'click') {
+          void openHarnessSetup(undefined, 'overview');
+        }
+      };
+      app.shell.node.addEventListener('pointerdown', interceptStudioTab, true);
+      app.shell.node.addEventListener('mousedown', interceptStudioTab, true);
+      app.shell.node.addEventListener('click', interceptStudioTab, true);
+      studioSidebar.disposed.connect(() => {
+        app.shell.node.removeEventListener(
+          'pointerdown',
+          interceptStudioTab,
+          true
+        );
+        app.shell.node.removeEventListener(
+          'mousedown',
+          interceptStudioTab,
+          true
+        );
+        app.shell.node.removeEventListener('click', interceptStudioTab, true);
+      });
+      return studioSidebar;
+    }
+  );
+  void agentStudioSidebarPromise.catch(err => {
+    console.warn('Failed to initialize Agent Studio sidebar:', err);
+  });
+
   let sidebarNotifyQueued = false;
   const notifySidebar = () => {
     if (sidebarNotifyQueued) {
@@ -2570,7 +2973,9 @@ function activate(
   notifySettingsChanged = notifySidebar;
   tracker.currentChanged.connect((_, widget) => {
     if (widget && !widget.isDisposed) {
-      clearPaneAlertLatch(widget.content.session.name);
+      const tName = widget.content.session.name;
+      tabTitleAlerts?.clearAlert(tName);
+      dismissPaneToasts(tName);
     }
     notifySidebar();
   });
@@ -2578,7 +2983,9 @@ function activate(
     const cur = change?.newValue;
     if (cur && tracker.has(cur as MainAreaWidget<ITerminal.ITerminal>)) {
       const termWidget = cur as MainAreaWidget<ITerminal.ITerminal>;
-      clearPaneAlertLatch(termWidget.content.session.name);
+      const tName = termWidget.content.session.name;
+      tabTitleAlerts?.clearAlert(tName);
+      dismissPaneToasts(tName);
     }
     notifySidebar();
   });
@@ -2687,11 +3094,78 @@ function activate(
       await launchRecipe(map[idx] ?? 'agent-trio');
     }
   });
+  const agentStudioCmdIcon = new LabIcon({
+    name: 'orbitterm:agent-studio-launcher',
+    svgstr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="jp-icon3"><circle cx="8.5" cy="11.5" r="3.5"/><path d="M12 11.5h8.5M17.5 11.5v3M20 11.5v2"/><path d="M5 19.5c1.5-2.1 4.2-3 7-3s5.5.9 7 3" opacity="0.55"/></svg>`
+  });
+  commands.addCommand('terminal:open-agent-studio', {
+    label: trans.__('Agent Studio'),
+    caption: trans.__(
+      'Open Agent Studio (Accounts, Proxy, Base URL & Harnesses)'
+    ),
+    icon: agentStudioCmdIcon,
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: {
+          nodeId: { type: 'string' },
+          tab: { type: 'string' }
+        }
+      }
+    },
+    execute: async args => {
+      const nodeId =
+        typeof args.nodeId === 'string' && args.nodeId.trim()
+          ? args.nodeId.trim()
+          : undefined;
+      const rawTab = typeof args.tab === 'string' ? args.tab.trim() : '';
+      const tab =
+        rawTab === 'harnesses' ||
+        rawTab === 'proxy' ||
+        rawTab === 'providers' ||
+        rawTab === 'accounts'
+          ? rawTab
+          : undefined;
+      await openHarnessSetup(nodeId, tab);
+    }
+  });
+  commands.addCommand('terminal:open-agent-proxy', {
+    label: trans.__('Configure Agent Proxy & Network…'),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: { nodeId: { type: 'string' } }
+      }
+    },
+    execute: async args => {
+      const nodeId =
+        typeof args.nodeId === 'string' && args.nodeId.trim()
+          ? args.nodeId.trim()
+          : undefined;
+      await openHarnessSetup(nodeId, 'proxy');
+    }
+  });
   commands.addCommand('terminal:setup-agent-harnesses', {
-    label: trans.__('One-Click Agent Harness Setup (MCP + Skill)…'),
+    label: trans.__('Agents, Accounts, API Keys & MCP Setup…'),
     describedBy: { args: { type: 'object', properties: {} } },
     execute: async () => {
       await openHarnessSetup();
+    }
+  });
+  commands.addCommand('terminal:agent-doctor', {
+    label: trans.__('Agent & API-Key Doctor (Accounts & Keys)…'),
+    describedBy: {
+      args: {
+        type: 'object',
+        properties: { nodeId: { type: 'string' } }
+      }
+    },
+    execute: async args => {
+      const nodeId =
+        typeof args.nodeId === 'string' && args.nodeId.trim()
+          ? args.nodeId.trim()
+          : undefined;
+      await openHarnessSetup(nodeId);
     }
   });
   commands.addCommand('terminal:open-agent-router', {
@@ -2749,7 +3223,10 @@ function activate(
       CommandIDs.launchRecipe,
       CommandIDs.watchPane,
       CommandIDs.configureAlerts,
-      CommandIDs.manageRemoteNodes
+      CommandIDs.manageRemoteNodes,
+      'terminal:open-agent-studio',
+      'terminal:open-agent-proxy',
+      'terminal:open-topology-canvas'
     ]) {
       palette.addItem({ command: id, category: agenticCategory });
     }
@@ -2783,7 +3260,9 @@ function activate(
       }
       const st = v.hook.state;
       if (st === 'running') {
-        clearPaneAlertLatch(k);
+        // Do not wipe the alert latch or cooldown on transient running ticks,
+        // otherwise oscillating agents (e.g. agy) keep re-popping toasts.
+        tabTitleAlerts?.clearAlert(k);
         continue;
       }
       const shouldNotify =
@@ -2792,10 +3271,7 @@ function activate(
         (st === 'done' && alertConfig.notifyOnDone);
       if (shouldNotify) {
         const w = findTerminalWidget(k);
-        const tabInactive =
-          typeof document !== 'undefined' &&
-          (document.hidden || !document.hasFocus());
-        if (!w || app.shell.currentWidget !== w || tabInactive) {
+        if (!isPaneVisibleInWindow(w)) {
           triggerWindowAlert(k, st, v.hook.summary || null);
         }
       }
@@ -3190,24 +3666,21 @@ function activate(
         return;
       }
       if (change.state === 'running') {
-        clearPaneAlertLatch(name);
+        tabTitleAlerts?.clearAlert(name);
         notifySidebar();
         return;
       }
-      const tabInactive =
-        typeof document !== 'undefined' &&
-        (document.hidden || !document.hasFocus());
-      const paneNotFocused = app.shell.currentWidget !== widget || tabInactive;
+      const paneNotVisible = !isPaneVisibleInWindow(widget);
       if (
         (change.state === 'needs_attention' || change.state === 'error') &&
-        paneNotFocused
+        paneNotVisible
       ) {
         triggerWindowAlert(name, change.state, change.summary);
       } else if (
         change.state === 'done' &&
         prevState === 'running' &&
         alertConfig.notifyOnDone &&
-        paneNotFocused
+        paneNotVisible
       ) {
         triggerWindowAlert(name, 'done', change.summary);
       }
@@ -3261,8 +3734,11 @@ function activate(
         onUploadImage: () => {
           widget.content.pickAndAttachImages?.();
         },
+        onRedraw: () => {
+          widget.content.redraw?.();
+        },
         onClearAttention: () => {
-          clearPaneAlertLatch(name);
+          clearPaneAlertLatch(name, { resetCooldown: true, unmute: true });
           widget.content.clearAgentAttention?.();
           void postTerminalStatus(
             serviceManager.serverSettings,
@@ -3467,6 +3943,11 @@ function activate(
       command: CommandIDs.createNew,
       category: trans.__('Other'),
       rank: 0
+    });
+    launcher.add({
+      command: 'terminal:open-agent-studio',
+      category: trans.__('Other'),
+      rank: 1
     });
   }
 
@@ -4715,6 +5196,7 @@ class ArcTerminalHeader extends Widget {
       onWatchPane: () => void;
       onShareTerminal: () => void;
       onUploadImage: () => void;
+      onRedraw: () => void;
       onClearAttention: () => void;
       onRename: () => void;
       onShutdown: () => void;
@@ -4908,6 +5390,17 @@ class ArcTerminalHeader extends Widget {
     );
     this.node.appendChild(this._imageBtn);
 
+    // Force TUI repaint + SIGWINCH size sync (fixes agy / Claude Code / Codex after split/resize)
+    this._redrawBtn = makeIconBtn(
+      'M13 8a5 5 0 1 1-1.35-3.4|M13 2.5v2.6h-2.6',
+      this._trans.__(
+        'Redraw & Sync Size (fixes TUI display after split or resize)'
+      ),
+      () => this._callbacks.onRedraw(),
+      'jp-Terminal-arcHeaderRedrawBtn'
+    );
+    this.node.appendChild(this._redrawBtn);
+
     // Split Right (left pane + plus on right = unmistakable "add split right")
     this._splitRightBtn = makeIconBtn(
       'R:1.8,2.5,5.2,11,1.4|M11.6 5.5v5|M9.1 8h5',
@@ -5080,6 +5573,7 @@ class ArcTerminalHeader extends Widget {
     onWatchPane: () => void;
     onShareTerminal: () => void;
     onUploadImage: () => void;
+    onRedraw: () => void;
     onClearAttention: () => void;
     onRename: () => void;
     onShutdown: () => void;
@@ -5104,6 +5598,7 @@ class ArcTerminalHeader extends Widget {
   private _watchBtn: HTMLButtonElement;
   private _shareBtn: HTMLButtonElement;
   private _imageBtn: HTMLButtonElement;
+  private _redrawBtn: HTMLButtonElement;
   private _splitRightBtn: HTMLButtonElement;
   private _splitDownBtn: HTMLButtonElement;
   private _zoomBtn: HTMLButtonElement;

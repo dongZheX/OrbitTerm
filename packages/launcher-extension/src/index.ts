@@ -111,21 +111,13 @@ function activate(
 
       const main = new MainAreaWidget({ content: launcher });
 
-      // If there are any other widgets open, remove the launcher close icon.
-      main.title.closable = !!Array.from(shell.widgets('main')).length;
+      main.title.closable = true;
       main.id = id;
 
       shell.add(main, 'main', {
         activate: args['activate'] as boolean,
         ref: args['ref'] as string
       });
-
-      if (labShell) {
-        labShell.layoutModified.connect(() => {
-          // If there is only a launcher open, remove the close icon.
-          main.title.closable = Array.from(labShell.widgets('main')).length > 1;
-        }, main);
-      }
 
       if (defaultBrowser) {
         const onPathChanged = (model: FileBrowserModel) => {
@@ -140,23 +132,6 @@ function activate(
       return main;
     }
   });
-
-  if (labShell) {
-    void Promise.all([app.restored, defaultBrowser?.model.restored]).then(
-      () => {
-        function maybeCreate() {
-          // Create a launcher if there are no open items.
-          if (labShell!.isEmpty('main')) {
-            void commands.execute(CommandIDs.create);
-          }
-        }
-        // When layout is modified, create a launcher if there are no open items.
-        labShell.layoutModified.connect(() => {
-          maybeCreate();
-        });
-      }
-    );
-  }
 
   if (palette) {
     palette.addItem({
@@ -174,6 +149,102 @@ function activate(
         arg.titles[arg.titles.length - 1].owner.id;
 
       return commands.execute(CommandIDs.create, { ref });
+    });
+
+    // Show a quiet, dismiss-free empty workspace state with quick actions when
+    // no tabs are open, instead of forcing an uncloseable Launcher tab or
+    // leaving a dead blank canvas.
+    let emptyOverlay: HTMLDivElement | null = null;
+    const ensureEmptyOverlay = (): HTMLDivElement | null => {
+      const dockNode = document.getElementById('jp-main-dock-panel');
+      if (!dockNode) {
+        return null;
+      }
+      if (emptyOverlay && emptyOverlay.parentElement === dockNode) {
+        return emptyOverlay;
+      }
+      const el = document.createElement('div');
+      el.className = 'jp-LauncherEmptyState';
+      el.hidden = true;
+
+      const inner = document.createElement('div');
+      inner.className = 'jp-LauncherEmptyState-inner';
+
+      const title = document.createElement('div');
+      title.className = 'jp-LauncherEmptyState-title';
+      title.textContent = trans.__('No open tabs');
+      inner.appendChild(title);
+
+      const sub = document.createElement('div');
+      sub.className = 'jp-LauncherEmptyState-sub';
+      sub.textContent = trans.__('Open a terminal, launcher, or pick one from the left sidebar.');
+      inner.appendChild(sub);
+
+      const actions = document.createElement('div');
+      actions.className = 'jp-LauncherEmptyState-actions';
+
+      const makeBtn = (
+        label: string,
+        commandId: string,
+        isPrimary: boolean
+      ): HTMLButtonElement => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isPrimary
+          ? 'jp-LauncherEmptyState-btn is-primary'
+          : 'jp-LauncherEmptyState-btn';
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          void commands.execute(commandId);
+        });
+        return btn;
+      };
+
+      if (commands.hasCommand('terminal:create-new')) {
+        actions.appendChild(
+          makeBtn(trans.__('New Terminal'), 'terminal:create-new', true)
+        );
+      }
+      actions.appendChild(
+        makeBtn(
+          trans.__('Open Launcher'),
+          CommandIDs.create,
+          !commands.hasCommand('terminal:create-new')
+        )
+      );
+      if (commands.hasCommand('terminal:open-agent-studio')) {
+        actions.appendChild(
+          makeBtn(
+            trans.__('Agent Studio'),
+            'terminal:open-agent-studio',
+            false
+          )
+        );
+      }
+      inner.appendChild(actions);
+
+      const hint = document.createElement('div');
+      hint.className = 'jp-LauncherEmptyState-hint';
+      hint.textContent = trans.__('⌘K Search  ·  ⌘⇧L New Launcher');
+      inner.appendChild(hint);
+
+      el.appendChild(inner);
+      dockNode.appendChild(el);
+      emptyOverlay = el;
+      return el;
+    };
+
+    const syncEmptyOverlay = (): void => {
+      const el = ensureEmptyOverlay();
+      if (el) {
+        el.hidden = !labShell.isEmpty('main');
+      }
+    };
+
+    void app.restored.then(() => {
+      syncEmptyOverlay();
+      labShell.layoutModified.connect(syncEmptyOverlay);
+      labShell.currentChanged.connect(syncEmptyOverlay);
     });
   }
 

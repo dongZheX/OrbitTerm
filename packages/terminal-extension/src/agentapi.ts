@@ -852,6 +852,719 @@ export async function applyHarnessSetup(
   });
 }
 
+export interface IAgentDoctorAuth {
+  authenticated: boolean;
+  method:
+    | 'oauth'
+    | 'api_key'
+    | 'api_key_helper'
+    | 'custom_provider'
+    | 'local_session'
+    | 'none'
+    | string;
+  account: string | null;
+  organization: string | null;
+  plan: string | null;
+  model: string | null;
+  baseUrl: string | null;
+  keyPreview: string | null;
+  keySource: string | null;
+  details: string[];
+}
+
+export interface IAgentDoctorItem {
+  id: string;
+  name: string;
+  cli: string;
+  installed: boolean;
+  cliFound: boolean;
+  cliPath: string | null;
+  version: string | null;
+  configFound: boolean;
+  configPath: string;
+  status: 'ready' | 'needs_auth' | 'not_installed';
+  auth: IAgentDoctorAuth;
+  supportsMcp: boolean;
+  mcpConfigured: boolean;
+  skillInstalled: boolean;
+  installCmd: string;
+  loginCmd: string;
+  loginCmdRemote?: string;
+}
+
+export interface IAgentDoctorProvider {
+  id: string;
+  name: string;
+  configured: boolean;
+  envVar: string;
+  maskedKey: string | null;
+  baseUrl: string | null;
+  source: string | null;
+}
+
+export interface IAgentDoctorResponse {
+  ok: boolean;
+  nodeId: string;
+  nodeName?: string;
+  source?: string;
+  error?: string;
+  host: {
+    user: string;
+    home: string;
+    hostname: string;
+    os: string;
+    arch: string;
+  };
+  summary: {
+    total: number;
+    installed: number;
+    ready: number;
+    needsAuth: number;
+    missing: number;
+    mcpConfigured: number;
+    providersConfigured: number;
+  };
+  agents: IAgentDoctorItem[];
+  providers: IAgentDoctorProvider[];
+  checkedAt?: number;
+}
+
+export async function fetchAgentDoctor(
+  settings: ServerConnection.ISettings,
+  nodeId = 'local',
+  forceRefresh = false,
+  includeVersions = true
+): Promise<IAgentDoctorResponse> {
+  const params = new URLSearchParams();
+  params.set('node', nodeId || 'local');
+  if (forceRefresh) {
+    params.set('refresh', '1');
+  }
+  if (!includeVersions) {
+    params.set('versions', '0');
+  }
+  return requestJson<IAgentDoctorResponse>(
+    settings,
+    `lab/api/agent-doctor?${params.toString()}`
+  );
+}
+
+export interface IAgentConfigureResponse {
+  ok: boolean;
+  nodeId?: string;
+  error?: string;
+  configured?: Array<{
+    id: string;
+    ok: boolean;
+    configPath?: string;
+    baseUrl?: string | null;
+    model?: string | null;
+    maskedKey?: string | null;
+    error?: string;
+  }>;
+}
+
+export async function configureAgentProviderApi(
+  settings: ServerConnection.ISettings,
+  payload: {
+    node?: string;
+    agents: string[];
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    providerName?: string;
+    wireApi?: string;
+    clearApiKeyHelper?: boolean;
+  }
+): Promise<IAgentConfigureResponse> {
+  return requestJson<IAgentConfigureResponse>(
+    settings,
+    'lab/api/agent-doctor/configure',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export interface ITestEndpointResponse {
+  ok: boolean;
+  reachable?: boolean;
+  authenticated?: boolean;
+  status?: number;
+  latencyMs?: number;
+  probedUrl?: string | null;
+  modelCount?: number;
+  models?: string[];
+  error?: string;
+}
+
+export async function testAgentEndpointApi(
+  settings: ServerConnection.ISettings,
+  payload: { baseUrl: string; apiKey?: string; protocol?: string }
+): Promise<ITestEndpointResponse> {
+  return requestJson<ITestEndpointResponse>(
+    settings,
+    'lab/api/agent-doctor/test-endpoint',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export interface IAccountProfileItem {
+  id: string;
+  agentId: string;
+  name: string;
+  method?: string | null;
+  account?: string | null;
+  plan?: string | null;
+  model?: string | null;
+  baseUrl?: string | null;
+  keyPreview?: string | null;
+  fileCount: number;
+  hasOAuth?: boolean;
+  remoteSafe?: boolean;
+  savedAt?: number;
+}
+
+export interface IAccountProfilesResponse {
+  ok: boolean;
+  profiles: IAccountProfileItem[];
+  profileId?: string;
+  nodeId?: string;
+  writtenFiles?: string[];
+  error?: string;
+}
+
+export async function fetchAccountProfiles(
+  settings: ServerConnection.ISettings
+): Promise<IAccountProfilesResponse> {
+  return requestJson<IAccountProfilesResponse>(
+    settings,
+    'lab/api/agent-doctor/profiles'
+  );
+}
+
+export async function mutateAccountProfile(
+  settings: ServerConnection.ISettings,
+  payload: {
+    action: 'save' | 'activate' | 'delete';
+    agentId: string;
+    name: string;
+    node?: string;
+  }
+): Promise<IAccountProfilesResponse> {
+  return requestJson<IAccountProfilesResponse>(
+    settings,
+    'lab/api/agent-doctor/profiles',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export interface IProxyPreset {
+  id: string;
+  name: string;
+  httpProxy: string;
+  httpsProxy: string;
+  allProxy?: string;
+  noProxy?: string;
+  displayUrl: string;
+  savedAt?: number;
+}
+
+export interface IDiscoveredProxyPort {
+  port: number;
+  label: string;
+  scheme: string;
+  url: string;
+}
+
+export interface IProxyInspectResponse {
+  ok: boolean;
+  nodeId: string;
+  mode: 'proxy' | 'direct' | 'system' | string;
+  env: {
+    httpProxy: string;
+    httpsProxy: string;
+    allProxy: string;
+    noProxy: string;
+  };
+  claude: {
+    httpProxy: string;
+    httpsProxy: string;
+    noProxy: string;
+    explicitBypass: boolean;
+  };
+  managed: {
+    mode: string;
+    httpProxy: string;
+    httpsProxy: string;
+    allProxy: string;
+    noProxy: string;
+  };
+  discoveredPorts: IDiscoveredProxyPort[];
+  presets: IProxyPreset[];
+  hubProxy?: string;
+  defaultNoProxy?: string;
+  error?: string;
+}
+
+export interface IProxyProbeItem {
+  name: string;
+  url: string;
+  status: number;
+  latencyMs: number;
+  reachable: boolean;
+  blockedByProxy: boolean;
+  verdict: 'reachable' | 'blocked' | 'error' | string;
+  detail: string;
+}
+
+export interface IProxyTestResponse {
+  ok: boolean;
+  nodeId?: string;
+  mode: string;
+  proxyUrl?: string;
+  anyBlockedByProxy: boolean;
+  results: IProxyProbeItem[];
+  error?: string;
+}
+
+export async function fetchAgentProxy(
+  settings: ServerConnection.ISettings,
+  nodeId = 'local'
+): Promise<IProxyInspectResponse> {
+  const params = new URLSearchParams();
+  params.set('node', nodeId || 'local');
+  return requestJson<IProxyInspectResponse>(
+    settings,
+    `lab/api/agent-doctor/proxy?${params.toString()}`
+  );
+}
+
+export async function applyAgentProxy(
+  settings: ServerConnection.ISettings,
+  payload: {
+    action?: 'apply' | 'save_preset' | 'delete_preset';
+    node?: string;
+    mode?: 'proxy' | 'direct' | 'clear';
+    name?: string;
+    httpProxy?: string;
+    httpsProxy?: string;
+    allProxy?: string;
+    noProxy?: string;
+    applyToShell?: boolean;
+    applyToClaude?: boolean;
+    savePresetName?: string;
+    presetId?: string;
+  }
+): Promise<{
+  ok: boolean;
+  nodeId?: string;
+  mode?: string;
+  writtenFiles?: string[];
+  proxy?: IProxyInspectResponse;
+  presets?: IProxyPreset[];
+  error?: string;
+}> {
+  return requestJson(settings, 'lab/api/agent-doctor/proxy', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function testAgentProxy(
+  settings: ServerConnection.ISettings,
+  payload: {
+    node?: string;
+    mode?: 'current' | 'proxy' | 'direct';
+    proxyUrl?: string;
+    presetId?: string;
+    customBaseUrl?: string;
+  }
+): Promise<IProxyTestResponse> {
+  return requestJson<IProxyTestResponse>(
+    settings,
+    'lab/api/agent-doctor/proxy/test',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function syncLocalAgentToNode(
+  settings: ServerConnection.ISettings,
+  payload: { agentId: string; node: string }
+): Promise<{
+  ok: boolean;
+  nodeId?: string;
+  syncedProfile?: string;
+  writtenFiles?: string[];
+  strippedOAuth?: string[];
+  error?: string;
+}> {
+  return requestJson(settings, 'lab/api/agent-doctor/sync-local', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export interface ILaunchProfile {
+  id: string;
+  name: string;
+  harness: string;
+  command: string;
+  cwd: string;
+  alias: string;
+  proxyMode: 'inherit' | 'direct' | 'custom';
+  proxyPresetId?: string;
+  proxyUrl: string;
+  env: Record<string, string>;
+  nodeScope?: string;
+  description?: string;
+  builtin?: boolean;
+  updatedAt?: number;
+}
+
+export interface IGatewayPreset {
+  id: string;
+  name: string;
+  baseUrl: string;
+  maskedKey: string;
+  hasKey: boolean;
+  model: string;
+  providerName: string;
+  agents: string[];
+  clearApiKeyHelper?: boolean;
+  updatedAt?: number;
+}
+
+export interface ISharedResourcesSnapshot {
+  ok: boolean;
+  proxies: Array<{
+    id: string;
+    name: string;
+    displayUrl: string;
+    noProxy: string;
+    savedAt?: number;
+  }>;
+  discoveredLocalPorts: IDiscoveredProxyPort[];
+  gateways: IGatewayPreset[];
+  accounts: IAccountProfileItem[];
+  launchProfiles: ILaunchProfile[];
+}
+
+export async function fetchSharedResources(
+  settings: ServerConnection.ISettings
+): Promise<ISharedResourcesSnapshot> {
+  return requestJson<ISharedResourcesSnapshot>(
+    settings,
+    'lab/api/agent-resources'
+  );
+}
+
+export async function saveGatewayPresetApi(
+  settings: ServerConnection.ISettings,
+  gateway: Partial<IGatewayPreset> & { apiKey?: string }
+): Promise<{ ok: boolean; gateway?: IGatewayPreset; gateways: IGatewayPreset[] }> {
+  return requestJson(settings, 'lab/api/agent-resources/gateways', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'save', gateway })
+  });
+}
+
+export async function deleteGatewayPresetApi(
+  settings: ServerConnection.ISettings,
+  id: string
+): Promise<{ ok: boolean; gateways: IGatewayPreset[] }> {
+  return requestJson(settings, 'lab/api/agent-resources/gateways', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'delete', id })
+  });
+}
+
+export async function applySharedResourceToNodes(
+  settings: ServerConnection.ISettings,
+  payload: {
+    action: 'apply_proxy' | 'apply_gateway' | 'apply_account';
+    nodes: string[];
+    mode?: 'proxy' | 'direct' | 'clear';
+    presetId?: string;
+    httpProxy?: string;
+    httpsProxy?: string;
+    noProxy?: string;
+    applyToShell?: boolean;
+    applyToClaude?: boolean;
+    gatewayId?: string;
+    agents?: string[];
+    agentId?: string;
+    name?: string;
+  }
+): Promise<{
+  ok: boolean;
+  results: Array<{
+    node: string;
+    ok: boolean;
+    error?: string;
+    strippedOAuth?: string[];
+  }>;
+  error?: string;
+}> {
+  return requestJson(settings, 'lab/api/agent-resources', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export interface ILaunchDefaultEntry {
+  command: string;
+  proxyMode: 'inherit' | 'direct';
+}
+
+export interface ILaunchDefaultItem {
+  id: string;
+  name: string;
+  defaultCli: string;
+  command: string;
+  proxyMode: 'inherit' | 'direct';
+  customized: boolean;
+}
+
+export interface ILaunchDefaultSyncResult {
+  nodeId: string;
+  name: string;
+  kind: 'node' | 'peer';
+  status: 'synced' | 'offline' | 'denied' | 'stale' | 'error';
+  method: string;
+  version?: number;
+  message: string;
+}
+
+export interface ILaunchDefaultsResponse {
+  ok: boolean;
+  hubId: string;
+  version: number;
+  updatedAt?: number | null;
+  authority: {
+    role: 'hub' | 'managed';
+    managedBy: string | null;
+    allowChildEdit: boolean;
+    allowChildSync: boolean;
+    sourceHubId: string;
+    syncedAt?: number | null;
+    canEdit: boolean;
+    canSync: boolean;
+  };
+  defaults: Record<string, ILaunchDefaultEntry>;
+  items: ILaunchDefaultItem[];
+  lastSync: ILaunchDefaultSyncResult[];
+  lastSyncAt?: number | null;
+  syncResults?: ILaunchDefaultSyncResult[];
+  syncedCount?: number;
+  totalTargets?: number;
+}
+
+export type AgentInstallTaskStatus =
+  | 'queued'
+  | 'running'
+  | 'installed'
+  | 'skipped'
+  | 'failed';
+
+export interface IAgentInstallTask {
+  key: string;
+  nodeId: string;
+  nodeName: string;
+  agentId: string;
+  agentName: string;
+  installCmd: string;
+  status: AgentInstallTaskStatus;
+  exitCode: number | null;
+  version: string | null;
+  cliPath: string | null;
+  logTail: string;
+  durationMs: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export interface IAgentInstallJob {
+  id: string;
+  status: 'running' | 'done' | 'partial' | 'failed';
+  createdAt: number;
+  finishedAt: number | null;
+  proxyMode: 'inherit' | 'direct' | 'proxy';
+  proxyLabel: string;
+  skipExisting: boolean;
+  summary: {
+    total: number;
+    queued: number;
+    running: number;
+    installed: number;
+    skipped: number;
+    failed: number;
+  };
+  tasks: IAgentInstallTask[];
+}
+
+export async function startAgentBatchInstallApi(
+  settings: ServerConnection.ISettings,
+  payload: {
+    nodes: string[];
+    agents: string[];
+    proxyMode?: 'inherit' | 'direct' | 'proxy';
+    proxyPresetId?: string;
+    proxyUrl?: string;
+    skipExisting?: boolean;
+  }
+): Promise<{ ok: boolean; job: IAgentInstallJob; error?: string }> {
+  return requestJson(settings, 'lab/api/agent-doctor/install', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchAgentInstallJobApi(
+  settings: ServerConnection.ISettings,
+  jobId: string
+): Promise<{ ok: boolean; job: IAgentInstallJob; error?: string }> {
+  return requestJson(
+    settings,
+    `lab/api/agent-doctor/install?jobId=${encodeURIComponent(jobId)}`
+  );
+}
+
+export async function fetchAgentInstallJobsApi(
+  settings: ServerConnection.ISettings
+): Promise<{
+  ok: boolean;
+  jobs: IAgentInstallJob[];
+  catalog?: Array<{ id: string; name: string; installCmd: string }>;
+}> {
+  return requestJson(settings, 'lab/api/agent-doctor/install');
+}
+
+export async function fetchLaunchDefaults(
+  settings: ServerConnection.ISettings
+): Promise<ILaunchDefaultsResponse> {
+  return requestJson<ILaunchDefaultsResponse>(
+    settings,
+    'lab/api/launch-defaults'
+  );
+}
+
+export async function saveLaunchDefaultsApi(
+  settings: ServerConnection.ISettings,
+  payload: {
+    defaults?: Record<string, ILaunchDefaultEntry>;
+    allowChildEdit?: boolean;
+    allowChildSync?: boolean;
+  }
+): Promise<ILaunchDefaultsResponse> {
+  return requestJson<ILaunchDefaultsResponse>(
+    settings,
+    'lab/api/launch-defaults',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'save', ...payload })
+    }
+  );
+}
+
+export async function resetLaunchDefaultsApi(
+  settings: ServerConnection.ISettings
+): Promise<ILaunchDefaultsResponse> {
+  return requestJson<ILaunchDefaultsResponse>(
+    settings,
+    'lab/api/launch-defaults',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'reset' })
+    }
+  );
+}
+
+export async function syncLaunchDefaultsApi(
+  settings: ServerConnection.ISettings,
+  payload: { nodeIds?: string[]; force?: boolean } = {}
+): Promise<ILaunchDefaultsResponse> {
+  return requestJson<ILaunchDefaultsResponse>(
+    settings,
+    'lab/api/launch-defaults',
+    {
+      method: 'POST',
+      body: JSON.stringify({ action: 'sync', ...payload })
+    }
+  );
+}
+
+export async function releaseLaunchDefaultsNodeApi(
+  settings: ServerConnection.ISettings,
+  nodeId: string
+): Promise<{ ok: boolean; nodeId: string; released: boolean; method?: string }> {
+  return requestJson(settings, 'lab/api/launch-defaults', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'release_node', nodeId })
+  });
+}
+
+export async function fetchLaunchProfiles(
+  settings: ServerConnection.ISettings
+): Promise<ILaunchProfile[]> {
+  const res = await requestJson<{ ok: boolean; profiles?: ILaunchProfile[] }>(
+    settings,
+    'lab/api/launch-profiles'
+  );
+  return res.profiles ?? [];
+}
+
+export async function saveLaunchProfileApi(
+  settings: ServerConnection.ISettings,
+  profile: Partial<ILaunchProfile>
+): Promise<{ ok: boolean; profile?: ILaunchProfile; profiles: ILaunchProfile[] }> {
+  return requestJson(settings, 'lab/api/launch-profiles', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'save', profile })
+  });
+}
+
+export async function deleteLaunchProfileApi(
+  settings: ServerConnection.ISettings,
+  id: string
+): Promise<{ ok: boolean; profiles: ILaunchProfile[] }> {
+  return requestJson(settings, 'lab/api/launch-profiles', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'delete', id })
+  });
+}
+
+export async function launchProfileOnNodeApi(
+  settings: ServerConnection.ISettings,
+  payload: {
+    node: string;
+    id?: string;
+    profile?: Partial<ILaunchProfile>;
+    cwd?: string;
+    alias?: string;
+  }
+): Promise<{
+  ok: boolean;
+  terminal?: string;
+  compiledCommand?: string;
+  error?: string;
+}> {
+  return requestJson(settings, 'lab/api/launch-profiles', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'launch', ...payload })
+  });
+}
+
 export interface ISshDeployResult {
   ok: boolean;
   target?: string;

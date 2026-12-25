@@ -7,7 +7,7 @@ import { nullTranslator } from '@jupyterlab/translation';
 import { ReactWidget, refreshIcon } from '@jupyterlab/ui-components';
 import type { Message } from '@lumino/messaging';
 import React, { useCallback, useMemo, useState } from 'react';
-import type { IRouterAgentRoute } from './agentapi';
+import type { IAgentDoctorItem, IRouterAgentRoute } from './agentapi';
 import {
   closeJupyterTerminal,
   connectJupyterNode,
@@ -16,6 +16,10 @@ import {
   deleteRouterPeer,
   operateRouterRoute
 } from './agentapi';
+import {
+  ProgramIconCapsule,
+  resolveProgramIconKind
+} from './programicons';
 import type {
   IInspectSnapshot,
   ITopologyActions,
@@ -26,7 +30,10 @@ import {
   formatTransportBadge,
   getGpuPercent,
   getTransportClass,
+  HarnessKeyGlyph,
+  NodeHarnessesStrip,
   orbitTopologyIcon,
+  QuickLaunchHarnessButtons,
   RouteItemCard,
   routeMatchesSearch,
   shortNodeLabel,
@@ -327,6 +334,14 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>(
     {}
   );
+  const [expandedRoutes, setExpandedRoutes] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [expandAllRoutes, setExpandAllRoutes] = useState<boolean>(false);
+  const [nodeAgentsMap, setNodeAgentsMap] = useState<
+    Record<string, IAgentDoctorItem[]>
+  >({});
+  const [showCustomSpawn, setShowCustomSpawn] = useState<boolean>(false);
 
   // Quick-connect inline panel state
   const [showConnectForm, setShowConnectForm] = useState<boolean>(false);
@@ -763,6 +778,21 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
           </button>
           <span className="jp-OrbitTopo-crumbSep">/</span>
           <span className="jp-OrbitTopo-crumbCur">{selectedNode.name}</span>
+          <button
+            type="button"
+            className={`jp-OrbitTopo-densityBtn ${expandAllRoutes ? 'is-active' : ''}`}
+            onClick={() => {
+              setExpandAllRoutes(prev => !prev);
+              setExpandedRoutes({});
+            }}
+            title={
+              expandAllRoutes
+                ? trans.__('Switch all items back to compact tree rows')
+                : trans.__('Expand all terminal cards')
+            }
+          >
+            {expandAllRoutes ? trans.__('Compact') : trans.__('Expand')}
+          </button>
         </div>
       ) : (
         <div className="jp-OrbitTopo-controls">
@@ -791,6 +821,21 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              className={`jp-OrbitTopo-densityBtn ${expandAllRoutes ? 'is-active' : ''}`}
+              onClick={() => {
+                setExpandAllRoutes(prev => !prev);
+                setExpandedRoutes({});
+              }}
+              title={
+                expandAllRoutes
+                  ? trans.__('Switch all items back to compact tree rows')
+                  : trans.__('Expand all terminal cards')
+              }
+            >
+              {expandAllRoutes ? trans.__('Compact') : trans.__('Expand')}
+            </button>
           </div>
         </div>
       )}
@@ -847,18 +892,31 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                       }}
                       title={node.name}
                     >
+                      {!isDrilled && (
+                        <span
+                          className={`jp-OrbitTopo-chevron ${isCollapsed ? '' : 'is-open'}`}
+                          aria-hidden="true"
+                        >
+                          <svg
+                            viewBox="0 0 12 12"
+                            width="11"
+                            height="11"
+                            fill="none"
+                          >
+                            <path
+                              d="M4.2 2.7L7.8 6L4.2 9.3"
+                              stroke="currentColor"
+                              strokeWidth="1.55"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                      )}
                       <span
                         className={`jp-OrbitTopo-dot ${node.online ? 'is-online' : 'is-offline'}`}
                       />
                       <span className="jp-OrbitTopo-nodeName">{node.name}</span>
-                      {!isDrilled && (
-                        <span
-                          className="jp-OrbitTopo-chevron"
-                          aria-hidden="true"
-                        >
-                          {isCollapsed ? '▸' : '▾'}
-                        </span>
-                      )}
                     </button>
 
                     {!isDrilled && (
@@ -886,6 +944,30 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                       <span className="jp-OrbitTopo-nodeCounts">
                         {`${agentCount}A · ${termCount}T`}
                       </span>
+                      {agentCount > 0 && (
+                        <span className="jp-OrbitTopo-liveHarnessIcons">
+                          {Array.from(
+                            new Set(
+                              node.routes
+                                .filter(r => r.isAgent)
+                                .map(r =>
+                                  resolveProgramIconKind({
+                                    agentKind: r.agentKind,
+                                    foregroundProcess: r.foregroundProcess
+                                  })
+                                )
+                            )
+                          )
+                            .slice(0, 4)
+                            .map(kind => (
+                              <ProgramIconCapsule
+                                key={kind}
+                                kind={kind}
+                                size="xs"
+                              />
+                            ))}
+                        </span>
+                      )}
                     </div>
 
                     {canSpawn && node.online && (
@@ -917,115 +999,163 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
 
                 <TelemetryBar stats={node.stats} trans={trans} />
 
-                {/* Child-node Drill-Down: Rich Create Terminal Bar + Quick Agent Launchers */}
-                {isDrilled && canSpawn && node.online && (
-                  <div className="jp-OrbitTopo-spawnPanel">
-                    <div className="jp-OrbitTopo-spawnHead">
-                      <span>{trans.__('New Terminal on %1', node.name)}</span>
-                      <div className="jp-OrbitTopo-quickLaunch">
-                        {(['claude', 'agy', 'codex'] as const).map(agentCmd => (
-                          <button
-                            key={agentCmd}
-                            type="button"
-                            className="jp-OrbitTopo-presetBtn"
-                            disabled={isSpawning}
-                            title={trans.__(
-                              'Open a new terminal on %1 and start %2',
-                              node.name,
-                              agentCmd
-                            )}
-                            onClick={() =>
-                              void handleCreateTerminalOnNode(node.id, {
-                                cwd: newTermCwd,
-                                command: agentCmd,
-                                alias: newTermAlias || undefined
-                              })
-                            }
-                          >
-                            {`+ ${agentCmd}`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                {isDrilled && (
+                  <NodeHarnessesStrip
+                    node={node}
+                    serverSettings={serverSettings}
+                    trans={trans}
+                    disabled={isSpawning}
+                    onLaunchAgent={agentCmd =>
+                      void handleCreateTerminalOnNode(node.id, {
+                        cwd: newTermCwd,
+                        command: agentCmd,
+                        alias: newTermAlias || undefined
+                      })
+                    }
+                    onOpenHarnessSetup={actions.openHarnessSetup}
+                    onLoaded={agents =>
+                      setNodeAgentsMap(prev => ({ ...prev, [node.id]: agents }))
+                    }
+                  />
+                )}
 
-                    <div className="jp-OrbitTopo-spawnFields">
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__('Working dir / CWD (optional)')}
-                        value={newTermCwd}
-                        onChange={e => setNewTermCwd(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__(
-                          'Initial command (optional, e.g. nvidia-smi)'
-                        )}
-                        value={newTermCmd}
-                        onChange={e => setNewTermCmd(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__(
-                          'Alias (optional, e.g. @gpu/train)'
-                        )}
-                        value={newTermAlias}
-                        onChange={e => setNewTermAlias(e.target.value)}
-                      />
+                {/* Child-node Drill-Down: Compact 1-Click Agent Launchers (Custom fields collapsed by default) */}
+                {isDrilled && canSpawn && node.online && (
+                  <div className="jp-OrbitTopo-spawnPanel is-compact">
+                    <div className="jp-OrbitTopo-spawnHead">
+                      <span>{trans.__('Quick Launch')}</span>
                       <button
                         type="button"
-                        className="jp-OrbitTopo-actBtn is-primary jp-OrbitTopo-spawnSubmit"
-                        disabled={isSpawning}
-                        onClick={() =>
-                          void handleCreateTerminalOnNode(node.id, {
-                            cwd: newTermCwd,
-                            command: newTermCmd,
-                            alias: newTermAlias
-                          })
-                        }
+                        className={`jp-OrbitTopo-harnessCfgBtn ${showCustomSpawn ? 'is-accent' : ''}`}
+                        onClick={() => setShowCustomSpawn(v => !v)}
+                        title={trans.__(
+                          'Specify custom working directory, initial command, or alias'
+                        )}
                       >
-                        {isSpawning
-                          ? trans.__('Creating…')
-                          : trans.__('Create & Open Terminal')}
+                        {showCustomSpawn
+                          ? trans.__('Hide Custom')
+                          : trans.__('Custom…')}
                       </button>
                     </div>
+
+                    <QuickLaunchHarnessButtons
+                      nodeName={node.name}
+                      serverSettings={serverSettings}
+                      disabled={isSpawning}
+                      installedAgents={nodeAgentsMap[node.id]}
+                      trans={trans}
+                      onLaunch={agentCmd =>
+                        void handleCreateTerminalOnNode(node.id, {
+                          cwd: newTermCwd,
+                          command: agentCmd,
+                          alias: newTermAlias || undefined
+                        })
+                      }
+                    />
+
+                    {showCustomSpawn && (
+                      <div className="jp-OrbitTopo-spawnFields">
+                        <input
+                          type="text"
+                          className="jp-OrbitTopo-input"
+                          placeholder={trans.__('Working dir / CWD (optional)')}
+                          value={newTermCwd}
+                          onChange={e => setNewTermCwd(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          className="jp-OrbitTopo-input"
+                          placeholder={trans.__(
+                            'Initial command (optional, e.g. nvidia-smi)'
+                          )}
+                          value={newTermCmd}
+                          onChange={e => setNewTermCmd(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          className="jp-OrbitTopo-input"
+                          placeholder={trans.__(
+                            'Alias (optional, e.g. @gpu/train)'
+                          )}
+                          value={newTermAlias}
+                          onChange={e => setNewTermAlias(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="jp-OrbitTopo-actBtn is-primary jp-OrbitTopo-spawnSubmit"
+                          disabled={isSpawning}
+                          onClick={() =>
+                            void handleCreateTerminalOnNode(node.id, {
+                              cwd: newTermCwd,
+                              command: newTermCmd,
+                              alias: newTermAlias
+                            })
+                          }
+                        >
+                          {isSpawning
+                            ? trans.__('Creating…')
+                            : trans.__('Create & Open Terminal')}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {!isCollapsed && (
-                  <div className="jp-OrbitTopo-routesList">
+                  <div className="jp-OrbitTopo-routesList is-tree" role="group">
                     {nodeRoutes.length === 0 ? (
-                      <div className="jp-OrbitTopo-nodeEmpty">
-                        <span>
-                          {trans.__('No active terminals on this node.')}
-                        </span>
-                        {canSpawn && node.online && (
-                          <button
-                            type="button"
-                            className="jp-OrbitTopo-linkBtn"
-                            onClick={() =>
-                              void handleCreateTerminalOnNode(node.id)
-                            }
-                          >
-                            {trans.__('+ Create first terminal')}
-                          </button>
-                        )}
+                      <div className="jp-OrbitTopo-treeLeaf is-empty">
+                        <div className="jp-OrbitTopo-nodeEmpty">
+                          <span>
+                            {trans.__('No active terminals on this node.')}
+                          </span>
+                          {canSpawn && node.online && (
+                            <button
+                              type="button"
+                              className="jp-OrbitTopo-linkBtn"
+                              onClick={() =>
+                                void handleCreateTerminalOnNode(node.id)
+                              }
+                            >
+                              {trans.__('+ Create first terminal')}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ) : (
-                      nodeRoutes.map(route => (
-                        <RouteItemCard
-                          key={route.address}
-                          route={route}
-                          trans={trans}
-                          busyRoute={busyRoute}
-                          inspectData={inspectData}
-                          onOpenTerminal={actions.openTerminal}
-                          onAction={(r, act) => void handleRouteAction(r, act)}
-                          onClearInspect={() => setInspectData(null)}
-                        />
-                      ))
+                      nodeRoutes.map(route => {
+                        const isRouteExpanded =
+                          expandedRoutes[route.address] ?? expandAllRoutes;
+                        return (
+                          <div
+                            key={route.address}
+                            className={`jp-OrbitTopo-treeLeaf ${
+                              isRouteExpanded ? 'is-expanded' : ''
+                            }`}
+                          >
+                            <RouteItemCard
+                              route={route}
+                              trans={trans}
+                              busyRoute={busyRoute}
+                              inspectData={inspectData}
+                              expanded={isRouteExpanded}
+                              onToggleExpand={() =>
+                                setExpandedRoutes(prev => ({
+                                  ...prev,
+                                  [route.address]: !(
+                                    prev[route.address] ?? expandAllRoutes
+                                  )
+                                }))
+                              }
+                              onOpenTerminal={actions.openTerminal}
+                              onAction={(r, act) =>
+                                void handleRouteAction(r, act)
+                              }
+                              onClearInspect={() => setInspectData(null)}
+                            />
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -1037,7 +1167,7 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
                       className="jp-OrbitTopo-actBtn is-danger"
                       onClick={() => void handleDisconnectNode(node)}
                     >
-                      {trans.__('Disconnect Node')}
+                      {trans.__('Disconnect')}
                     </button>
                   </div>
                 )}
@@ -1071,9 +1201,18 @@ function TopologySidebarPanel(props: ITopologyPanelProps): React.ReactElement {
           <button
             type="button"
             className="jp-OrbitTopo-footBtn"
-            onClick={() => void actions.openHarnessSetup?.()}
+            title={trans.__(
+              'Open full-screen Agent Studio (Accounts, Proxy, Base URL & Harnesses)'
+            )}
+            onClick={() =>
+              void actions.openHarnessSetup?.(
+                selectedNodeId ?? undefined,
+                'harnesses'
+              )
+            }
           >
-            {trans.__('MCP Setup')}
+            <HarnessKeyGlyph />
+            <span>{trans.__('Studio')}</span>
           </button>
         )}
       </div>

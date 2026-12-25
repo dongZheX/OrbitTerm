@@ -56,6 +56,11 @@ export namespace ITerminal {
     reconnect?(): Promise<void>;
 
     /**
+     * Re-fit, clear stuck TUI modes, and nudge PTY SIGWINCH to repaint cleanly.
+     */
+    redraw?(): void;
+
+    /**
      * Check if terminal has any text selected.
      */
     hasSelection(): boolean;

@@ -26,8 +26,8 @@
   "additionalProperties": false,
   "properties": {
     "checkForUpdates": {
-      "title": "Check for JupyterLab updates",
-      "description": "Whether to check for newer versions of JupyterLab or not. It requires `fetchNews` to be set to Always (`true`) to be active. If `true`, it will make a request to a website.",
+      "title": "Check for OrbitTerm updates",
+      "description": "Whether to check GitHub Releases for newer versions of OrbitTerm. If `true`, it queries the OrbitTerm repository.",
       "type": "boolean",
       "default": true
     },
@@ -38,8 +38,8 @@
       "default": false
     },
     "fetchNews": {
-      "title": "Fetch official Jupyter news",
-      "description": "Whether to fetch news from the Jupyter news feed. If Always (`true`), it will make a request to a website.",
+      "title": "Fetch OrbitTerm release notes",
+      "description": "Whether to fetch release notes from the OrbitTerm GitHub Releases Atom feed. If Always (`true`), it will make a request to GitHub.",
       "type": "string",
       "oneOf": [
         { "const": "true", "title": "Always" },

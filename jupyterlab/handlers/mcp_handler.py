@@ -809,6 +809,198 @@ _MCP_TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "orbitterm_agent_doctor",
+        "description": (
+            "Inspect an account's installed AI coding agents (Claude Code, Codex, Antigravity/agy, "
+            "Gemini CLI, Cursor, OpenCode, Aider, GitHub Copilot), active OAuth accounts/subscriptions, "
+            "active models/base URLs, OrbitTerm MCP/Skill status, and strictly masked provider API keys "
+            "on `local` or ANY connected remote cluster / Jupyter node."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "node": {
+                    "type": "string",
+                    "description": "Target nodeId or 'local' (default 'local').",
+                    "default": "local",
+                },
+                "refresh": {
+                    "type": "boolean",
+                    "description": "Bypass the short cache and force a fresh scan (default false).",
+                    "default": False,
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_agent_configure",
+        "description": (
+            "Configure custom LLM gateway `base_url`, `api_key`, and `model` for AI coding agents "
+            "(claude, codex, opencode, gemini, aider) on `local` or any remote node, test a `base_url` "
+            "endpoint, or manage Orca/Cockpit-Tools multi-account credential profiles (list/save/activate/delete)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["configure", "test_endpoint", "list_profiles", "save_profile", "activate_profile", "delete_profile"],
+                    "description": "Operation to perform.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Target nodeId or 'local' (default 'local').",
+                    "default": "local",
+                },
+                "agents": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Target agent IDs for `configure` (e.g. ['claude', 'codex', 'opencode']).",
+                },
+                "base_url": {
+                    "type": "string",
+                    "description": "Custom OpenAI/Anthropic/OneAPI gateway base URL.",
+                },
+                "api_key": {
+                    "type": "string",
+                    "description": "API key / bearer token for the gateway (written with mode 0600, never echoed raw).",
+                },
+                "model": {
+                    "type": "string",
+                    "description": "Default model ID (e.g. 'claude-opus-4-8', 'gpt-5.4').",
+                },
+                "provider_name": {
+                    "type": "string",
+                    "description": "Provider slug for Codex / OpenCode (e.g. 'oneapi', 'openrouter').",
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "Agent ID for profile actions (claude, codex, gemini, opencode, copilot, aider).",
+                },
+                "profile_name": {
+                    "type": "string",
+                    "description": "Profile name for save/activate/delete.",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_agent_proxy",
+        "description": (
+            "Inspect, auto-discover local proxy ports (Clash/Mihomo/V2Ray/etc.), test AI API connectivity "
+            "(Anthropic/OpenAI/Gemini), apply proxy or direct-bypass mode on `local` or any remote node, "
+            "or 1-click sync a working local agent account to a remote node."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["inspect", "test", "apply", "sync_local"],
+                    "description": "Action to perform.",
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Target host: 'local' (default) or remote node ID.",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["proxy", "direct", "clear", "current"],
+                    "description": "For apply: proxy / direct (bypass broken corporate proxy) / clear. For test: current / proxy / direct.",
+                },
+                "proxy_url": {
+                    "type": "string",
+                    "description": "Proxy URL (e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:10808).",
+                },
+                "no_proxy": {
+                    "type": "string",
+                    "description": "Comma-separated NO_PROXY list.",
+                },
+                "agent_id": {
+                    "type": "string",
+                    "description": "For sync_local: agent ID to clone from Local Hub to remote node (claude, codex, gemini, opencode, copilot, aider).",
+                },
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_launch_profile",
+        "description": (
+            "List, save, delete, or 1-click launch reusable custom terminal/agent Launch Profiles "
+            "(command, flags, cwd, alias, proxyMode direct/custom/inherit, env vars) on `local` or any remote node."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "save", "delete", "launch"],
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Target host for launch ('local' or remote node ID).",
+                },
+                "id": {
+                    "type": "string",
+                    "description": "Profile ID for delete or launch.",
+                },
+                "name": {"type": "string", "description": "Profile name when saving."},
+                "harness": {
+                    "type": "string",
+                    "description": "Harness icon key (claude, codex, agy, gemini, opencode, cursor, aider, copilot, shell).",
+                },
+                "command": {"type": "string", "description": "Startup command/flags."},
+                "cwd": {"type": "string", "description": "Optional working directory."},
+                "alias": {"type": "string", "description": "Optional terminal alias."},
+                "proxy_mode": {
+                    "type": "string",
+                    "enum": ["inherit", "direct", "custom"],
+                },
+                "proxy_url": {"type": "string"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "orbitterm_shared_resources",
+        "description": (
+            "Access OrbitTerm's host-independent Shared Resource Library (Global Proxies, LLM Gateways, "
+            "Account Vault & Launch Presets) and apply/pull any shared proxy, gateway, or account onto "
+            "one or more machines (`local` or remote cluster nodes)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "apply_proxy", "apply_gateway", "apply_account", "save_gateway"],
+                },
+                "nodes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Target machine IDs (e.g. ['local', 'tjzj_0240']).",
+                },
+                "preset_id": {"type": "string", "description": "Global Proxy preset ID for apply_proxy."},
+                "mode": {"type": "string", "enum": ["proxy", "direct", "clear"]},
+                "gateway_id": {"type": "string", "description": "Global Gateway ID for apply_gateway."},
+                "agent_id": {"type": "string", "description": "Agent ID for apply_account."},
+                "profile_name": {"type": "string", "description": "Account Vault profile name for apply_account."},
+                "name": {"type": "string", "description": "Gateway display name for save_gateway."},
+                "base_url": {"type": "string", "description": "Base URL for save_gateway."},
+                "api_key": {"type": "string", "description": "API key for save_gateway."},
+                "model": {"type": "string", "description": "Default model for save_gateway."},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -1531,6 +1723,204 @@ async def _call_mcp_tool(
             code=str(args["code"]) if args.get("code") is not None else None,
             timeout=max(1.0, min(300.0, float(args.get("timeout") or 60.0))),
         )
+
+    if name == "orbitterm_agent_doctor":
+        from .agent_doctor import inspect_agent_environment, inspect_remote_node_agents
+
+        node_id = str(args.get("node") or "local").strip() or "local"
+        force_refresh = bool(args.get("refresh", False))
+        if node_id == "local":
+            return await asyncio.to_thread(
+                inspect_agent_environment,
+                node_id="local",
+                force_refresh=force_refresh,
+            )
+        return await inspect_remote_node_agents(
+            settings, node_id, force_refresh=force_refresh
+        )
+
+    if name == "orbitterm_agent_configure":
+        from .agent_config import (
+            activate_profile_on_node,
+            configure_agent_on_node,
+            delete_account_profile,
+            list_account_profiles,
+            save_account_profile,
+            test_provider_endpoint,
+        )
+
+        act = str(args.get("action") or "configure").strip().lower()
+        node_id = str(args.get("node") or "local").strip() or "local"
+        if act == "configure":
+            raw_agents = args.get("agents")
+            agents = [str(a) for a in raw_agents] if isinstance(raw_agents, list) else ["claude"]
+            return await configure_agent_on_node(
+                settings,
+                node_id=node_id,
+                agents=agents,
+                base_url=str(args.get("base_url") or ""),
+                api_key=str(args.get("api_key") or ""),
+                model=str(args.get("model") or ""),
+                provider_name=str(args.get("provider_name") or ""),
+            )
+        if act == "test_endpoint":
+            return await asyncio.to_thread(
+                test_provider_endpoint,
+                str(args.get("base_url") or ""),
+                str(args.get("api_key") or ""),
+            )
+        if act == "list_profiles":
+            return {"ok": True, "profiles": await asyncio.to_thread(list_account_profiles)}
+        if act == "save_profile":
+            return await asyncio.to_thread(
+                save_account_profile,
+                str(args.get("agent_id") or ""),
+                str(args.get("profile_name") or ""),
+            )
+        if act == "activate_profile":
+            return await activate_profile_on_node(
+                settings,
+                agent_id=str(args.get("agent_id") or ""),
+                profile_name=str(args.get("profile_name") or ""),
+                node_id=node_id,
+            )
+        if act == "delete_profile":
+            return await asyncio.to_thread(
+                delete_account_profile,
+                str(args.get("agent_id") or ""),
+                str(args.get("profile_name") or ""),
+            )
+        raise ValueError(f"Unknown action for orbitterm_agent_configure: {act}")
+
+    if name == "orbitterm_agent_proxy":
+        from .agent_proxy import (
+            apply_proxy_on_node,
+            inspect_proxy_on_node,
+            sync_local_agent_to_node,
+            test_proxy_on_node,
+        )
+
+        act = str(args.get("action") or "inspect").strip().lower()
+        node_id = str(args.get("node") or "local").strip() or "local"
+        if act == "inspect":
+            return await inspect_proxy_on_node(settings, node_id)
+        if act == "test":
+            return await test_proxy_on_node(
+                settings,
+                node_id=node_id,
+                mode=str(args.get("mode") or "current"),
+                proxy_url=str(args.get("proxy_url") or ""),
+            )
+        if act == "apply":
+            purl = str(args.get("proxy_url") or "").strip()
+            return await apply_proxy_on_node(
+                settings,
+                node_id=node_id,
+                mode=str(args.get("mode") or "proxy"),
+                http_proxy=purl,
+                https_proxy=purl,
+                no_proxy=str(args.get("no_proxy") or ""),
+            )
+        if act == "sync_local":
+            return await sync_local_agent_to_node(
+                settings,
+                agent_id=str(args.get("agent_id") or "claude"),
+                target_node=node_id,
+            )
+        raise ValueError(f"Unknown action for orbitterm_agent_proxy: {act}")
+
+    if name == "orbitterm_launch_profile":
+        from .jupyter_control import create_terminal_any
+        from .launch_profiles import (
+            build_launch_command,
+            delete_launch_profile,
+            list_launch_profiles,
+            save_launch_profile,
+        )
+
+        act = str(args.get("action") or "list").strip().lower()
+        if act == "list":
+            return {"ok": True, "profiles": await asyncio.to_thread(list_launch_profiles)}
+        if act == "save":
+            entry, profs = await asyncio.to_thread(
+                save_launch_profile,
+                {
+                    "id": args.get("id") or "",
+                    "name": args.get("name") or "",
+                    "harness": args.get("harness") or "shell",
+                    "command": args.get("command") or "",
+                    "cwd": args.get("cwd") or "",
+                    "alias": args.get("alias") or "",
+                    "proxyMode": args.get("proxy_mode") or "inherit",
+                    "proxyUrl": args.get("proxy_url") or "",
+                },
+            )
+            return {"ok": True, "profile": entry, "profiles": profs}
+        if act == "delete":
+            profs = await asyncio.to_thread(delete_launch_profile, str(args.get("id") or ""))
+            return {"ok": True, "profiles": profs}
+        if act == "launch":
+            all_p = await asyncio.to_thread(list_launch_profiles)
+            pid = str(args.get("id") or "").strip()
+            prof = next((p for p in all_p if p.get("id") == pid), None)
+            if not prof:
+                raise ValueError(f"Launch profile not found: {pid}")
+            cmd = build_launch_command(prof)
+            return await create_terminal_any(
+                settings,
+                node=str(args.get("node") or "local"),
+                cwd=str(args.get("cwd") or prof.get("cwd") or "").strip() or None,
+                command=cmd or None,
+                alias=str(args.get("alias") or prof.get("alias") or "").strip() or None,
+            )
+        raise ValueError(f"Unknown action for orbitterm_launch_profile: {act}")
+
+    if name == "orbitterm_shared_resources":
+        from .agent_resources import (
+            apply_account_to_nodes,
+            apply_gateway_to_nodes,
+            apply_proxy_preset_to_nodes,
+            get_shared_resources_snapshot,
+            save_gateway_preset,
+        )
+
+        act = str(args.get("action") or "list").strip().lower()
+        raw_nodes = args.get("nodes")
+        nodes = [str(n) for n in raw_nodes if isinstance(n, str)] if isinstance(raw_nodes, list) and raw_nodes else ["local"]
+        if act == "list":
+            return await asyncio.to_thread(get_shared_resources_snapshot)
+        if act == "apply_proxy":
+            return await apply_proxy_preset_to_nodes(
+                settings,
+                nodes=nodes,
+                mode=str(args.get("mode") or "proxy"),
+                preset_id=str(args.get("preset_id") or ""),
+            )
+        if act == "apply_gateway":
+            return await apply_gateway_to_nodes(
+                settings,
+                gateway_id=str(args.get("gateway_id") or ""),
+                nodes=nodes,
+            )
+        if act == "apply_account":
+            return await apply_account_to_nodes(
+                settings,
+                agent_id=str(args.get("agent_id") or ""),
+                profile_name=str(args.get("profile_name") or ""),
+                nodes=nodes,
+            )
+        if act == "save_gateway":
+            entry, gws = await asyncio.to_thread(
+                save_gateway_preset,
+                {
+                    "name": args.get("name") or "",
+                    "baseUrl": args.get("base_url") or "",
+                    "apiKey": args.get("api_key") or "",
+                    "model": args.get("model") or "",
+                },
+            )
+            return {"ok": True, "gateway": entry, "gateways": gws}
+        raise ValueError(f"Unknown action for orbitterm_shared_resources: {act}")
 
     raise KeyError(f"Unknown MCP tool: {name}")
 

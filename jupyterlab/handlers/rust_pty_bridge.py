@@ -106,7 +106,12 @@ class RustPtyDaemon:
         self.state_file = state_file or (
             Path(os.environ["JLAB_PTY_STATE_FILE"]).expanduser()
             if os.environ.get("JLAB_PTY_STATE_FILE")
-            else Path.home() / ".jupyter" / "jupyterlab-pty-rs.json"
+            else (
+                Path(os.environ["JUPYTER_CONFIG_DIR"]).expanduser()
+                / "jupyterlab-pty-rs.json"
+                if os.environ.get("JUPYTER_CONFIG_DIR")
+                else Path.home() / ".jupyter" / "jupyterlab-pty-rs.json"
+            )
         )
         self.token = secrets.token_hex(24)
         self.port: int = 0
@@ -278,13 +283,13 @@ class RustPtyDaemon:
                 except Exception:
                     pass
 
-    def _http_json(
+    def _http_json_with_status(
         self,
         method: str,
         path: str,
         payload: dict[str, Any] | None = None,
         timeout: float = 3.0,
-    ) -> Any:
+    ) -> tuple[int, Any]:
         url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"X-PTY-Token": self.token}
@@ -293,14 +298,49 @@ class RustPtyDaemon:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         # Always bypass system HTTP_PROXY for 127.0.0.1 daemon calls (prevents 503 on corporate K8S).
         with _LOOPBACK_OPENER.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200))
             raw = resp.read()
             if not raw:
-                return None
-            return json.loads(raw.decode("utf-8"))
+                return status, None
+            return status, json.loads(raw.decode("utf-8"))
+
+    def _http_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 3.0,
+    ) -> Any:
+        _, data = self._http_json_with_status(method, path, payload=payload, timeout=timeout)
+        return data
 
     def list_sessions(self, timeout: float = 2.0) -> list[dict[str, Any]]:
         data = self._http_json("GET", "/sessions", timeout=timeout)
         return data if isinstance(data, list) else []
+
+    def create_session_ex(
+        self,
+        session_id: str,
+        cwd: str | None = None,
+        shell: str | None = None,
+        env: dict[str, str] | None = None,
+        rows: int = 24,
+        cols: int = 80,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Create a PTY session; returns `(created_new, session_info)`.
+
+        The Rust daemon returns HTTP 201 when it spawns a brand-new PTY and
+        HTTP 200 when `session_id` already existed.
+        """
+        body: dict[str, Any] = {"id": session_id, "rows": rows, "cols": cols}
+        if cwd:
+            body["cwd"] = cwd
+        if shell:
+            body["shell"] = shell
+        if env:
+            body["env"] = env
+        status, data = self._http_json_with_status("POST", "/sessions", body)
+        return status == 201, data if isinstance(data, dict) else {}
 
     def create_session(
         self,
@@ -311,14 +351,15 @@ class RustPtyDaemon:
         rows: int = 24,
         cols: int = 80,
     ) -> dict[str, Any]:
-        body: dict[str, Any] = {"id": session_id, "rows": rows, "cols": cols}
-        if cwd:
-            body["cwd"] = cwd
-        if shell:
-            body["shell"] = shell
-        if env:
-            body["env"] = env
-        return self._http_json("POST", "/sessions", body)
+        _, data = self.create_session_ex(
+            session_id=session_id,
+            cwd=cwd,
+            shell=shell,
+            env=env,
+            rows=rows,
+            cols=cols,
+        )
+        return data
 
     def delete_session(self, session_id: str) -> None:
         encoded = urllib.parse.quote(session_id, safe="")
@@ -429,20 +470,25 @@ def attach_rust_pty(
         if token:
             extra_env.setdefault("JLAB_TOKEN", token)
 
-        term_name = kwargs.get("name")
-        if not term_name:
-            next_name = getattr(term_manager, "_next_available_name", None) or getattr(
-                term_manager, "next_available_name", None
-            )
-            if callable(next_name):
-                term_name = next_name()
+        explicit_name = kwargs.get("name")
+        occupied: set[str] = {str(k) for k in term_manager.terminals.keys()}
+        daemon_sessions: list[dict[str, Any]] = []
+        try:
+            daemon_sessions = daemon.list_sessions(timeout=1.5)
+        except Exception:
+            daemon_sessions = []
+
+        for sess in daemon_sessions:
+            sid = str(sess.get("id") or "").strip()
+            if not sid:
+                continue
+            if sess.get("alive", True):
+                occupied.add(sid)
             else:
-                idx = 1
-                while str(idx) in term_manager.terminals:
-                    idx += 1
-                term_name = str(idx)
-        term_name = str(term_name)
-        extra_env["JLAB_TERMINAL_NAME"] = term_name
+                try:
+                    daemon.delete_session(sid)
+                except Exception:
+                    pass
 
         cwd = (
             kwargs.get("cwd")
@@ -451,12 +497,40 @@ def attach_rust_pty(
             or serverapp.web_app.settings.get("server_root_dir")
             or os.getcwd()
         )
-        info = daemon.create_session(
-            session_id=term_name,
-            cwd=str(cwd),
-            shell=default_shell,
-            env=extra_env,
-        )
+
+        if explicit_name:
+            term_name = str(explicit_name)
+            extra_env["JLAB_TERMINAL_NAME"] = term_name
+            _, info = daemon.create_session_ex(
+                session_id=term_name,
+                cwd=str(cwd),
+                shell=default_shell,
+                env=extra_env,
+            )
+        else:
+            # Never collide with or attach to an existing daemon session on New Terminal:
+            # skip all IDs occupied in either term_manager or the live Rust PTY daemon,
+            # and verify HTTP 201 Created (retrying if a concurrent caller claimed the ID).
+            idx = 1
+            info = {}
+            term_name = "1"
+            for _attempt in range(64):
+                while str(idx) in occupied:
+                    idx += 1
+                term_name = str(idx)
+                extra_env["JLAB_TERMINAL_NAME"] = term_name
+                created_new, info = daemon.create_session_ex(
+                    session_id=term_name,
+                    cwd=str(cwd),
+                    shell=default_shell,
+                    env=extra_env,
+                )
+                if created_new:
+                    break
+                # Daemon returned HTTP 200 (session ID already existed): skip it and try next.
+                occupied.add(term_name)
+                idx += 1
+
         pid = info.get("pid") if isinstance(info, dict) else None
         handle = RustPtyHandle(term_name, pid if isinstance(pid, int) else None)
         term_manager.terminals[term_name] = handle

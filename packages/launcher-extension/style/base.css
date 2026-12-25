@@ -24,3 +24,91 @@
   .jp-icon3 {
   fill: var(--jp-layout-color1);
 }
+
+.jp-LauncherEmptyState {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.jp-LauncherEmptyState[hidden] {
+  display: none;
+}
+
+.jp-LauncherEmptyState-inner {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 36px;
+  border-radius: 14px;
+  text-align: center;
+}
+
+.jp-LauncherEmptyState-title {
+  font-family: var(--jp-ui-font-family);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-LauncherEmptyState-sub {
+  font-family: var(--jp-ui-font-family);
+  font-size: 13px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-LauncherEmptyState-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.jp-LauncherEmptyState-btn {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-t-border, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color1));
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-ui-font-family);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.jp-LauncherEmptyState-btn:hover {
+  border-color: var(--orbit-t-border-ctrl, var(--jp-border-color1));
+  background: var(--orbit-t-row-hover, var(--jp-layout-color2));
+}
+
+.jp-LauncherEmptyState-btn.is-primary {
+  background: var(--orbit-t-accent, var(--jp-brand-color1));
+  border-color: var(--orbit-t-accent, var(--jp-brand-color1));
+  color: var(--md-sys-color-on-primary, #fff);
+}
+
+.jp-LauncherEmptyState-btn.is-primary:hover {
+  background: var(--orbit-t-accent-hover, var(--jp-brand-color0));
+  border-color: var(--orbit-t-accent-hover, var(--jp-brand-color0));
+}
+
+.jp-LauncherEmptyState-hint {
+  margin-top: 6px;
+  font-family: var(--jp-ui-font-family);
+  font-size: 11.5px;
+  color: var(--jp-ui-font-color2);
+  opacity: 0.8;
+}

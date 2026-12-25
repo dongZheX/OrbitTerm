@@ -15,6 +15,7 @@ import { ReactWidget } from '@jupyterlab/ui-components';
 import type { Widget } from '@lumino/widgets';
 import { DockPanel } from '@lumino/widgets';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 const MENU_COLLAPSED_CLASS = 'jp-mod-menuCollapsed';
 const ZEN_MODE_CLASS = 'jp-mod-zenMode';
@@ -25,18 +26,132 @@ const DARK_THEME_NAME = 'JupyterLab Dark';
 const LIGHT_THEME_NAME = 'JupyterLab Light';
 const UI_THEME_STORAGE_KEY = 'orbitterm:ui-theme';
 const UI_THEME_EVENT = 'orbitterm:ui-theme-changed';
-type OrbitUiTheme = 'classic' | 'rex';
+type OrbitUiTheme = 'breeze' | 'paper' | 'nord' | 'sakura' | 'rex' | 'classic';
+
+interface IOrbitThemeMeta {
+  id: OrbitUiTheme;
+  canvasDot: string;
+  accentDot: string;
+  preferLight: boolean;
+}
+
+interface IOrbitThemeOption extends IOrbitThemeMeta {
+  name: string;
+  shortName: string;
+  desc: string;
+}
+
+const ORBIT_UI_THEME_META: ReadonlyArray<IOrbitThemeMeta> = [
+  {
+    id: 'breeze',
+    canvasDot: '#e6eef5',
+    accentDot: '#0d9488',
+    preferLight: true
+  },
+  {
+    id: 'paper',
+    canvasDot: '#f3eee4',
+    accentDot: '#c25e28',
+    preferLight: true
+  },
+  {
+    id: 'nord',
+    canvasDot: '#e5edf6',
+    accentDot: '#2563eb',
+    preferLight: false
+  },
+  {
+    id: 'sakura',
+    canvasDot: '#f7ecf1',
+    accentDot: '#db2777',
+    preferLight: true
+  },
+  {
+    id: 'rex',
+    canvasDot: '#181a20',
+    accentDot: '#64748b',
+    preferLight: false
+  },
+  {
+    id: 'classic',
+    canvasDot: '#1c2030',
+    accentDot: '#6366f1',
+    preferLight: false
+  }
+];
+
+function getOrbitUiThemes(
+  trans: TranslationBundle
+): ReadonlyArray<IOrbitThemeOption> {
+  const copy: Record<
+    OrbitUiTheme,
+    { name: string; shortName: string; desc: string }
+  > = {
+    breeze: {
+      name: trans.__('Breeze'),
+      shortName: trans.__('Breeze'),
+      desc: trans.__('Fresh Mint & Sky')
+    },
+    paper: {
+      name: trans.__('Paper'),
+      shortName: trans.__('Paper'),
+      desc: trans.__('Warm Editorial Cream')
+    },
+    nord: {
+      name: trans.__('Nord'),
+      shortName: trans.__('Nord'),
+      desc: trans.__('Crisp Arctic Blue')
+    },
+    sakura: {
+      name: trans.__('Sakura'),
+      shortName: trans.__('Sakura'),
+      desc: trans.__('Airy Rose Mist')
+    },
+    rex: {
+      name: trans.__('Rex Studio'),
+      shortName: trans.__('Rex'),
+      desc: trans.__('Minimal Graphite')
+    },
+    classic: {
+      name: trans.__('Orbit Classic'),
+      shortName: trans.__('Classic'),
+      desc: trans.__('Original Arc Style')
+    }
+  };
+  return ORBIT_UI_THEME_META.map(meta => ({
+    ...meta,
+    ...copy[meta.id]
+  }));
+}
+
+function isOrbitUiTheme(raw: string | null | undefined): raw is OrbitUiTheme {
+  return (
+    raw === 'breeze' ||
+    raw === 'paper' ||
+    raw === 'nord' ||
+    raw === 'sakura' ||
+    raw === 'rex' ||
+    raw === 'classic'
+  );
+}
+
+function getThemeMeta(theme: OrbitUiTheme): IOrbitThemeMeta {
+  return (
+    ORBIT_UI_THEME_META.find(item => item.id === theme) ??
+    ORBIT_UI_THEME_META[0]
+  );
+}
 
 function readStoredUiTheme(): OrbitUiTheme {
   try {
     const raw = window.localStorage.getItem(UI_THEME_STORAGE_KEY);
-    if (raw === 'rex' || raw === 'classic') {
+    if (isOrbitUiTheme(raw)) {
       return raw;
     }
   } catch {
     // Ignore storage access errors.
   }
-  return 'classic';
+  return 'breeze';
 }
 
 function applyUiTheme(theme: OrbitUiTheme): void {
@@ -184,7 +299,8 @@ interface IQuickActionsProps {
   onNewTerminal: () => void;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
-  onToggleUiTheme: () => void;
+  onSetColorScheme: (scheme: 'light' | 'dark') => void;
+  onSelectUiTheme: (theme: OrbitUiTheme) => void;
   onToggleZen: () => void;
   trans: TranslationBundle;
 }
@@ -196,10 +312,62 @@ const QuickActionsBar: React.FC<IQuickActionsProps> = ({
   onNewTerminal,
   onToggleSidebar,
   onToggleTheme,
-  onToggleUiTheme,
+  onSetColorScheme,
+  onSelectUiTheme,
   onToggleZen,
   trans
 }) => {
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [menuPos, setMenuPos] = React.useState<{ top: number; right: number }>({
+    top: 44,
+    right: 12
+  });
+  const btnRef = React.useRef<HTMLButtonElement | null>(null);
+  const popRef = React.useRef<HTMLDivElement | null>(null);
+  const themes = React.useMemo(() => getOrbitUiThemes(trans), [trans]);
+  const activeMeta =
+    themes.find(item => item.id === uiTheme) ?? themes[0];
+
+  React.useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const onMouseDown = (ev: MouseEvent): void => {
+      const target = ev.target as Node | null;
+      if (
+        (btnRef.current && target && btnRef.current.contains(target)) ||
+        (popRef.current && target && popRef.current.contains(target))
+      ) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [menuOpen]);
+
+  const toggleMenuOpen = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    event.preventDefault();
+    event.currentTarget.blur();
+    if (!menuOpen && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      setMenuPos({
+        top: Math.round(rect.bottom + 6),
+        right: Math.max(8, Math.round(window.innerWidth - rect.right))
+      });
+    }
+    setMenuOpen(v => !v);
+  };
+
   return (
     <div className="jp-CommandHeader-actions">
       <button
@@ -317,47 +485,119 @@ const QuickActionsBar: React.FC<IQuickActionsProps> = ({
       </button>
 
       <button
+        ref={btnRef}
         type="button"
         className={`jp-CommandHeader-pill jp-CommandHeader-styleBtn${
-          uiTheme === 'rex' ? ' jp-mod-active' : ''
+          menuOpen ? ' jp-mod-active' : ''
         }`}
-        aria-label={trans.__('Switch Page Style (Orbit Classic / Rex Studio)')}
-        title={
-          uiTheme === 'rex'
-            ? trans.__('Page Style: Rex Studio — click to switch to Orbit Classic')
-            : trans.__('Page Style: Orbit Classic — click to switch to Rex Studio')
-        }
-        onClick={event => {
-          event.preventDefault();
-          event.currentTarget.blur();
-          onToggleUiTheme();
-        }}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        aria-label={trans.__('Choose Workspace Theme')}
+        title={trans.__('Theme: %1 — click to pick a style', activeMeta.name)}
+        onClick={toggleMenuOpen}
       >
+        <span
+          className="jp-CommandHeader-themeDot"
+          style={{ backgroundColor: activeMeta.accentDot }}
+          aria-hidden="true"
+        />
+        <span>{activeMeta.shortName}</span>
         <svg
-          className="jp-CommandHeader-icon"
-          viewBox="0 0 16 16"
+          className="jp-CommandHeader-caret"
+          viewBox="0 0 12 12"
           fill="none"
           aria-hidden="true"
         >
-          <rect
-            x="2"
-            y="2.5"
-            width="12"
-            height="11"
-            rx="2.2"
-            stroke="currentColor"
-            strokeWidth="1.35"
-          />
           <path
-            d="M2 6h12M6 6v7.5"
+            d="M3 4.5L6 7.5L9 4.5"
             stroke="currentColor"
-            strokeWidth="1.25"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         </svg>
-        <span>
-          {uiTheme === 'rex' ? trans.__('Rex') : trans.__('Classic')}
-        </span>
       </button>
+
+      {menuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="jp-OrbitThemeMenu"
+            role="menu"
+            aria-label={trans.__('Workspace Themes')}
+            style={{ top: `${menuPos.top}px`, right: `${menuPos.right}px` }}
+          >
+            <div className="jp-OrbitThemeMenu-head">
+              <span>{trans.__('Themes')}</span>
+              <span className="jp-OrbitThemeMenu-count">{themes.length}</span>
+            </div>
+            <div className="jp-OrbitThemeMenu-list">
+              {themes.map(item => {
+                const active = uiTheme === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={`jp-OrbitThemeMenu-item${active ? ' is-active' : ''}`}
+                    onClick={() => {
+                      onSelectUiTheme(item.id);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <span className="jp-OrbitThemeMenu-swatch" aria-hidden="true">
+                      <span
+                        className="jp-OrbitThemeMenu-swatchBg"
+                        style={{ backgroundColor: item.canvasDot }}
+                      />
+                      <span
+                        className="jp-OrbitThemeMenu-swatchAccent"
+                        style={{ backgroundColor: item.accentDot }}
+                      />
+                    </span>
+                    <span className="jp-OrbitThemeMenu-text">
+                      <span className="jp-OrbitThemeMenu-name">
+                        {item.name}
+                      </span>
+                      <span className="jp-OrbitThemeMenu-desc">
+                        {item.desc}
+                      </span>
+                    </span>
+                    {active && (
+                      <span className="jp-OrbitThemeMenu-check" aria-hidden="true">
+                        {'✓'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="jp-OrbitThemeMenu-foot">
+              <span className="jp-OrbitThemeMenu-footLbl">
+                {trans.__('Mode')}
+              </span>
+              <div className="jp-OrbitThemeMenu-modeSeg">
+                <button
+                  type="button"
+                  className={`jp-OrbitThemeMenu-modeBtn${!isDarkTheme ? ' is-active' : ''}`}
+                  onClick={() => onSetColorScheme('light')}
+                >
+                  {trans.__('Light')}
+                </button>
+                <button
+                  type="button"
+                  className={`jp-OrbitThemeMenu-modeBtn${isDarkTheme ? ' is-active' : ''}`}
+                  onClick={() => onSetColorScheme('dark')}
+                >
+                  {trans.__('Dark')}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <button
         type="button"
@@ -452,7 +692,8 @@ class CommandHeaderActionsWidget extends ReactWidget {
       onNewTerminal: () => void;
       onToggleSidebar: () => void;
       onToggleTheme: () => void;
-      onToggleUiTheme: () => void;
+      onSetColorScheme: (scheme: 'light' | 'dark') => void;
+      onSelectUiTheme: (theme: OrbitUiTheme) => void;
       onToggleZen: () => void;
     },
     private readonly _trans: TranslationBundle
@@ -472,7 +713,8 @@ class CommandHeaderActionsWidget extends ReactWidget {
         onNewTerminal={this._handlers.onNewTerminal}
         onToggleSidebar={this._handlers.onToggleSidebar}
         onToggleTheme={this._handlers.onToggleTheme}
-        onToggleUiTheme={this._handlers.onToggleUiTheme}
+        onSetColorScheme={this._handlers.onSetColorScheme}
+        onSelectUiTheme={this._handlers.onSelectUiTheme}
         onToggleZen={this._handlers.onToggleZen}
         trans={this._trans}
       />
@@ -978,14 +1220,7 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
     document.documentElement.setAttribute('data-orbit-ui-theme', uiTheme);
     syncColorSchemeAttr();
 
-    const toggleUiTheme = (): void => {
-      uiTheme = uiTheme === 'rex' ? 'classic' : 'rex';
-      applyUiTheme(uiTheme);
-      actionsWidget.update();
-    };
-
-    const toggleTheme = (): void => {
-      const targetTheme = isDarkTheme() ? LIGHT_THEME_NAME : DARK_THEME_NAME;
+    const setJupyterColorScheme = (targetTheme: string): void => {
       if (themeManager) {
         void themeManager.setTheme(targetTheme);
       } else if (app.commands.hasCommand('apputils:change-theme')) {
@@ -993,6 +1228,36 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
           theme: targetTheme
         });
       }
+    };
+
+    const selectUiTheme = (next: OrbitUiTheme): void => {
+      const prev = uiTheme;
+      uiTheme = next;
+      applyUiTheme(uiTheme);
+      const meta = getThemeMeta(uiTheme);
+      if (meta.preferLight && prev !== uiTheme && isDarkTheme()) {
+        setJupyterColorScheme(LIGHT_THEME_NAME);
+      }
+      actionsWidget.update();
+    };
+
+    const toggleUiTheme = (): void => {
+      const idx = ORBIT_UI_THEME_META.findIndex(item => item.id === uiTheme);
+      const next =
+        ORBIT_UI_THEME_META[(idx + 1) % ORBIT_UI_THEME_META.length]?.id ??
+        'breeze';
+      selectUiTheme(next);
+    };
+
+    const setColorScheme = (scheme: 'light' | 'dark'): void => {
+      setJupyterColorScheme(
+        scheme === 'dark' ? DARK_THEME_NAME : LIGHT_THEME_NAME
+      );
+    };
+
+    const toggleTheme = (): void => {
+      const targetTheme = isDarkTheme() ? LIGHT_THEME_NAME : DARK_THEME_NAME;
+      setJupyterColorScheme(targetTheme);
     };
 
     const menuWidget = new CommandHeaderMenuWidget(
@@ -1015,7 +1280,8 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
         onNewTerminal: createTerminal,
         onToggleSidebar: toggleSidebar,
         onToggleTheme: toggleTheme,
-        onToggleUiTheme: toggleUiTheme,
+        onSetColorScheme: setColorScheme,
+        onSelectUiTheme: selectUiTheme,
         onToggleZen: toggleZen
       },
       trans
@@ -1047,14 +1313,18 @@ export const commandHeader: JupyterFrontEndPlugin<void> = {
 
     window.addEventListener(UI_THEME_EVENT, (event: Event) => {
       const detail = (event as CustomEvent<OrbitUiTheme>).detail;
-      if (detail === 'rex' || detail === 'classic') {
+      if (isOrbitUiTheme(detail)) {
+        const prev = uiTheme;
         uiTheme = detail;
+        if (getThemeMeta(detail).preferLight && prev !== detail && isDarkTheme()) {
+          setJupyterColorScheme(LIGHT_THEME_NAME);
+        }
         actionsWidget.update();
       }
     });
 
     app.commands.addCommand('application:toggle-ui-style', {
-      label: trans.__('Switch Page Style (Orbit Classic / Rex Studio)'),
+      label: trans.__('Cycle Workspace Theme (Breeze / Paper / Nord / Sakura / Rex / Classic)'),
       describedBy: {
         args: {
           type: 'object',

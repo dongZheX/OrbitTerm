@@ -93,15 +93,28 @@ async fn create_session(
     Json(body): Json<CreateSessionBody>,
 ) -> Result<(StatusCode, Json<SessionInfo>), (StatusCode, String)> {
     let id = body.id.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-        state
-            .next_id
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            .to_string()
+        let guard = state.sessions.read().unwrap();
+        loop {
+            let cand = state
+                .next_id
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                .to_string();
+            if !guard.contains_key(&cand) {
+                break cand;
+            }
+        }
     });
     {
-        let guard = state.sessions.read().unwrap();
-        if let Some(existing) = guard.get(&id) {
-            return Ok((StatusCode::OK, Json(existing.info())));
+        let existing_info = {
+            let guard = state.sessions.read().unwrap();
+            guard.get(&id).map(|s| s.info())
+        };
+        if let Some(info) = existing_info {
+            if info.alive {
+                return Ok((StatusCode::OK, Json(info)));
+            }
+            // Reap dead session before spawning a fresh one under the same explicit ID.
+            state.sessions.write().unwrap().remove(&id);
         }
     }
     let session = PtySession::spawn(SpawnRequest {

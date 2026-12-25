@@ -136,6 +136,32 @@ from .handlers.agent_router_handler import (
     router_peers_path,
     router_register_path,
 )
+from .handlers.agent_config import (
+    AgentConfigureHandler,
+    AgentProfilesHandler,
+    AgentTestEndpointHandler,
+    agent_configure_path,
+    agent_profiles_path,
+    agent_test_endpoint_path,
+)
+from .handlers.agent_doctor import AgentDoctorHandler, agent_doctor_path
+from .handlers.agent_proxy import (
+    AgentProxyHandler,
+    AgentProxyTestHandler,
+    AgentSyncLocalHandler,
+    agent_proxy_path,
+    agent_proxy_test_path,
+    agent_sync_local_path,
+)
+from .handlers.agent_installer import AgentBatchInstallHandler, agent_install_path
+from .handlers.agent_resources import (
+    AgentGatewaysHandler,
+    AgentResourcesHandler,
+    agent_gateways_path,
+    agent_resources_path,
+)
+from .handlers.launch_defaults import LaunchDefaultsHandler, launch_defaults_path
+from .handlers.launch_profiles import LaunchProfilesHandler, launch_profiles_path
 from .handlers.harness_setup import HarnessSetupHandler, harness_setup_path
 from .handlers.jupyter_control import (
     JupyterConnectHandler,
@@ -763,9 +789,9 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
     )
 
     news_url = Unicode(
-        "https://jupyterlab.github.io/assets/feed.xml",
+        "https://github.com/dongZheX/OrbitTerm/releases.atom",
         allow_none=True,
-        help="""URL that serves news Atom feed; by default the JupyterLab organization announcements will be fetched. Set to None to turn off fetching announcements.""",
+        help="""URL that serves news Atom feed; by default the OrbitTerm GitHub Releases feed will be fetched. Set to None to turn off fetching announcements.""",
         config=True,
     )
 
@@ -1073,6 +1099,18 @@ class LabApp(NotebookConfigShimMixin, LabServerApp):
         handlers.append((node_install_script_path, NodeInstallScriptHandler))
         handlers.append((node_ssh_deploy_path, SshDeployNodeHandler))
         handlers.append((harness_setup_path, HarnessSetupHandler))
+        handlers.append((agent_doctor_path, AgentDoctorHandler))
+        handlers.append((agent_configure_path, AgentConfigureHandler))
+        handlers.append((agent_test_endpoint_path, AgentTestEndpointHandler))
+        handlers.append((agent_profiles_path, AgentProfilesHandler))
+        handlers.append((agent_proxy_test_path, AgentProxyTestHandler))
+        handlers.append((agent_proxy_path, AgentProxyHandler))
+        handlers.append((agent_sync_local_path, AgentSyncLocalHandler))
+        handlers.append((launch_defaults_path, LaunchDefaultsHandler))
+        handlers.append((launch_profiles_path, LaunchProfilesHandler))
+        handlers.append((agent_gateways_path, AgentGatewaysHandler))
+        handlers.append((agent_install_path, AgentBatchInstallHandler))
+        handlers.append((agent_resources_path, AgentResourcesHandler))
         handlers.append((remote_node_terminals_path, RemoteNodeTerminalsHandler))
         handlers.append((remote_node_item_path, RemoteNodeItemHandler))
         handlers.append((remote_nodes_path, RemoteNodesHandler))

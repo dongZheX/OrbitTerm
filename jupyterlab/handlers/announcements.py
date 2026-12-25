@@ -8,14 +8,19 @@ from __future__ import annotations
 import abc
 import hashlib
 import json
+import os
+import re
+import subprocess
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jupyter_server.base.handlers import APIHandler
 from jupyterlab_server.translation_utils import translator
-from packaging.version import parse
+from packaging.version import InvalidVersion, Version, parse
 from tornado import httpclient, web
 
 from jupyterlab._version import __version__
@@ -24,11 +29,65 @@ if TYPE_CHECKING:
     import logging
 
 ISO8601_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
-JUPYTERLAB_LAST_RELEASE_URL = "https://pypi.org/pypi/jupyterlab/json"
-JUPYTERLAB_RELEASE_URL = "https://github.com/jupyterlab/jupyterlab/releases/tag/v"
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_RAW_REPO = os.environ.get("ORBITTERM_REPO", "dongZheX/OrbitTerm").strip()
+ORBITTERM_REPO = _RAW_REPO if _REPO_RE.match(_RAW_REPO) else "dongZheX/OrbitTerm"
+ORBITTERM_CURRENT_VERSION = "0.10.0"
+ORBITTERM_LATEST_RELEASE_API_URL = (
+    f"https://api.github.com/repos/{ORBITTERM_REPO}/releases/latest"
+)
+ORBITTERM_RELEASE_URL = f"https://github.com/{ORBITTERM_REPO}/releases/tag/"
+ORBITTERM_RELEASES_ATOM_URL = f"https://github.com/{ORBITTERM_REPO}/releases.atom"
+_UPDATE_CACHE_TTL_SEC = 900.0
+_LATEST_RELEASE_CACHE: dict[str, tuple[float, str, str] | None] = {"entry": None}
 NotificationLink = tuple[str, str] | tuple[()] | None
 JSONValue = str | int | float | bool | None | list["JSONValue"] | dict[str, "JSONValue"]
 UpdateCheckResult = str | tuple[str, tuple[str, str]] | None
+
+
+def _parse_orbitterm_version(raw: str) -> Version | None:
+    """Parse tags like `v0.9.0-orbitterm` or `0.10.0` into a PEP 440 Version."""
+    cleaned = raw.strip()
+    if cleaned.lower().startswith("v"):
+        cleaned = cleaned[1:]
+    if cleaned.lower().endswith("-orbitterm"):
+        cleaned = cleaned[: -len("-orbitterm")]
+    try:
+        return parse(cleaned)
+    except InvalidVersion:
+        return None
+
+
+def _resolve_current_orbitterm_version(passed_version: str) -> str:
+    """Determine the active OrbitTerm release version for comparison."""
+    env_ver = os.environ.get("ORBITTERM_VERSION", "").strip()
+    if env_ver and _parse_orbitterm_version(env_ver) is not None:
+        return env_ver
+    # Respect explicit non-JupyterLab versions (e.g. unit tests passing "0.8.0").
+    parsed_passed = _parse_orbitterm_version(passed_version)
+    if (
+        "-orbitterm" in passed_version.lower()
+        or (parsed_passed is not None and parsed_passed.major < 4)
+    ):
+        return passed_version
+    for candidate in (Path.cwd(), Path(__file__).resolve().parents[2]):
+        if not (candidate / ".git").exists():
+            continue
+        try:
+            proc = subprocess.run(
+                ["git", "describe", "--tags", "--abbrev=0", "--match", "v*-orbitterm"],
+                cwd=str(candidate),
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            tag = proc.stdout.strip()
+            if proc.returncode == 0 and _parse_orbitterm_version(tag) is not None:
+                return tag
+        except Exception:
+            continue
+    return ORBITTERM_CURRENT_VERSION
 
 
 def format_datetime(dt_str: str) -> float:
@@ -96,34 +155,58 @@ class CheckForUpdate(CheckForUpdateABC):
         logger - logging.Logger: Server logger
     """
 
-    async def __call__(self) -> tuple[str, tuple[str, str]] | None:
-        """Get the notification message if a new version is available.
+    async def _fetch_latest_release(self) -> tuple[str, str] | None:
+        now = time.monotonic()
+        cached = _LATEST_RELEASE_CACHE["entry"]
+        if cached is not None and now - cached[0] < _UPDATE_CACHE_TTL_SEC:
+            return (cached[1], cached[2])
 
-        Returns:
-            None if there is no update.
-            or the notification message
-            or the notification message and a tuple(label, URL link) for the user to get more information
-        """
         http_client = httpclient.AsyncHTTPClient()
         try:
             response = await http_client.fetch(
-                JUPYTERLAB_LAST_RELEASE_URL,
-                headers={"Content-Type": "application/json"},
+                ORBITTERM_LATEST_RELEASE_API_URL,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "OrbitTerm-UpdateCheck",
+                },
+                request_timeout=5.0,
             )
-            data = json.loads(response.body).get("info")
-            last_version = data["version"]
-        except Exception as e:
-            self.logger.debug("Failed to get latest version", exc_info=e)
-            return None
-        else:
-            if parse(self.version) < parse(last_version):
-                trans = translator.load("jupyterlab")
-                return (
-                    trans.gettext(f"A newer version ({last_version}) of JupyterLab is available."),
-                    (trans.gettext("Read more…"), f"{JUPYTERLAB_RELEASE_URL}{last_version}"),
-                )
-            else:
+            data = json.loads(response.body)
+            tag_name = str(data.get("tag_name") or "").strip()
+            html_url = str(data.get("html_url") or "").strip()
+            if not tag_name:
                 return None
+            if not html_url.startswith("https://github.com/"):
+                html_url = f"{ORBITTERM_RELEASE_URL}{tag_name}"
+            _LATEST_RELEASE_CACHE["entry"] = (now, tag_name, html_url)
+            return (tag_name, html_url)
+        except Exception as e:
+            self.logger.debug("Failed to get latest OrbitTerm release", exc_info=e)
+            return None
+
+    async def __call__(self) -> tuple[str, tuple[str, str]] | None:
+        """Return a notification when a newer OrbitTerm release is published."""
+        latest = await self._fetch_latest_release()
+        if latest is None:
+            return None
+        latest_tag, release_url = latest
+        current_raw = _resolve_current_orbitterm_version(self.version)
+        current_ver = _parse_orbitterm_version(current_raw)
+        latest_ver = _parse_orbitterm_version(latest_tag)
+        if current_ver is None or latest_ver is None:
+            return None
+        if current_ver < latest_ver:
+            trans = translator.load("jupyterlab")
+            display_current = (
+                current_raw if current_raw.startswith("v") else f"v{current_raw}"
+            )
+            return (
+                trans.gettext(
+                    f"OrbitTerm {latest_tag} is available (current: {display_current})."
+                ),
+                (trans.gettext("View release…"), release_url),
+            )
+        return None
 
 
 class NeverCheckForUpdate(CheckForUpdateABC):

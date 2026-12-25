@@ -530,6 +530,34 @@
   color: var(--jp-ts-error);
 }
 
+.jp-TerminalSidebar-confirmRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.jp-TerminalSidebar-confirmBtn {
+  border: 1px solid var(--jp-ts-outline);
+  background-color: var(--jp-ts-surface);
+  color: var(--md-sys-color-on-surface, var(--jp-ui-font-color1));
+  font-family: var(--jp-ui-font-family);
+  font-size: var(--jp-ts-font-xs);
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: var(--jp-ts-radius-full);
+  cursor: pointer;
+}
+
+.jp-TerminalSidebar-confirmBtn:hover {
+  background-color: var(--jp-ts-hover);
+}
+
+.jp-TerminalSidebar-confirmBtn.is-danger {
+  border-color: var(--jp-ts-error);
+  background-color: var(--jp-ts-error);
+  color: #fff;
+}
+
 /* Pinned Grid (Compact Arc Favorites) */
 .jp-TerminalSidebar-pinnedGrid {
   display: grid;
@@ -821,8 +849,8 @@
 }
 
 .jp-TerminalSidebar-statusDot.jp-mod-background {
-  background-color: var(--jp-ts-warn);
-  opacity: 0.85;
+  background-color: var(--jp-ts-muted);
+  opacity: 0.65;
 }
 
 .jp-TerminalSidebar-statusDot.jp-mod-reconnecting {
@@ -2289,6 +2317,12 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.jp-OrbitProgIcon.jp-mod-size-xs {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
 .jp-OrbitProgIcon.jp-mod-size-sm {
   width: 20px;
   height: 20px;
@@ -2299,6 +2333,11 @@
   width: 26px;
   height: 26px;
   border-radius: 7px;
+}
+
+.jp-OrbitProgIcon.is-muted {
+  opacity: 0.44;
+  filter: saturate(0.35);
 }
 
 .jp-OrbitProgIcon.jp-mod-claude {
@@ -2323,6 +2362,30 @@
   background: rgba(66, 133, 244, 0.22);
   border-color: rgba(66, 133, 244, 0.48);
   color: #7ab3ff;
+}
+
+.jp-OrbitProgIcon.jp-mod-cursor {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.46);
+  color: #38bdf8;
+}
+
+.jp-OrbitProgIcon.jp-mod-opencode {
+  background: rgba(45, 212, 191, 0.2);
+  border-color: rgba(45, 212, 191, 0.46);
+  color: #2dd4bf;
+}
+
+.jp-OrbitProgIcon.jp-mod-aider {
+  background: rgba(251, 191, 36, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fbbf24;
+}
+
+.jp-OrbitProgIcon.jp-mod-copilot {
+  background: rgba(129, 140, 248, 0.22);
+  border-color: rgba(129, 140, 248, 0.48);
+  color: #a5b4fc;
 }
 
 .jp-OrbitProgIcon.jp-mod-docker {
@@ -2384,6 +2447,54 @@
 [data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-docker,
 [data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-k8s {
   color: #1d4ed8;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-cursor {
+  color: #0369a1;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-opencode {
+  color: #0f766e;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-aider {
+  color: #b45309;
+}
+
+[data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-copilot {
+  color: #4338ca;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-claude {
+  color: #c2410c;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-agy {
+  color: #6d28d9;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-codex {
+  color: #047857;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-gemini {
+  color: #1d4ed8;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-cursor {
+  color: #0369a1;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-opencode {
+  color: #0f766e;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-aider {
+  color: #b45309;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitProgIcon.jp-mod-copilot {
+  color: #4338ca;
 }
 
 [data-orbit-color-scheme='light'] .jp-OrbitProgIcon.jp-mod-git,
@@ -2668,18 +2779,18 @@
   --md-sys-color-secondary-container: rgba(15, 23, 42, 0.075);
   --md-sys-color-on-secondary-container: #111318;
 
-  --md-sys-color-surface-dim: #e8eaee;
-  --md-sys-color-surface: #f4f5f7;
+  --md-sys-color-surface-dim: #dfe4ec;
+  --md-sys-color-surface: #e8ecf2;
   --md-sys-color-surface-bright: #fff;
   --md-sys-color-surface-container-lowest: #fff;
-  --md-sys-color-surface-container-low: #f6f7f9;
-  --md-sys-color-surface-container: #eff1f4;
-  --md-sys-color-surface-container-high: #e6e8ec;
-  --md-sys-color-surface-container-highest: #dcdfe5;
+  --md-sys-color-surface-container-low: #f2f4f8;
+  --md-sys-color-surface-container: #e8ecf2;
+  --md-sys-color-surface-container-high: #dde2ea;
+  --md-sys-color-surface-container-highest: #d2d9e4;
   --md-sys-color-on-surface: #18191d;
-  --md-sys-color-on-surface-variant: #5e6472;
+  --md-sys-color-on-surface-variant: #525866;
   --md-sys-color-outline: #8d93a1;
-  --md-sys-color-outline-variant: rgba(15, 23, 42, 0.09);
+  --md-sys-color-outline-variant: rgba(15, 23, 42, 0.15);
   --md-sys-color-scrim: rgba(15, 23, 42, 0.28);
 
   --md-sys-state-hover: rgba(15, 23, 42, 0.055);
@@ -2695,15 +2806,17 @@
     rgba(15, 23, 42, 0.025) 0%,
     transparent 100%
   );
-  --md-sys-island-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
-  --md-sys-glass-surface: rgba(255, 255, 255, 0.94);
-  --md-sys-glass-border: rgba(15, 23, 42, 0.1);
+  --md-sys-island-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 4px 12px rgba(15, 23, 42, 0.05);
+  --md-sys-glass-surface: #ffffff;
+  --md-sys-glass-border: rgba(15, 23, 42, 0.16);
   --jp-ui-font-color0: #111318;
   --jp-content-font-color0: #111318;
-  --jp-border-color0: rgba(15, 23, 42, 0.1);
-  --jp-border-color1: rgba(15, 23, 42, 0.085);
-  --jp-border-color2: rgba(15, 23, 42, 0.07);
-  --jp-border-color3: rgba(15, 23, 42, 0.05);
+  --jp-border-color0: rgba(15, 23, 42, 0.2);
+  --jp-border-color1: rgba(15, 23, 42, 0.16);
+  --jp-border-color2: rgba(15, 23, 42, 0.12);
+  --jp-border-color3: rgba(15, 23, 42, 0.08);
 }
 
 /* Whole-page Top Command Header in Rex Studio */
@@ -4221,24 +4334,169 @@
 
 .jp-OrbitTopo-quickLaunch {
   display: inline-flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .jp-OrbitTopo-presetBtn {
-  padding: 2px 6px;
-  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 7px 2.5px 4px;
+  border-radius: 6px;
   border: 1px solid var(--jp-border-color1);
   background: var(--jp-layout-color2);
   color: var(--jp-ui-font-color1);
   font-family: var(--jp-code-font-family);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
-.jp-OrbitTopo-presetBtn:hover {
+.jp-OrbitTopo-presetBtn.is-ready {
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.jp-OrbitTopo-presetBtn.is-needs_auth {
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+.jp-OrbitTopo-presetBtn:hover:not(:disabled) {
   border-color: var(--jp-brand-color1);
-  color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+/* Node Harnesses Icon Strip (Drilled Node Card & Inspector Drawer) */
+.jp-OrbitTopo-harnessBar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--jp-layout-color1);
+  border: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitTopo-harnessHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-harnessLabel {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-harnessCount {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+}
+
+.jp-OrbitTopo-harnessActions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-harnessCfgBtn {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color1);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-harnessCfgBtn.is-accent {
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #60a5fa;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-harnessCfgBtn.is-accent {
+  color: #1d4ed8;
+}
+
+.jp-OrbitTopo-harnessCfgBtn:hover {
+  border-color: var(--jp-brand-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-harnessList {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.jp-OrbitTopo-harnessBadge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.jp-OrbitTopo-harnessBadge:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--jp-brand-color1);
+}
+
+.jp-OrbitTopo-harnessBadge.is-not_installed:hover:not(:disabled) .jp-OrbitProgIcon.is-muted {
+  opacity: 0.85;
+  filter: none;
+}
+
+.jp-OrbitTopo-harnessDot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--jp-layout-color1);
+}
+
+.jp-OrbitTopo-harnessDot.is-ready {
+  background: #22c55e;
+}
+
+.jp-OrbitTopo-harnessDot.is-needs_auth {
+  background: #f59e0b;
+}
+
+.jp-OrbitTopo-harnessDot.is-not_installed {
+  background: #64748b;
+  opacity: 0.55;
+}
+
+.jp-OrbitTopo-liveHarnessIcons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.jp-OrbitTopo-btnGlyph {
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 
 .jp-OrbitTopo-spawnFields {
@@ -4439,6 +4697,10 @@
 }
 
 .jp-OrbitTopo-actBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 3px 7px;
   border-radius: 5px;
   border: 1px solid var(--jp-border-color2);
@@ -4534,6 +4796,8 @@
 .jp-OrbitTopo-nodeFooter {
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
   padding-top: 4px;
   border-top: 1px solid var(--jp-border-color2);
 }
@@ -4550,16 +4814,23 @@
 }
 
 .jp-OrbitTopo-footBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   flex: 1 1 0;
-  padding: 4px 6px;
+  min-width: 0;
+  padding: 4px 5px;
   border-radius: 6px;
   border: 1px solid var(--jp-border-color2);
   background: var(--jp-layout-color1);
   color: var(--jp-ui-font-color1);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
 }
 
@@ -5379,4 +5650,4904 @@
   font-weight: 700;
   color: var(--jp-ui-font-color0);
   margin-top: 2px;
+}
+
+/* ============================================================================
+ * Orca-Inspired Agents, Accounts, API Keys & MCP Doctor Dialog
+ * ============================================================================ */
+
+.jp-Dialog-content:has(.jp-OrbitDoctorDialog) {
+  width: 780px;
+  max-width: 92vw;
+  max-height: 86vh;
+}
+
+.jp-Dialog-body:has(.jp-OrbitDoctorDialog) {
+  max-height: 75vh;
+  overflow: hidden;
+}
+
+.jp-OrbitDoctorDialog {
+  width: 740px;
+  max-width: 88vw;
+  min-width: 500px;
+  height: 100%;
+  max-height: 73vh;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.jp-OrbitDoctorDialog > * {
+  flex-shrink: 0;
+}
+
+.jp-OrbitDoctorDialog .jp-OrbitDoctor-list {
+  flex: 1 1 auto;
+  min-height: 280px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.jp-OrbitDoctorDialog .jp-OrbitAlertDialog-inlineBtn.jp-mod-primary {
+  background-color: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitDoctorDialog .jp-OrbitAlertDialog-inlineBtn.jp-mod-primary:hover {
+  background-color: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.jp-OrbitDoctor-topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-nodeWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jp-OrbitDoctor-nodeLbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color2);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.jp-OrbitDoctor-select {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-code-font-family);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.jp-OrbitDoctor-topBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  gap: 2px;
+}
+
+.jp-OrbitDoctor-tab {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitDoctor-tab.is-active {
+  background: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitDoctor-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  font-size: 11.5px;
+}
+
+.jp-OrbitDoctor-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-identity strong {
+  font-family: var(--jp-code-font-family);
+  font-size: 12px;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitDoctor-hostMeta {
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitDoctor-kpiPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitDoctor-kpi {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-OrbitDoctor-kpi.is-ok {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+}
+
+.jp-OrbitDoctor-kpi.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.jp-OrbitDoctor-kpi.is-info {
+  border-color: rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-kpi.is-ok {
+  color: #15803d;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-kpi.is-warn {
+  color: #b45309;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-kpi.is-info {
+  color: #1d4ed8;
+}
+
+.jp-OrbitDoctor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.jp-OrbitDoctor-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--jp-border-color2);
+  border-left: 3px solid var(--jp-border-color1);
+  background: var(--jp-layout-color2);
+}
+
+.jp-OrbitDoctor-card.is-ready {
+  border-left-color: #22c55e;
+}
+
+.jp-OrbitDoctor-card.is-needs_auth {
+  border-left-color: #f59e0b;
+}
+
+.jp-OrbitDoctor-card.is-not_installed {
+  opacity: 0.72;
+}
+
+.jp-OrbitDoctor-cardLeft {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitDoctor-cardLeft .jp-OrbitProgIcon {
+  margin-top: 2px;
+}
+
+.jp-OrbitDoctor-cb {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitDoctor-cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitDoctor-cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-titleWrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.jp-OrbitDoctor-ver {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitHarnessDialog-badge.jp-mod-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #f59e0b;
+}
+
+.jp-OrbitDoctor-authRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.jp-OrbitDoctor-acct {
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitDoctor-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.jp-OrbitDoctor-chip.is-authed {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.12);
+  color: #22c55e;
+}
+
+.jp-OrbitDoctor-chip.is-key {
+  border-color: rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+
+.jp-OrbitDoctor-chip.is-empty {
+  color: var(--jp-ui-font-color2);
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-chip.is-authed {
+  color: #15803d;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-chip.is-key {
+  color: #1d4ed8;
+}
+
+.jp-OrbitDoctor-actBtn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitDoctor-actBtn:hover:not(:disabled) {
+  border-color: #2563eb;
+}
+
+.jp-OrbitDoctor-actBtn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitDoctor-actBtn.is-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.jp-OrbitDoctor-secNote {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: rgba(59, 130, 246, 0.09);
+  font-size: 11px;
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-OrbitDoctor-secTitle {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+  margin-top: 4px;
+}
+
+.jp-OrbitDoctor-secTitle.is-muted {
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitDoctor-provRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-provRow.is-missing {
+  opacity: 0.62;
+}
+
+.jp-OrbitDoctor-provLeft,
+.jp-OrbitDoctor-provRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-provName {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitDoctor-provUrl,
+.jp-OrbitDoctor-provSrc {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitDoctor-mcpFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitDoctor-mcpFooter .jp-OrbitNodesDialog-tunnelCmd {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-OrbitDoctor-cardBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitDoctor-cfgBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color2);
+}
+
+.jp-OrbitDoctor-cfgHead {
+  font-size: 12px;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitDoctor-cfgChips,
+.jp-OrbitDoctor-modelPicks,
+.jp-OrbitDoctor-oauthRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.jp-OrbitDoctor-oauthRow .jp-OrbitDoctor-provSrc {
+  max-width: none;
+}
+
+.jp-OrbitDoctor-targetChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitDoctor-targetChip:has(.jp-OrbitProgIcon) {
+  padding-left: 4px;
+}
+
+.jp-OrbitDoctor-targetChip.is-active .jp-OrbitProgIcon {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #fff;
+}
+
+.jp-OrbitDoctor-targetChip:hover {
+  border-color: #2563eb;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitDoctor-targetChip.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitDoctor-cfgGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.jp-OrbitDoctor-cfgOpts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-cfgBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jp-OrbitDoctor-profilesWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-OrbitDoctor-saveRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-saveRow .jp-OrbitTopo-input {
+  flex: 1 1 180px;
+}
+
+/* ============================================================================
+ * Full-Screen Agent Studio Tab (Accounts, Proxy, Base URL & Harnesses)
+ * ============================================================================ */
+
+.jp-OrbitStudio-widget {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-ui-font-family);
+}
+
+.jp-OrbitStudio {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.jp-OrbitStudio-rail {
+  width: 226px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  min-height: 0;
+}
+
+.jp-OrbitStudio-railHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitStudio-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudio-brandIcon {
+  display: inline-flex;
+  width: 17px;
+  height: 17px;
+  color: #3b82f6;
+}
+
+.jp-OrbitStudio-railSection {
+  padding: 10px 12px 6px;
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudio-navList {
+  padding: 0 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.jp-OrbitStudio-navItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jp-ui-font-color1);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitStudio-navItem:hover {
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudio-navItem.is-active {
+  border-color: rgba(37, 99, 235, 0.55);
+  background: rgba(37, 99, 235, 0.14);
+  color: #60a5fa;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-navItem.is-active {
+  color: #1d4ed8;
+}
+
+.jp-OrbitStudio-navLbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-pageHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitStudio-pageSub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudio-deployRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.jp-OrbitStudio-deployLbl {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color2);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-hostList {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.jp-OrbitStudio-hostItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.jp-OrbitStudio-hostItem:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.jp-OrbitStudio-hostItem.is-active {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.jp-OrbitStudio-hostTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jp-OrbitStudio-hostName {
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitStudio-hostTag {
+  font-family: var(--jp-code-font-family);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--jp-border-color2);
+  color: var(--jp-ui-font-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitStudio-hostSub {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-railFoot {
+  padding: 10px 8px;
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitStudio-agenticBtn {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-agenticBtn {
+  color: #1d4ed8;
+}
+
+.jp-OrbitStudio-agenticBtn:hover {
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.jp-OrbitStudio-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.jp-OrbitStudio-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px 0;
+  border-bottom: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitStudio-headRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitStudio-identity {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.jp-OrbitStudio-hostTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudio-headActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jp-OrbitStudio-kpiBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitStudio-proxyPill {
+  cursor: pointer;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  overflow-x: auto;
+}
+
+.jp-OrbitStudio-tab {
+  padding: 8px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-tab:hover {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudio-tab.is-active {
+  color: #3b82f6;
+  border-bottom-color: #3b82f6;
+}
+
+.jp-OrbitStudio-smartBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--jp-border-color2);
+  background: rgba(37, 99, 235, 0.06);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitStudio-smartTitle {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-smartList {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitStudio-smartChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitStudio-smartChip.is-primary {
+  border-color: rgba(37, 99, 235, 0.55);
+  background: rgba(37, 99, 235, 0.16);
+  color: #93c5fd;
+}
+
+.jp-OrbitStudio-smartChip.is-warn {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.jp-OrbitStudio-smartChip.is-ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.12);
+  color: #4ade80;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-smartChip.is-primary {
+  color: #1d4ed8;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-smartChip.is-warn {
+  color: #b45309;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-smartChip.is-ok {
+  color: #15803d;
+}
+
+.jp-OrbitStudio-smartDetail {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  opacity: 0.8;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-banner {
+  padding: 8px 20px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--jp-border-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitStudio-banner.is-info {
+  background: rgba(59, 130, 246, 0.1);
+  color: #60a5fa;
+}
+
+.jp-OrbitStudio-banner.is-ok {
+  background: rgba(34, 197, 94, 0.12);
+  color: #22c55e;
+}
+
+.jp-OrbitStudio-banner.is-error {
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-banner.is-ok {
+  color: #15803d;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitStudio-banner.is-error {
+  color: #b91c1c;
+}
+
+.jp-OrbitStudio-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.jp-OrbitStudio-loading {
+  padding: 40px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 1120px;
+}
+
+.jp-OrbitStudio-agentGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 10px;
+}
+
+.jp-OrbitStudio-agentCard {
+  align-items: stretch;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.jp-OrbitStudio-agentCard .jp-OrbitDoctor-cardBody {
+  width: 100%;
+  min-width: 0;
+}
+
+.jp-OrbitStudio-agentCard .jp-OrbitHarnessDialog-path {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.jp-OrbitStudio-cardFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.jp-OrbitStudio-mcpBox .jp-OrbitNodesDialog-tunnelCmd {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.jp-OrbitStudio-proxySummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.jp-OrbitStudio-statCard {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.jp-OrbitStudio-statLbl {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudio-statVal {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitStudio-mono {
+  font-family: var(--jp-code-font-family);
+  font-size: 11.5px;
+}
+
+.jp-OrbitStudio-proxyModeRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitStudio-checkRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.jp-OrbitStudio-presetChipWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.jp-OrbitStudio-chipDel {
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.jp-OrbitStudio-chipDel:hover {
+  color: #ef4444;
+}
+
+.jp-OrbitStudio-probeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.jp-OrbitStudio-probeCard {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-left: 3px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jp-OrbitStudio-probeCard.is-reachable {
+  border-left-color: #22c55e;
+}
+
+.jp-OrbitStudio-probeCard.is-blocked {
+  border-left-color: #f59e0b;
+}
+
+.jp-OrbitStudio-probeCard.is-error {
+  border-left-color: #ef4444;
+}
+
+.jp-OrbitStudio-probeTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.jp-OrbitStudio-probeDetail {
+  font-family: var(--jp-code-font-family);
+  font-size: 10.5px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudio-provList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitStudio-syncHero {
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.jp-OrbitStudio-syncGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.jp-OrbitStudio-syncCard {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+}
+
+.jp-OrbitStudio-syncInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitStudio-syncTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDoctor-chip.is-warn {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitDoctor-chip.is-warn {
+  color: #b45309;
+}
+
+/* ============================================================================
+ * Rich Topology Map Node Cards & 3-Tab Launch Profiles Inspector
+ * ============================================================================ */
+
+.jp-OrbitTopo-topBtn.is-studio {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-topBtn.is-studio {
+  color: #1d4ed8;
+}
+
+.jp-OrbitCanvas-nodeIconBtn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.jp-OrbitCanvas-nodeIconBtn:hover {
+  border-color: #2563eb;
+  color: #60a5fa;
+}
+
+.jp-OrbitCanvas-proxyTag {
+  font-family: var(--jp-code-font-family);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.jp-OrbitCanvas-proxyTag.is-proxy {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.jp-OrbitCanvas-proxyTag.is-direct {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.12);
+  color: #22c55e;
+}
+
+.jp-OrbitCanvas-nodeHarnesses {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitCanvas-harnessIcons {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitCanvas-miniHarness {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.jp-OrbitCanvas-miniHarness:hover {
+  transform: translateY(-1px);
+}
+
+.jp-OrbitCanvas-harnessCnt {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  color: var(--jp-ui-font-color2);
+  flex-shrink: 0;
+}
+
+.jp-OrbitCanvas-nodeSessions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitCanvas-sessRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.jp-OrbitCanvas-sessRow:hover {
+  border-color: #2563eb;
+}
+
+.jp-OrbitCanvas-sessDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #22c55e;
+}
+
+.jp-OrbitCanvas-sessDot.is-waiting {
+  background: #f59e0b;
+}
+
+.jp-OrbitCanvas-sessDot.is-busy {
+  background: #3b82f6;
+}
+
+.jp-OrbitCanvas-sessDot.is-error {
+  background: #ef4444;
+}
+
+.jp-OrbitCanvas-sessName {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitCanvas-sessCwd {
+  color: var(--jp-ui-font-color2);
+  font-size: 9.5px;
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.jp-OrbitCanvas-sessMore {
+  font-family: var(--jp-code-font-family);
+  font-size: 9.5px;
+  color: var(--jp-ui-font-color2);
+  padding-left: 4px;
+}
+
+.jp-OrbitCanvas-inspTabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+}
+
+.jp-OrbitCanvas-inspTab {
+  flex: 1 1 0;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitCanvas-inspTab:hover {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitCanvas-inspTab.is-active {
+  background: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitCanvas-launchWrap,
+.jp-OrbitCanvas-nodeDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jp-OrbitCanvas-envArea {
+  resize: vertical;
+  min-height: 44px;
+  font-family: var(--jp-code-font-family);
+}
+
+.jp-OrbitCanvas-editorBtns {
+  display: flex;
+  gap: 6px;
+}
+
+.jp-OrbitCanvas-editorBtns .jp-OrbitTopo-actBtn {
+  flex: 1 1 0;
+}
+
+.jp-OrbitCanvas-profList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitCanvas-profCard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+}
+
+.jp-OrbitCanvas-profInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitCanvas-profTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.jp-OrbitCanvas-profName {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitCanvas-profCmd {
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitCanvas-profBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Calm, Modern Linear / macOS-Settings Design System for Agent Studio & Sidebar
+ * ============================================================================ */
+
+.jp-OrbitClean {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Text',
+    var(--jp-ui-font-family);
+}
+
+.jp-OrbitClean-rail {
+  width: 224px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 12px;
+  gap: 18px;
+  border-right: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  overflow-y: auto;
+}
+
+.jp-OrbitClean-railHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+
+.jp-OrbitClean-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-brandIcon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  color: var(--jp-ui-font-color1);
+}
+
+.jp-OrbitClean-iconBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.jp-OrbitClean-iconBtn:hover {
+  background: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-navGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jp-OrbitClean-groupTitle {
+  padding: 0 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-navBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color1);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.jp-OrbitClean-navBtn:hover {
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-navBtn.is-active {
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.jp-OrbitClean-hostRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitClean-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jp-OrbitClean-count {
+  font-size: 11px;
+  color: var(--jp-ui-font-color2);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.jp-OrbitClean-count.is-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.jp-OrbitClean-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #64748b;
+}
+
+.jp-OrbitClean-dot.is-ok {
+  background: #22c55e;
+}
+
+.jp-OrbitClean-dot.is-warn {
+  background: #f59e0b;
+}
+
+.jp-OrbitClean-dot.is-err {
+  background: #ef4444;
+}
+
+.jp-OrbitClean-dot.is-info {
+  background: #3b82f6;
+}
+
+.jp-OrbitClean-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.jp-OrbitClean-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 28px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitClean-toast.is-ok {
+  background: rgba(34, 197, 94, 0.08);
+  color: #4ade80;
+}
+
+.jp-OrbitClean-toast.is-error {
+  background: rgba(239, 68, 68, 0.09);
+  color: #f87171;
+}
+
+.jp-OrbitClean-toast.is-info {
+  background: rgba(59, 130, 246, 0.08);
+  color: #93c5fd;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-toast.is-ok {
+  color: #15803d;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-toast.is-error {
+  color: #b91c1c;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-toast.is-info {
+  color: #1d4ed8;
+}
+
+.jp-OrbitClean-toastClose {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.jp-OrbitClean-container {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 36px 52px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-sizing: border-box;
+}
+
+.jp-OrbitClean-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitClean-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-sub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-headerRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitClean-targetPick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color0);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-OrbitClean-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 7px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  color: var(--jp-ui-font-color0);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.jp-OrbitClean-btn:hover:not(:disabled) {
+  border-color: var(--jp-border-color1);
+  background: var(--jp-layout-color3);
+}
+
+.jp-OrbitClean-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.jp-OrbitClean-btn.is-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.jp-OrbitClean-btn.is-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.jp-OrbitClean-btn.is-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.jp-OrbitClean-btn.is-danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.jp-OrbitClean-vaultToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+}
+
+.jp-OrbitClean-activeBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.jp-OrbitClean-deleteGap {
+  margin-left: 6px;
+}
+
+.jp-OrbitClean-oauthNote {
+  padding: 10px 18px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-ghostBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.jp-OrbitClean-ghostBtn:hover {
+  background: var(--jp-layout-color3);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-ghostBtn.is-danger:hover {
+  color: #ef4444;
+}
+
+.jp-OrbitClean-linkBtn {
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.jp-OrbitClean-linkBtn:hover {
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-listCard {
+  border-radius: 11px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+  overflow: hidden;
+}
+
+.jp-OrbitClean-listHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color2);
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitClean-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitClean-row:last-child {
+  border-bottom: none;
+}
+
+.jp-OrbitClean-row.is-tight {
+  padding: 10px 18px;
+}
+
+.jp-OrbitClean-rowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitClean-inlineTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitClean-rowTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-rowMeta {
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.jp-OrbitClean-mono {
+  font-family: var(--jp-code-font-family);
+  font-size: 11.5px;
+}
+
+.jp-OrbitClean-muted {
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-subtleTag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.jp-OrbitClean-statusText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitClean-iconRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.jp-OrbitClean-rowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitClean-formCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 11px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color2);
+}
+
+.jp-OrbitClean-formGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.jp-OrbitClean-input {
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color0);
+  font-size: 12.5px;
+  outline: none;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.jp-OrbitClean-input:focus {
+  border-color: #3b82f6;
+}
+
+.jp-OrbitClean-formFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitClean-formFoot .jp-OrbitClean-input {
+  flex: 1 1 200px;
+}
+
+.jp-OrbitClean-quickRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jp-OrbitClean-pillBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--jp-border-color2);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-OrbitClean-pillBtn:hover {
+  border-color: var(--jp-border-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitClean-pillBtn.is-active {
+  border-color: rgba(37, 99, 235, 0.55);
+  background: rgba(37, 99, 235, 0.14);
+  color: #60a5fa;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-pillBtn.is-active {
+  color: #1d4ed8;
+}
+
+.jp-OrbitClean-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+}
+
+.jp-OrbitClean-oauthBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 18px;
+}
+
+.jp-OrbitClean-collapseSection {
+  border-top: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitClean-collapseToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 18px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jp-OrbitClean-collapseToggle:hover {
+  color: var(--jp-ui-font-color0);
+}
+
+/* Decluttered Sidebar Route Row & Harness Strip */
+.jp-OrbitTopo-route.is-clean {
+  padding: 7px 9px;
+  border-left: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitTopo-route.is-clean:hover {
+  border-color: var(--jp-border-color1);
+}
+
+.jp-OrbitTopo-routeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.jp-OrbitTopo-routeQuickBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitTopo-pushRight {
+  margin-left: auto;
+}
+
+.jp-OrbitTopo-harnessMoreBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px dashed var(--jp-border-color2);
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.jp-OrbitTopo-harnessMoreBtn:hover {
+  border-color: var(--jp-border-color1);
+  color: var(--jp-ui-font-color0);
+}
+
+/* ============================================================================
+ * Launch Account Transparency & Safety Notice
+ * ============================================================================ */
+
+.jp-OrbitClean-safetyNote {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  background: rgba(16, 185, 129, 0.07);
+  color: var(--jp-ui-font-color1);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-safetyNote {
+  border-color: rgba(13, 148, 136, 0.22);
+  background: rgba(13, 148, 136, 0.06);
+  color: #0f766e;
+}
+
+.jp-OrbitClean-accountLine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitCanvas-profAcct {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jp-OrbitCanvas-profAcct.is-ok {
+  color: #10b981;
+}
+
+.jp-OrbitCanvas-profAcct.is-warn {
+  color: #f59e0b;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitCanvas-profAcct.is-ok {
+  color: #0f766e;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitCanvas-profAcct.is-warn {
+  color: #b45309;
+}
+
+/* ============================================================================
+ * Breeze Fresh Whole-Page Theme (`:root[data-orbit-ui-theme="breeze"]`)
+ * Airy, daylight-first, non-geeky Notion/Craft/macOS Sonoma aesthetic with
+ * morning-mist surfaces, crisp paper-white cards, and calming botanical teal.
+ * ============================================================================ */
+
+:root[data-orbit-ui-theme='breeze'] {
+  --md-sys-color-primary: #0d9488;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(13, 148, 136, 0.11);
+  --md-sys-color-on-primary-container: #0f766e;
+  --md-sys-color-secondary: #0284c7;
+  --md-sys-color-on-secondary: #ffffff;
+  --md-sys-color-secondary-container: rgba(13, 148, 136, 0.09);
+  --md-sys-color-on-secondary-container: #0f766e;
+  --md-sys-color-tertiary: #0891b2;
+  --md-sys-color-on-tertiary: #ffffff;
+  --md-sys-color-tertiary-container: rgba(14, 165, 233, 0.1);
+  --md-sys-color-on-tertiary-container: #0369a1;
+
+  --md-sys-color-surface-dim: #dce6ef;
+  --md-sys-color-surface: #e6eef5;
+  --md-sys-color-surface-bright: #ffffff;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f1f6fa;
+  --md-sys-color-surface-container: #e6eef5;
+  --md-sys-color-surface-container-high: #dbe6f0;
+  --md-sys-color-surface-container-highest: #cddbe7;
+  --md-sys-color-on-surface: #1e293b;
+  --md-sys-color-on-surface-variant: #526277;
+  --md-sys-color-outline: #94a3b8;
+  --md-sys-color-outline-variant: rgba(15, 23, 42, 0.15);
+  --md-sys-color-scrim: rgba(15, 23, 42, 0.24);
+
+  --md-sys-state-hover: rgba(15, 23, 42, 0.055);
+  --md-sys-state-focus: rgba(13, 148, 136, 0.12);
+  --md-sys-state-pressed: rgba(13, 148, 136, 0.16);
+  --md-sys-state-selected: rgba(13, 148, 136, 0.11);
+  --md-sys-primary-glow: rgba(13, 148, 136, 0.18);
+
+  --md-sys-canvas-backdrop: radial-gradient(
+      circle at 12% 0%,
+      rgba(45, 212, 191, 0.09),
+      transparent 44%
+    ),
+    radial-gradient(
+      circle at 88% 4%,
+      rgba(56, 189, 248, 0.09),
+      transparent 42%
+    );
+  --md-sys-launcher-backdrop: radial-gradient(
+      circle at 18% 8%,
+      rgba(45, 212, 191, 0.1),
+      transparent 46%
+    ),
+    radial-gradient(
+      circle at 82% 10%,
+      rgba(56, 189, 248, 0.1),
+      transparent 44%
+    );
+  --md-sys-hero-gradient: linear-gradient(
+    135deg,
+    rgba(13, 148, 136, 0.06) 0%,
+    rgba(14, 165, 233, 0.05) 100%
+  );
+  --md-sys-island-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.07),
+    0 6px 18px rgba(15, 23, 42, 0.06);
+  --md-sys-glass-surface: #ffffff;
+  --md-sys-glass-border: rgba(15, 23, 42, 0.16);
+
+  --md-sys-shape-corner-small: 8px;
+  --md-sys-shape-corner-medium: 11px;
+  --md-sys-shape-corner-large: 14px;
+  --md-sys-shape-corner-extra-large: 18px;
+  --jp-private-dock-panel-padding: 7px;
+  --jp-private-sidebar-tab-width: 44px;
+  --jp-private-horizontal-tab-height: 32px;
+  --jp-statusbar-height: 25px;
+
+  --jp-ui-font-color0: #0f172a;
+  --jp-ui-font-color1: #334155;
+  --jp-ui-font-color2: #526277;
+  --jp-content-font-color0: #0f172a;
+  --jp-content-font-color1: #334155;
+  --jp-content-font-color2: #526277;
+  --jp-border-color0: rgba(15, 23, 42, 0.22);
+  --jp-border-color1: rgba(15, 23, 42, 0.16);
+  --jp-border-color2: rgba(15, 23, 42, 0.12);
+  --jp-border-color3: rgba(15, 23, 42, 0.08);
+  --jp-brand-color1: #0d9488;
+  --jp-brand-color0: #0f766e;
+  --jp-layout-color0: #ffffff;
+  --jp-layout-color1: #edf2f7;
+  --jp-layout-color2: #ffffff;
+  --jp-layout-color3: #e3ecf4;
+  --jp-layout-color4: #d7e3ee;
+}
+
+/* Calm Twilight Breeze Dark variant (when user explicitly toggles Moon) */
+:root[data-orbit-ui-theme='breeze'][data-orbit-color-scheme='dark'] {
+  --md-sys-color-primary: #2dd4bf;
+  --md-sys-color-on-primary: #062522;
+  --md-sys-color-primary-container: rgba(45, 212, 191, 0.15);
+  --md-sys-color-on-primary-container: #99f6e4;
+  --md-sys-color-secondary: #38bdf8;
+  --md-sys-color-on-secondary: #082032;
+  --md-sys-color-secondary-container: rgba(45, 212, 191, 0.12);
+  --md-sys-color-on-secondary-container: #ccfbf1;
+
+  --md-sys-color-surface-dim: #0d131a;
+  --md-sys-color-surface: #111821;
+  --md-sys-color-surface-bright: #243140;
+  --md-sys-color-surface-container-lowest: #131b25;
+  --md-sys-color-surface-container-low: #151e29;
+  --md-sys-color-surface-container: #1a2431;
+  --md-sys-color-surface-container-high: #212e3d;
+  --md-sys-color-surface-container-highest: #29384a;
+  --md-sys-color-on-surface: #e6eef5;
+  --md-sys-color-on-surface-variant: #94a7bb;
+  --md-sys-color-outline: #3f5268;
+  --md-sys-color-outline-variant: rgba(226, 232, 240, 0.09);
+  --md-sys-color-scrim: rgba(6, 10, 16, 0.56);
+
+  --md-sys-state-hover: rgba(226, 232, 240, 0.06);
+  --md-sys-state-focus: rgba(45, 212, 191, 0.14);
+  --md-sys-state-pressed: rgba(45, 212, 191, 0.2);
+  --md-sys-state-selected: rgba(45, 212, 191, 0.14);
+  --md-sys-primary-glow: rgba(45, 212, 191, 0.18);
+
+  --md-sys-canvas-backdrop: radial-gradient(
+      circle at 14% 0%,
+      rgba(45, 212, 191, 0.07),
+      transparent 44%
+    ),
+    radial-gradient(
+      circle at 86% 6%,
+      rgba(56, 189, 248, 0.06),
+      transparent 42%
+    );
+  --md-sys-island-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  --md-sys-glass-surface: rgba(21, 30, 41, 0.92);
+  --md-sys-glass-border: rgba(226, 232, 240, 0.095);
+
+  --jp-ui-font-color0: #eef4fa;
+  --jp-ui-font-color1: #cbd7e4;
+  --jp-ui-font-color2: #90a4b8;
+  --jp-content-font-color0: #eef4fa;
+  --jp-content-font-color1: #cbd7e4;
+  --jp-content-font-color2: #90a4b8;
+  --jp-border-color0: rgba(226, 232, 240, 0.13);
+  --jp-border-color1: rgba(226, 232, 240, 0.1);
+  --jp-border-color2: rgba(226, 232, 240, 0.08);
+  --jp-border-color3: rgba(226, 232, 240, 0.055);
+  --jp-brand-color1: #14b8a6;
+  --jp-brand-color0: #2dd4bf;
+  --jp-layout-color0: #131b25;
+  --jp-layout-color1: #151e29;
+  --jp-layout-color2: #1a2431;
+  --jp-layout-color3: #212e3d;
+  --jp-layout-color4: #29384a;
+}
+
+/* Breeze Top Command Header */
+[data-orbit-ui-theme='breeze'] #jp-top-panel {
+  min-height: 42px;
+  padding: 4px 12px;
+  background-color: var(--md-sys-glass-surface);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  backdrop-filter: blur(12px);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-omniPill {
+  height: 29px;
+  border-radius: 999px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border-color: var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-omniPill:hover {
+  background-color: var(--md-sys-color-surface-container);
+  border-color: rgba(13, 148, 136, 0.3);
+  box-shadow: 0 1px 4px rgba(13, 148, 136, 0.08);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border-color: var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-pill:hover {
+  background-color: var(--md-sys-color-surface-container);
+  border-color: rgba(13, 148, 136, 0.28);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-primaryPill {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+  font-weight: 500;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-primaryPill:hover {
+  background-color: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-styleBtn.jp-mod-active {
+  background-color: var(--md-sys-color-primary-container);
+  border-color: rgba(13, 148, 136, 0.25);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-CommandHeader-iconBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+}
+
+/* Breeze Left Activity Rail & Sidebars */
+[data-orbit-ui-theme='breeze'] .jp-SideBar.lm-TabBar {
+  background-color: var(--md-sys-color-surface-container-low);
+  border-right: 1px solid var(--md-sys-color-outline-variant);
+  padding-top: 6px;
+}
+
+[data-orbit-ui-theme='breeze']
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab {
+  margin: 3px 6px;
+  border-radius: 10px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+[data-orbit-ui-theme='breeze']
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  box-shadow: none;
+}
+
+[data-orbit-ui-theme='breeze'] #jp-left-stack,
+[data-orbit-ui-theme='breeze'] #jp-right-stack,
+[data-orbit-ui-theme='breeze'] .jp-FileBrowser,
+[data-orbit-ui-theme='breeze'] .jp-RunningSessions,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo {
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+/* Breeze Main Dock Tabs & Elevated Paper Islands */
+[data-orbit-ui-theme='breeze'] #jp-main-dock-panel {
+  background-color: var(--md-sys-color-surface);
+  background-image: var(--md-sys-canvas-backdrop);
+}
+
+[data-orbit-ui-theme='breeze']
+  .lm-DockPanel-tabBar[data-orientation='horizontal'] {
+  padding: 2px 4px 5px;
+  gap: 5px;
+}
+
+[data-orbit-ui-theme='breeze'] .lm-DockPanel-tabBar .lm-TabBar-tab {
+  border-radius: 9px;
+  height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  line-height: 28px;
+  padding: 0 12px;
+  background-color: transparent;
+  border: 1px solid transparent;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+[data-orbit-ui-theme='breeze']
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab:hover:not(.lm-mod-current) {
+  background-color: var(--md-sys-state-hover);
+  color: var(--md-sys-color-on-surface);
+}
+
+[data-orbit-ui-theme='breeze']
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-surface);
+  border-color: var(--md-sys-color-outline-variant);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+[data-orbit-ui-theme='breeze'] .lm-DockPanel-widget {
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background-color: var(--md-sys-color-surface-container-lowest);
+  box-shadow: var(--md-sys-island-shadow);
+}
+
+[data-orbit-ui-theme='breeze'] #jp-main-statusbar {
+  background-color: var(--md-sys-color-surface-container-low);
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* Breeze Terminal Sidebar */
+[data-orbit-ui-theme='breeze'] .jp-TerminalSidebar-widget,
+.jp-TerminalSidebar[data-orbit-ui-theme='breeze'] {
+  --jp-ts-surface: var(--md-sys-color-surface-container-lowest);
+  --jp-ts-surface-high: var(--md-sys-color-surface-container);
+  --jp-ts-surface-highest: var(--md-sys-color-surface-container-high);
+  --jp-ts-outline: var(--md-sys-color-outline-variant);
+  --jp-ts-hover: var(--md-sys-state-hover);
+  --jp-ts-radius-sm: 8px;
+  --jp-ts-radius-md: 11px;
+
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='breeze'] .jp-TerminalSidebar-newBtn {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+  border-radius: 8px;
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='breeze']
+  .jp-TerminalSidebar-newBtn:hover {
+  background-color: #0f766e;
+  border-color: #0f766e;
+}
+
+.jp-TerminalSidebar[data-orbit-ui-theme='breeze']
+  .jp-TerminalSidebar-item.jp-mod-focused {
+  background-color: var(--md-sys-color-surface-container-lowest);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    inset 0 0 0 1px rgba(13, 148, 136, 0.28);
+}
+
+/* Breeze Agent Studio (Calm Paper-White & Morning Mist) */
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean {
+  background-color: var(--md-sys-color-surface);
+  background-image: var(--md-sys-canvas-backdrop);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-rail {
+  background-color: var(--md-sys-color-surface-container-low);
+  border-right-color: var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-navBtn {
+  border-radius: 9px;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-navBtn.is-active {
+  background-color: var(--md-sys-color-surface-container-lowest);
+  color: var(--md-sys-color-on-primary-container);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 0 0 1px var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-listCard,
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-formCard {
+  border-radius: 14px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border-color: var(--md-sys-color-outline-variant);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 4px 16px rgba(15, 23, 42, 0.035);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-listHead {
+  background-color: var(--md-sys-color-surface-container-low);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-row {
+  padding: 15px 20px;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-btn {
+  border-radius: 9px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border-color: var(--jp-border-color0);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-btn:hover:not(:disabled) {
+  background-color: var(--md-sys-color-surface-container);
+  border-color: rgba(13, 148, 136, 0.35);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-btn.is-primary {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+}
+
+[data-orbit-ui-theme='breeze']
+  .jp-OrbitClean-btn.is-primary:hover:not(:disabled) {
+  background-color: #0f766e;
+  border-color: #0f766e;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-select,
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-input {
+  border-radius: 9px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border-color: var(--jp-border-color0);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-input:focus,
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-select:focus {
+  border-color: #0d9488;
+  box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.14);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-pillBtn.is-active {
+  border-color: rgba(13, 148, 136, 0.4);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitClean-subtleTag {
+  background-color: var(--md-sys-color-surface-container);
+}
+
+/* Breeze Topology Map & Sidebar (Fresh Miro/FigJam Paper Diagram) */
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-toolbar,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-filterBar,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-inspector {
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border-color: var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-stage {
+  background-color: var(--md-sys-color-surface);
+  background-image: radial-gradient(
+    circle,
+    rgba(13, 148, 136, 0.16) 1.1px,
+    transparent 1.1px
+  );
+  background-size: 24px 24px;
+}
+
+[data-orbit-ui-theme='breeze'][data-orbit-color-scheme='dark']
+  .jp-OrbitCanvas-stage {
+  background-color: #101720;
+  background-image: radial-gradient(
+    circle,
+    rgba(45, 212, 191, 0.15) 1px,
+    transparent 1px
+  );
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-node {
+  border-radius: 15px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.045),
+    0 10px 26px rgba(15, 23, 42, 0.06);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-node:hover {
+  border-color: rgba(13, 148, 136, 0.45);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-node.is-hub {
+  border-color: rgba(13, 148, 136, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(13, 148, 136, 0.14),
+    0 10px 28px rgba(13, 148, 136, 0.11);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-node.is-selected {
+  border-color: #0d9488;
+  box-shadow:
+    0 0 0 3px rgba(13, 148, 136, 0.18),
+    0 12px 28px rgba(15, 23, 42, 0.09);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-nodeSpawnBtn,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-modeTab.is-active,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-inspTab.is-active,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-topBtn,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-miniBtn.is-primary,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-expandPill,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-addBtn,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-pill.is-active,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-actBtn.is-primary {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-nodeSpawnBtn:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-topBtn:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-miniBtn.is-primary:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-expandPill:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-addBtn:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-actBtn.is-primary:hover {
+  background-color: #0f766e;
+  border-color: #0f766e;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-harnessCfgBtn.is-accent,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-topBtn.is-studio {
+  background-color: var(--md-sys-color-primary-container);
+  border-color: rgba(13, 148, 136, 0.3);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-topBtn.is-studio:hover {
+  background-color: rgba(13, 148, 136, 0.18);
+  border-color: rgba(13, 148, 136, 0.45);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-nodeIconBtn:hover,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-sessRow:hover {
+  border-color: rgba(13, 148, 136, 0.45);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-nodeCard,
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-miniWrap,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-profCard,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-clusterCard,
+[data-orbit-ui-theme='breeze'] .jp-OrbitCanvas-fleetTile {
+  border-radius: 12px;
+  background-color: var(--md-sys-color-surface-container-lowest);
+  border-color: var(--md-sys-color-outline-variant);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-route {
+  border-radius: 9px;
+  background-color: var(--md-sys-color-surface-container-low);
+  border-color: var(--md-sys-color-outline-variant);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-miniNode.is-hub {
+  fill: rgba(13, 148, 136, 0.14);
+  stroke: #0d9488;
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-miniNode.is-remote {
+  fill: var(--md-sys-color-surface-container-lowest);
+  stroke: rgba(15, 23, 42, 0.18);
+}
+
+[data-orbit-ui-theme='breeze'] .jp-OrbitTopo-badge.is-local {
+  background: rgba(13, 148, 136, 0.12);
+  border-color: rgba(13, 148, 136, 0.3);
+  color: #0f766e;
+}
+
+[data-orbit-ui-theme='breeze'][data-orbit-color-scheme='dark']
+  .jp-OrbitTopo-badge.is-local {
+  color: #5eead4;
+}
+
+/* ============================================================================
+ * Crisp Architectural Boundaries for ALL Light Themes (Breeze / Rex / Classic)
+ * Fixes flat gray-on-gray washout by establishing unmistakable surface tiers:
+ *   Recessed Canvas (#eaeff5) -> Structural Rails (#f4f7fa + 1px solid border)
+ *   -> Pure White Elevated Cards (#fff + crisp hairline border + subtle shadow)
+ *   -> Crisp Outlined Interactive Controls (#fff + 1px solid #c3cedc)
+ * ============================================================================ */
+
+[data-jp-theme-light='true'] #jp-top-panel {
+  background-color: #ffffff;
+  border-bottom: 1px solid #cfd9e4;
+}
+
+[data-jp-theme-light='true'] .jp-SideBar.lm-TabBar {
+  background-color: #edf1f6;
+  border-right: 1px solid #cfd9e4;
+}
+
+[data-jp-theme-light='true'] #jp-left-stack {
+  background-color: #f1f5f9;
+  border-right: 1px solid #cbd5e1;
+}
+
+[data-jp-theme-light='true'] #jp-main-dock-panel {
+  background-color: #e4ebf2;
+}
+
+[data-jp-theme-light='true'] .lm-DockPanel-widget {
+  border: 1px solid #c9d4e0;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.07),
+    0 4px 14px rgba(15, 23, 42, 0.05);
+}
+
+[data-jp-theme-light='true']
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: #ffffff;
+  border: 1px solid #c5d1df;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.07);
+}
+
+[data-jp-theme-light='true'] #jp-main-statusbar {
+  background-color: #edf2f7;
+  border-top: 1px solid #cfd9e4;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean {
+  background-color: #edf2f7;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-rail {
+  background-color: #f6f9fc;
+  border-right: 1px solid #cfd9e4;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-navBtn.is-active {
+  background-color: #ffffff;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 0 0 1px #cbd5e1;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-listCard,
+[data-jp-theme-light='true'] .jp-OrbitClean-formCard {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-listHead {
+  background-color: #f5f8fb;
+  border-bottom: 1px solid #d7e0ea;
+  color: #334155;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-row {
+  border-bottom-color: #e2e8f0;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-row:hover {
+  background-color: #fafcff;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-btn:not(.is-primary):not(.is-danger),
+[data-jp-theme-light='true'] .jp-OrbitClean-select,
+[data-jp-theme-light='true'] .jp-OrbitClean-input {
+  background-color: #ffffff;
+  border: 1px solid #c2cddb;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+}
+
+[data-jp-theme-light='true']
+  .jp-OrbitClean-btn:not(.is-primary):not(.is-danger):hover:not(:disabled) {
+  background-color: #f4f7fb;
+  border-color: #94a3b8;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-collapseSection {
+  border-top: 1px solid #d7e0ea;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitClean-collapseToggle {
+  background-color: #f7f9fc;
+  color: #334155;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo {
+  background-color: #eef2f6;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-nodeCard,
+[data-jp-theme-light='true'] .jp-OrbitTopo-miniWrap,
+[data-jp-theme-light='true'] .jp-OrbitCanvas-node,
+[data-jp-theme-light='true'] .jp-OrbitCanvas-profCard,
+[data-jp-theme-light='true'] .jp-OrbitCanvas-clusterCard,
+[data-jp-theme-light='true'] .jp-OrbitCanvas-fleetTile {
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 3px 10px rgba(15, 23, 42, 0.04);
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-route {
+  background-color: #f6f9fc;
+  border: 1px solid #d6dfe9;
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-miniBtn:not(.is-primary),
+[data-jp-theme-light='true'] .jp-OrbitTopo-footBtn,
+[data-jp-theme-light='true'] .jp-OrbitTopo-pill:not(.is-active),
+[data-jp-theme-light='true'] .jp-OrbitTopo-input {
+  background-color: #ffffff;
+  border-color: #c5d0de;
+}
+
+[data-jp-theme-light='true'] .jp-CommandHeader-pill:not(.jp-CommandHeader-primaryPill):not(.jp-mod-active),
+[data-jp-theme-light='true'] .jp-CommandHeader-omniPill {
+  border-color: #c8d3e0;
+}
+
+/* ============================================================================
+ * Top-Bar Theme Picker Popover & Sidebar 6-Theme Swatch Grid
+ * ============================================================================ */
+
+.jp-CommandHeader-themeDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.18);
+}
+
+.jp-CommandHeader-caret {
+  width: 11px;
+  height: 11px;
+  opacity: 0.7;
+  margin-left: -1px;
+  flex-shrink: 0;
+}
+
+.jp-OrbitThemeMenu {
+  position: fixed;
+  z-index: 10050;
+  width: 248px;
+  border-radius: 13px;
+  border: 1px solid var(--jp-border-color0, rgba(15, 23, 42, 0.18));
+  background: var(--md-sys-color-surface-container-lowest, #ffffff);
+  color: var(--jp-ui-font-color0, #0f172a);
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.12),
+    0 16px 36px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+  font-family: var(--jp-ui-font-family);
+}
+
+[data-jp-theme-light='false'] .jp-OrbitThemeMenu {
+  background: #181c24;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+.jp-OrbitThemeMenu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 13px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--jp-ui-font-color2);
+  border-bottom: 1px solid var(--jp-border-color2);
+}
+
+.jp-OrbitThemeMenu-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--jp-layout-color3, rgba(148, 163, 184, 0.18));
+}
+
+.jp-OrbitThemeMenu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+
+.jp-OrbitThemeMenu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jp-ui-font-color0);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.jp-OrbitThemeMenu-item:hover {
+  background: var(--md-sys-state-hover, rgba(15, 23, 42, 0.055));
+}
+
+.jp-OrbitThemeMenu-item.is-active {
+  background: var(--md-sys-color-primary-container, rgba(13, 148, 136, 0.12));
+  border-color: var(--jp-border-color1);
+}
+
+.jp-OrbitThemeMenu-swatch {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.jp-OrbitThemeMenu-swatchBg {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.18);
+  display: block;
+}
+
+.jp-OrbitThemeMenu-swatchAccent {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.jp-OrbitThemeMenu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.jp-OrbitThemeMenu-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.jp-OrbitThemeMenu-desc {
+  font-size: 11px;
+  color: var(--jp-ui-font-color2);
+  line-height: 1.25;
+}
+
+.jp-OrbitThemeMenu-check {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--jp-brand-color1, #0d9488);
+  flex-shrink: 0;
+}
+
+.jp-OrbitThemeMenu-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-top: 1px solid var(--jp-border-color2);
+  background: var(--md-sys-color-surface-container-low, #f4f7fa);
+}
+
+[data-jp-theme-light='false'] .jp-OrbitThemeMenu-foot {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.jp-OrbitThemeMenu-footLbl {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitThemeMenu-modeSeg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+}
+
+.jp-OrbitThemeMenu-modeBtn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jp-OrbitThemeMenu-modeBtn.is-active {
+  background: var(--md-sys-color-surface-container-lowest, #ffffff);
+  color: var(--jp-ui-font-color0);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.jp-TerminalSidebar-themeSwitch.is-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.jp-TerminalSidebar-themeSwitch.is-grid .jp-TerminalSidebar-themeOpt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 6px;
+  font-size: 11px;
+}
+
+.jp-TerminalSidebar-themeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * Curated Multi-Theme Palette Engine: Paper / Nord / Sakura (Light & Dark)
+ * Driven by semantic `--orbit-t-*` tokens so every theme shares crisp 4-tier
+ * architectural boundaries across shell chrome, sidebars, Agent Studio & Map.
+ * ============================================================================ */
+
+/* --- 1. PAPER (Warm Editorial Cream / Espresso Dark) --- */
+:root[data-orbit-ui-theme='paper'] {
+  --orbit-t-accent: #c25e28;
+  --orbit-t-accent-hover: #a74e1e;
+  --orbit-t-accent-soft: rgba(194, 94, 40, 0.11);
+  --orbit-t-accent-border: rgba(194, 94, 40, 0.34);
+  --orbit-t-accent-ink: #9c4417;
+  --orbit-t-top: #fffdf9;
+  --orbit-t-sidebar-rail: #f2ece0;
+  --orbit-t-sidebar: #f5f0e5;
+  --orbit-t-dock-well: #e6dfd2;
+  --orbit-t-canvas: #eee8dc;
+  --orbit-t-rail: #f8f4eb;
+  --orbit-t-card: #fffdf9;
+  --orbit-t-card-head: #f7f2e8;
+  --orbit-t-row-hover: #fbf8f2;
+  --orbit-t-border: #cfc5b4;
+  --orbit-t-border-soft: #dfd7c8;
+  --orbit-t-border-ctrl: #bfb39f;
+  --orbit-t-dot-grid: rgba(160, 102, 58, 0.18);
+
+  --md-sys-color-primary: #c25e28;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(194, 94, 40, 0.11);
+  --md-sys-color-on-primary-container: #9c4417;
+  --md-sys-color-surface: #eee8dc;
+  --md-sys-color-surface-container-lowest: #fffdf9;
+  --md-sys-color-surface-container-low: #f5f0e5;
+  --md-sys-color-surface-container: #ebe4d6;
+  --md-sys-color-surface-container-high: #e1d8c7;
+  --md-sys-color-on-surface: #26201b;
+  --md-sys-color-on-surface-variant: #594d42;
+  --md-sys-color-outline-variant: #cfc5b4;
+  --jp-ui-font-color0: #241e19;
+  --jp-ui-font-color1: #3f362e;
+  --jp-ui-font-color2: #615447;
+  --jp-content-font-color0: #241e19;
+  --jp-border-color0: #bfb39f;
+  --jp-border-color1: #cfc5b4;
+  --jp-border-color2: #dfd7c8;
+  --jp-brand-color1: #c25e28;
+  --jp-brand-color0: #9c4417;
+}
+
+:root[data-orbit-color-scheme='dark'] .jp-OrbitClean-count.is-warn {
+  color: #fbbf24;
+}
+
+:root[data-orbit-color-scheme='dark'] .jp-OrbitClean-activeBadge {
+  background: rgba(34, 197, 94, 0.18);
+  color: #86efac;
+}
+
+:root[data-orbit-ui-theme='paper'][data-orbit-color-scheme='dark'] {
+  --orbit-t-accent: #c76926;
+  --orbit-t-accent-hover: #b25a1d;
+  --orbit-t-accent-soft: rgba(224, 139, 67, 0.16);
+  --orbit-t-accent-border: rgba(224, 139, 67, 0.38);
+  --orbit-t-accent-ink: #fbd3a7;
+  --orbit-t-top: #1d1815;
+  --orbit-t-sidebar-rail: #171311;
+  --orbit-t-sidebar: #1b1613;
+  --orbit-t-dock-well: #13100e;
+  --orbit-t-canvas: #171311;
+  --orbit-t-rail: #1c1714;
+  --orbit-t-card: #231d19;
+  --orbit-t-card-head: #29221d;
+  --orbit-t-row-hover: #2a231e;
+  --orbit-t-border: rgba(245, 232, 214, 0.14);
+  --orbit-t-border-soft: rgba(245, 232, 214, 0.09);
+  --orbit-t-border-ctrl: rgba(245, 232, 214, 0.2);
+  --orbit-t-dot-grid: rgba(224, 139, 67, 0.15);
+
+  --md-sys-color-primary: #e08b43;
+  --md-sys-color-on-primary: #1f140c;
+  --md-sys-color-primary-container: rgba(224, 139, 67, 0.16);
+  --md-sys-color-on-primary-container: #fbd3a7;
+  --md-sys-color-surface: #171311;
+  --md-sys-color-surface-container-lowest: #1d1815;
+  --md-sys-color-surface-container-low: #1b1613;
+  --md-sys-color-surface-container: #231d19;
+  --md-sys-color-surface-container-high: #2c2520;
+  --md-sys-color-on-surface: #f2e9df;
+  --md-sys-color-on-surface-variant: #ab9c8e;
+  --md-sys-color-outline-variant: rgba(245, 232, 214, 0.14);
+  --jp-ui-font-color0: #f4ece3;
+  --jp-ui-font-color1: #d9cdc0;
+  --jp-ui-font-color2: #a8998a;
+  --jp-content-font-color0: #f4ece3;
+  --jp-border-color0: rgba(245, 232, 214, 0.2);
+  --jp-border-color1: rgba(245, 232, 214, 0.14);
+  --jp-border-color2: rgba(245, 232, 214, 0.1);
+  --jp-brand-color1: #e08b43;
+  --jp-brand-color0: #fbd3a7;
+}
+
+/* --- 2. NORD (Crisp Arctic Blue / Polar Night Dark) --- */
+:root[data-orbit-ui-theme='nord'] {
+  --orbit-t-accent: #2563eb;
+  --orbit-t-accent-hover: #1d4ed8;
+  --orbit-t-accent-soft: rgba(37, 99, 235, 0.1);
+  --orbit-t-accent-border: rgba(37, 99, 235, 0.34);
+  --orbit-t-accent-ink: #1d4ed8;
+  --orbit-t-top: #ffffff;
+  --orbit-t-sidebar-rail: #e8eff7;
+  --orbit-t-sidebar: #edf3fa;
+  --orbit-t-dock-well: #dce6f2;
+  --orbit-t-canvas: #e6eef7;
+  --orbit-t-rail: #f3f7fc;
+  --orbit-t-card: #ffffff;
+  --orbit-t-card-head: #f2f6fc;
+  --orbit-t-row-hover: #f8fbff;
+  --orbit-t-border: #c2d0e2;
+  --orbit-t-border-soft: #d5e0ee;
+  --orbit-t-border-ctrl: #b1c3d9;
+  --orbit-t-dot-grid: rgba(59, 130, 246, 0.18);
+
+  --md-sys-color-primary: #2563eb;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(37, 99, 235, 0.1);
+  --md-sys-color-on-primary-container: #1d4ed8;
+  --md-sys-color-surface: #e6eef7;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #edf3fa;
+  --md-sys-color-surface-container: #e2ebf5;
+  --md-sys-color-surface-container-high: #d6e2f0;
+  --md-sys-color-on-surface: #1d2738;
+  --md-sys-color-on-surface-variant: #556985;
+  --md-sys-color-outline-variant: #c2d0e2;
+  --jp-ui-font-color0: #1b2536;
+  --jp-ui-font-color1: #374861;
+  --jp-ui-font-color2: #5b6f8c;
+  --jp-content-font-color0: #1b2536;
+  --jp-border-color0: #b1c3d9;
+  --jp-border-color1: #c2d0e2;
+  --jp-border-color2: #d5e0ee;
+  --jp-brand-color1: #2563eb;
+  --jp-brand-color0: #1d4ed8;
+}
+
+:root[data-orbit-ui-theme='nord'][data-orbit-color-scheme='dark'] {
+  --orbit-t-accent: #5e81ac;
+  --orbit-t-accent-hover: #4c6f9b;
+  --orbit-t-accent-soft: rgba(136, 192, 208, 0.16);
+  --orbit-t-accent-border: rgba(136, 192, 208, 0.36);
+  --orbit-t-accent-ink: #88c0d0;
+  --orbit-t-top: #292f3b;
+  --orbit-t-sidebar-rail: #232833;
+  --orbit-t-sidebar: #272d39;
+  --orbit-t-dock-well: #1f242e;
+  --orbit-t-canvas: #242933;
+  --orbit-t-rail: #292f3c;
+  --orbit-t-card: #2e3440;
+  --orbit-t-card-head: #353c4a;
+  --orbit-t-row-hover: #353c4b;
+  --orbit-t-border: rgba(216, 222, 233, 0.15);
+  --orbit-t-border-soft: rgba(216, 222, 233, 0.09);
+  --orbit-t-border-ctrl: rgba(216, 222, 233, 0.22);
+  --orbit-t-dot-grid: rgba(136, 192, 208, 0.16);
+
+  --md-sys-color-primary: #88c0d0;
+  --md-sys-color-on-primary: #1c242e;
+  --md-sys-color-primary-container: rgba(136, 192, 208, 0.16);
+  --md-sys-color-on-primary-container: #88c0d0;
+  --md-sys-color-surface: #242933;
+  --md-sys-color-surface-container-lowest: #2b313e;
+  --md-sys-color-surface-container-low: #272d39;
+  --md-sys-color-surface-container: #2e3440;
+  --md-sys-color-surface-container-high: #3b4252;
+  --md-sys-color-on-surface: #eceff4;
+  --md-sys-color-on-surface-variant: #a6b2c6;
+  --md-sys-color-outline-variant: rgba(216, 222, 233, 0.15);
+  --jp-ui-font-color0: #eceff4;
+  --jp-ui-font-color1: #d8dee9;
+  --jp-ui-font-color2: #a5b1c5;
+  --jp-content-font-color0: #eceff4;
+  --jp-border-color0: rgba(216, 222, 233, 0.22);
+  --jp-border-color1: rgba(216, 222, 233, 0.15);
+  --jp-border-color2: rgba(216, 222, 233, 0.1);
+  --jp-brand-color1: #5e81ac;
+  --jp-brand-color0: #88c0d0;
+}
+
+/* --- 3. SAKURA (Airy Rose Mist / Velvet Plum Dark) --- */
+:root[data-orbit-ui-theme='sakura'] {
+  --orbit-t-accent: #db2777;
+  --orbit-t-accent-hover: #be185d;
+  --orbit-t-accent-soft: rgba(219, 39, 119, 0.1);
+  --orbit-t-accent-border: rgba(219, 39, 119, 0.34);
+  --orbit-t-accent-ink: #be185d;
+  --orbit-t-top: #fffdfd;
+  --orbit-t-sidebar-rail: #f6e9ef;
+  --orbit-t-sidebar: #f9eff3;
+  --orbit-t-dock-well: #ecdce4;
+  --orbit-t-canvas: #f4e8ee;
+  --orbit-t-rail: #fbf3f7;
+  --orbit-t-card: #ffffff;
+  --orbit-t-card-head: #fbf2f6;
+  --orbit-t-row-hover: #fff9fb;
+  --orbit-t-border: #dfc5d3;
+  --orbit-t-border-soft: #ebd8e2;
+  --orbit-t-border-ctrl: #cfaec0;
+  --orbit-t-dot-grid: rgba(219, 39, 119, 0.16);
+
+  --md-sys-color-primary: #db2777;
+  --md-sys-color-on-primary: #ffffff;
+  --md-sys-color-primary-container: rgba(219, 39, 119, 0.1);
+  --md-sys-color-on-primary-container: #be185d;
+  --md-sys-color-surface: #f4e8ee;
+  --md-sys-color-surface-container-lowest: #ffffff;
+  --md-sys-color-surface-container-low: #f9eff3;
+  --md-sys-color-surface-container: #f1e3ea;
+  --md-sys-color-surface-container-high: #e8d5df;
+  --md-sys-color-on-surface: #2a1a23;
+  --md-sys-color-on-surface-variant: #7a5c6d;
+  --md-sys-color-outline-variant: #dfc5d3;
+  --jp-ui-font-color0: #291822;
+  --jp-ui-font-color1: #4f3544;
+  --jp-ui-font-color2: #7c5e6f;
+  --jp-content-font-color0: #291822;
+  --jp-border-color0: #cfaec0;
+  --jp-border-color1: #dfc5d3;
+  --jp-border-color2: #ebd8e2;
+  --jp-brand-color1: #db2777;
+  --jp-brand-color0: #be185d;
+}
+
+:root[data-orbit-ui-theme='sakura'][data-orbit-color-scheme='dark'] {
+  --orbit-t-accent: #d63384;
+  --orbit-t-accent-hover: #be2472;
+  --orbit-t-accent-soft: rgba(236, 72, 153, 0.17);
+  --orbit-t-accent-border: rgba(236, 72, 153, 0.4);
+  --orbit-t-accent-ink: #f9a8d4;
+  --orbit-t-top: #1f171d;
+  --orbit-t-sidebar-rail: #171116;
+  --orbit-t-sidebar: #1c151a;
+  --orbit-t-dock-well: #130e12;
+  --orbit-t-canvas: #171116;
+  --orbit-t-rail: #1e161c;
+  --orbit-t-card: #251c23;
+  --orbit-t-card-head: #2c2129;
+  --orbit-t-row-hover: #2d222b;
+  --orbit-t-border: rgba(249, 216, 232, 0.14);
+  --orbit-t-border-soft: rgba(249, 216, 232, 0.09);
+  --orbit-t-border-ctrl: rgba(249, 216, 232, 0.2);
+  --orbit-t-dot-grid: rgba(244, 114, 182, 0.15);
+
+  --md-sys-color-primary: #f472b6;
+  --md-sys-color-on-primary: #290e1c;
+  --md-sys-color-primary-container: rgba(236, 72, 153, 0.17);
+  --md-sys-color-on-primary-container: #f9a8d4;
+  --md-sys-color-surface: #171116;
+  --md-sys-color-surface-container-lowest: #1f171d;
+  --md-sys-color-surface-container-low: #1c151a;
+  --md-sys-color-surface-container: #251c23;
+  --md-sys-color-surface-container-high: #30242d;
+  --md-sys-color-on-surface: #f7ecf2;
+  --md-sys-color-on-surface-variant: #b898aa;
+  --md-sys-color-outline-variant: rgba(249, 216, 232, 0.14);
+  --jp-ui-font-color0: #f7ecf2;
+  --jp-ui-font-color1: #dfc9d5;
+  --jp-ui-font-color2: #b595a7;
+  --jp-content-font-color0: #f7ecf2;
+  --jp-border-color0: rgba(249, 216, 232, 0.2);
+  --jp-border-color1: rgba(249, 216, 232, 0.14);
+  --jp-border-color2: rgba(249, 216, 232, 0.1);
+  --jp-brand-color1: #ec4899;
+  --jp-brand-color0: #f9a8d4;
+}
+
+/* Shared Structural Binding for Paper / Nord / Sakura */
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  #jp-top-panel {
+  min-height: 42px;
+  padding: 4px 12px;
+  background-color: var(--orbit-t-top);
+  border-bottom: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-CommandHeader-omniPill {
+  height: 29px;
+  border-radius: 999px;
+  background-color: var(--orbit-t-sidebar);
+  border-color: var(--orbit-t-border-ctrl);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-CommandHeader-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border-color: var(--orbit-t-border-ctrl);
+  background-color: var(--orbit-t-card);
+  color: var(--jp-ui-font-color0);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-CommandHeader-primaryPill {
+  background-color: var(--orbit-t-accent);
+  border-color: var(--orbit-t-accent);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-CommandHeader-primaryPill:hover {
+  background-color: var(--orbit-t-accent-hover);
+  border-color: var(--orbit-t-accent-hover);
+  color: #ffffff;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-CommandHeader-styleBtn.jp-mod-active {
+  background-color: var(--orbit-t-accent-soft);
+  border-color: var(--orbit-t-accent-border);
+  color: var(--orbit-t-accent-ink);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-SideBar.lm-TabBar {
+  background-color: var(--orbit-t-sidebar-rail);
+  border-right: 1px solid var(--orbit-t-border);
+  padding-top: 6px;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab {
+  margin: 3px 6px;
+  border-radius: 10px;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-SideBar[data-orientation='vertical']
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--orbit-t-accent-soft);
+  color: var(--orbit-t-accent-ink);
+  box-shadow: none;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  #jp-left-stack,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo {
+  background-color: var(--orbit-t-sidebar);
+  border-right: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  #jp-main-dock-panel {
+  background-color: var(--orbit-t-dock-well);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab {
+  border-radius: 9px;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .lm-DockPanel-tabBar
+  .lm-TabBar-tab.lm-mod-current {
+  background-color: var(--orbit-t-card);
+  border: 1px solid var(--orbit-t-border);
+  color: var(--jp-ui-font-color0);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .lm-DockPanel-widget {
+  border-radius: 13px;
+  border: 1px solid var(--orbit-t-border);
+  background-color: var(--orbit-t-card);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  #jp-main-statusbar {
+  background-color: var(--orbit-t-sidebar-rail);
+  border-top: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean {
+  background-color: var(--orbit-t-canvas);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-rail {
+  background-color: var(--orbit-t-rail);
+  border-right: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-navBtn.is-active {
+  background-color: var(--orbit-t-card);
+  color: var(--orbit-t-accent-ink);
+  box-shadow:
+    inset 3px 0 0 var(--orbit-t-accent),
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 0 0 1px var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-listCard,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-formCard {
+  border-radius: 14px;
+  background-color: var(--orbit-t-card);
+  border: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-listHead {
+  background-color: var(--orbit-t-card-head);
+  border-bottom: 1px solid var(--orbit-t-border-soft);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-row {
+  border-bottom-color: var(--orbit-t-border-soft);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-row:hover {
+  background-color: var(--orbit-t-row-hover);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-collapseSection {
+  border-top: 1px solid var(--orbit-t-border-soft);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-collapseToggle {
+  background-color: var(--orbit-t-card-head);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-btn:not(.is-primary):not(.is-danger),
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-select,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-input {
+  border-radius: 9px;
+  background-color: var(--orbit-t-card);
+  border: 1px solid var(--orbit-t-border-ctrl);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-btn.is-primary,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-nodeSpawnBtn,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-modeTab.is-active,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-inspTab.is-active,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-topBtn:not(.is-studio),
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-miniBtn.is-primary,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-expandPill,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-addBtn,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-pill.is-active,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-actBtn.is-primary,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-TerminalSidebar-newBtn {
+  background-color: var(--orbit-t-accent);
+  border-color: var(--orbit-t-accent);
+  color: #ffffff;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-btn.is-primary:hover:not(:disabled),
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-topBtn:not(.is-studio):hover,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-miniBtn.is-primary:hover,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-nodeSpawnBtn:hover,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-actBtn.is-primary:hover {
+  background-color: var(--orbit-t-accent-hover);
+  border-color: var(--orbit-t-accent-hover);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-topBtn.is-studio,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitClean-pillBtn.is-active {
+  background-color: var(--orbit-t-accent-soft);
+  border-color: var(--orbit-t-accent-border);
+  color: var(--orbit-t-accent-ink);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-nodeCard,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-miniWrap,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-node,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-profCard,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-clusterCard,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-fleetTile {
+  background-color: var(--orbit-t-card);
+  border: 1px solid var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-toolbar,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-filterBar,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-inspector {
+  background-color: var(--orbit-t-card);
+  border-color: var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-stage {
+  background-color: var(--orbit-t-canvas);
+  background-image: radial-gradient(
+    circle,
+    var(--orbit-t-dot-grid) 1.1px,
+    transparent 1.1px
+  );
+  background-size: 24px 24px;
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-node.is-hub,
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitCanvas-node.is-selected {
+  border-color: var(--orbit-t-accent);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-route {
+  background-color: var(--orbit-t-card-head);
+  border: 1px solid var(--orbit-t-border-soft);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-miniNode.is-hub {
+  fill: var(--orbit-t-accent-soft);
+  stroke: var(--orbit-t-accent);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-badge.is-local {
+  background: var(--orbit-t-accent-soft);
+  border-color: var(--orbit-t-accent-border);
+  color: var(--orbit-t-accent-ink);
+}
+
+/* ============================================================================
+ * Topology Sidebar: Indented Tree Hierarchy & Compact-First Expandable Leaves
+ * ============================================================================ */
+
+:root {
+  --orbit-topo-tree-line: #3b4454;
+}
+
+:root[data-orbit-color-scheme='light'] {
+  --orbit-topo-tree-line: #bcc8d8;
+}
+
+:root[data-orbit-ui-theme='paper'] {
+  --orbit-topo-tree-line: #c9bca7;
+}
+
+:root[data-orbit-ui-theme='paper'][data-orbit-color-scheme='dark'] {
+  --orbit-topo-tree-line: #493f36;
+}
+
+:root[data-orbit-ui-theme='nord'] {
+  --orbit-topo-tree-line: #b4c5dc;
+}
+
+:root[data-orbit-ui-theme='nord'][data-orbit-color-scheme='dark'] {
+  --orbit-topo-tree-line: #465368;
+}
+
+:root[data-orbit-ui-theme='sakura'] {
+  --orbit-topo-tree-line: #d8b9ca;
+}
+
+:root[data-orbit-ui-theme='sakura'][data-orbit-color-scheme='dark'] {
+  --orbit-topo-tree-line: #4d3946;
+}
+
+.jp-OrbitTopo-nodeCard {
+  padding: 8px 9px;
+  gap: 5px;
+}
+
+.jp-OrbitTopo-chevron,
+.jp-OrbitTopo-leafChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--jp-ui-font-color2);
+  flex-shrink: 0;
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 140ms ease;
+}
+
+.jp-OrbitTopo-chevron.is-open,
+.jp-OrbitTopo-leafChevron.is-open {
+  transform: rotate(90deg);
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-densityBtn {
+  margin-left: auto;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--jp-border-color1);
+  background: var(--jp-layout-color1);
+  color: var(--jp-ui-font-color1);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.jp-OrbitTopo-densityBtn:hover {
+  border-color: var(--orbit-t-accent, var(--jp-brand-color1));
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitTopo-densityBtn.is-active {
+  background: var(--orbit-t-accent-soft, rgba(37, 99, 235, 0.14));
+  border-color: var(--orbit-t-accent-border, rgba(37, 99, 235, 0.42));
+  color: var(--orbit-t-accent-ink, var(--jp-brand-color1));
+}
+
+.jp-OrbitTopo-routesList.is-tree {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 16px;
+  margin-top: 2px;
+}
+
+.jp-OrbitTopo-treeLeaf {
+  position: relative;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-treeLeaf::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  background: var(--orbit-topo-tree-line);
+  pointer-events: none;
+}
+
+.jp-OrbitTopo-treeLeaf:first-child::before {
+  top: -5px;
+}
+
+.jp-OrbitTopo-treeLeaf:last-child::before {
+  bottom: auto;
+  height: 14px;
+}
+
+.jp-OrbitTopo-treeLeaf:first-child:last-child::before {
+  height: 15px;
+}
+
+.jp-OrbitTopo-treeLeaf::after {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 7px;
+  width: 10px;
+  height: 8px;
+  border-left: 1.5px solid var(--orbit-topo-tree-line);
+  border-bottom: 1.5px solid var(--orbit-topo-tree-line);
+  border-bottom-left-radius: 5px;
+  pointer-events: none;
+  transition: border-color 140ms ease;
+}
+
+.jp-OrbitTopo-treeLeaf:hover::after,
+.jp-OrbitTopo-treeLeaf.is-expanded::after {
+  border-left-color: var(--orbit-t-accent, var(--jp-brand-color1));
+  border-bottom-color: var(--orbit-t-accent, var(--jp-brand-color1));
+}
+
+.jp-OrbitTopo-route.is-clean.is-treeItem {
+  box-sizing: border-box;
+  padding: 0;
+  gap: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 160ms ease;
+}
+
+.jp-OrbitTopo-route.is-clean.is-treeItem.is-compact {
+  border-color: transparent;
+  background: transparent;
+}
+
+.jp-OrbitTopo-route.is-clean.is-treeItem.is-compact:hover {
+  background: var(--orbit-t-row-hover, rgba(148, 163, 184, 0.12));
+  border-color: var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+[data-jp-theme-light='true'] .jp-OrbitTopo-route.is-clean.is-treeItem.is-compact {
+  background: var(--orbit-t-card-head, #f4f7fb);
+  border-color: var(--orbit-t-border-soft, #dce4ee);
+}
+
+[data-jp-theme-light='true']
+  .jp-OrbitTopo-route.is-clean.is-treeItem.is-compact:hover {
+  background: var(--orbit-t-card, #ffffff);
+  border-color: var(--orbit-t-border, #c5d1df);
+}
+
+.jp-OrbitTopo-route.is-clean.is-treeItem.is-expanded {
+  background: var(--orbit-t-card, var(--jp-layout-color1));
+  border: 1px solid var(--orbit-t-accent-border, var(--jp-border-color1));
+  border-left: 2.5px solid var(--orbit-t-accent, var(--jp-brand-color1));
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
+}
+
+.jp-OrbitTopo-route.is-clean.is-treeItem.is-waiting {
+  border-left: 2.5px solid #f59e0b;
+}
+
+.jp-OrbitTopo-routeCompactRow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 5px 2px 4px;
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+
+.jp-OrbitTopo-route.is-expanded .jp-OrbitTopo-routeCompactRow {
+  padding: 5px 7px 5px 6px;
+  background: var(--orbit-t-card-head, rgba(148, 163, 184, 0.08));
+  border-bottom: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitTopo-routeCompactRow .jp-OrbitTopo-routeTitle {
+  flex: 0 1 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.jp-OrbitTopo-leafHint {
+  flex: 1 1 36px;
+  min-width: 0;
+  font-family: var(--jp-code-font-family);
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.88;
+}
+
+.jp-OrbitTopo-routeCompactRow .jp-OrbitTopo-routeQuickBtns {
+  margin-left: auto;
+}
+
+.jp-OrbitTopo-quickOpenBtn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.62;
+  transition:
+    opacity 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.jp-OrbitTopo-routeCompactRow:hover .jp-OrbitTopo-quickOpenBtn,
+.jp-OrbitTopo-quickOpenBtn:focus-visible {
+  opacity: 1;
+  background: var(--orbit-t-accent-soft, rgba(37, 99, 235, 0.12));
+  border-color: var(--orbit-t-accent-border, rgba(37, 99, 235, 0.34));
+  color: var(--orbit-t-accent-ink, var(--jp-brand-color1));
+}
+
+.jp-OrbitTopo-routeDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px 8px 8px;
+  animation: orbitTopoDrawerIn 140ms ease-out;
+}
+
+@keyframes orbitTopoDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.jp-OrbitTopo-routeDrawer .jp-OrbitTopo-routeActions {
+  margin-top: 2px;
+}
+
+.jp-OrbitTopo-routeDrawer .jp-OrbitTopo-actBtn.is-active {
+  background: var(--orbit-t-accent-soft, rgba(37, 99, 235, 0.14));
+  border-color: var(--orbit-t-accent-border, rgba(37, 99, 235, 0.4));
+  color: var(--orbit-t-accent-ink, var(--jp-brand-color1));
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-route.is-clean.is-treeItem.is-compact {
+  background: var(--orbit-t-card-head);
+  border-color: var(--orbit-t-border-soft);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-route.is-clean.is-treeItem.is-compact:hover {
+  background: var(--orbit-t-row-hover);
+  border-color: var(--orbit-t-border);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-route.is-clean.is-treeItem.is-expanded {
+  background: var(--orbit-t-card);
+  border-color: var(--orbit-t-accent-border);
+  border-left-color: var(--orbit-t-accent);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-densityBtn {
+  background: var(--orbit-t-card);
+  border-color: var(--orbit-t-border-ctrl);
+}
+
+:is(
+    [data-orbit-ui-theme='paper'],
+    [data-orbit-ui-theme='nord'],
+    [data-orbit-ui-theme='sakura']
+  )
+  .jp-OrbitTopo-densityBtn.is-active {
+  background: var(--orbit-t-accent-soft);
+  border-color: var(--orbit-t-accent-border);
+  color: var(--orbit-t-accent-ink);
+}
+
+/* ============================================================================
+ * Agent Studio: Global Default Commands & Router/Hub Authority Controls
+ * ============================================================================ */
+
+.jp-OrbitDefaults-card {
+  margin-bottom: 14px;
+}
+
+.jp-OrbitDefaults-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDefaults-titleWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.jp-OrbitDefaults-collapseBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--jp-ui-font-color0);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.jp-OrbitDefaults-caret {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--jp-ui-font-color2);
+  transition: transform 140ms ease;
+}
+
+.jp-OrbitDefaults-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.jp-OrbitDefaults-roleBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.jp-OrbitDefaults-roleBadge.is-hub {
+  background: var(--orbit-t-accent-soft, rgba(16, 185, 129, 0.14));
+  border-color: var(--orbit-t-accent-border, rgba(16, 185, 129, 0.34));
+  color: var(--orbit-t-accent-ink, #059669);
+}
+
+.jp-OrbitDefaults-roleBadge.is-delegated {
+  background: rgba(59, 130, 246, 0.13);
+  border-color: rgba(59, 130, 246, 0.32);
+  color: #3b82f6;
+}
+
+.jp-OrbitDefaults-roleBadge.is-locked {
+  background: rgba(245, 158, 11, 0.13);
+  border-color: rgba(245, 158, 11, 0.34);
+  color: #d97706;
+}
+
+.jp-OrbitDefaults-headActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jp-OrbitDefaults-lockNote {
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.08);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.22);
+}
+
+:root[data-orbit-color-scheme='dark'] .jp-OrbitDefaults-lockNote {
+  color: #fbbf24;
+}
+
+.jp-OrbitDefaults-permsBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  background: var(--orbit-t-card-head, var(--jp-layout-color2));
+  border-bottom: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitDefaults-permRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--jp-ui-font-color1);
+  cursor: pointer;
+}
+
+.jp-OrbitDefaults-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.jp-OrbitDefaults-item {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr) 136px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitDefaults-item:last-child {
+  border-bottom: none;
+}
+
+.jp-OrbitDefaults-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jp-OrbitDefaults-cmdInput {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 6px 9px;
+}
+
+.jp-OrbitDefaults-proxySel {
+  width: 100%;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.jp-OrbitDefaults-syncRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card-head, var(--jp-layout-color2));
+  font-size: 11.5px;
+}
+
+.jp-OrbitDefaults-syncPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--orbit-t-border, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color1));
+}
+
+.jp-OrbitDefaults-syncPill.is-synced {
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #059669;
+}
+
+:root[data-orbit-color-scheme='dark'] .jp-OrbitDefaults-syncPill.is-synced {
+  color: #34d399;
+}
+
+.jp-OrbitDefaults-syncPill.is-denied,
+.jp-OrbitDefaults-syncPill.is-error {
+  border-color: rgba(239, 68, 68, 0.36);
+  color: #dc2626;
+}
+
+:root[data-orbit-color-scheme='dark'] .jp-OrbitDefaults-syncPill.is-denied,
+:root[data-orbit-color-scheme='dark'] .jp-OrbitDefaults-syncPill.is-error {
+  color: #f87171;
+}
+
+.jp-OrbitDefaults-syncPill.is-offline,
+.jp-OrbitDefaults-syncPill.is-stale {
+  border-color: rgba(245, 158, 11, 0.34);
+  color: #d97706;
+}
+
+.jp-OrbitDefaults-releaseBtn {
+  border: none;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--jp-ui-font-color2);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.jp-OrbitDefaults-releaseBtn:hover:not(:disabled) {
+  color: var(--jp-ui-font-color0);
+}
+
+@media (max-width: 720px) {
+  .jp-OrbitDefaults-item {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+ * Agent Studio: Standalone Left Sidebar & Batch Deploy Silent Installer
+ * ============================================================================ */
+
+.jp-OrbitStudioSidebar-widget {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--orbit-t-sidebar, var(--jp-layout-color1));
+}
+
+.jp-OrbitStudioSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 12px 10px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.jp-OrbitStudioSidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 8px;
+  border-bottom: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitStudioSidebar-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudioSidebar-sub {
+  font-size: 11px;
+  color: var(--jp-ui-font-color2);
+  margin-top: 2px;
+}
+
+.jp-OrbitStudioSidebar-sec {
+  padding: 4px 4px 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudioSidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.jp-OrbitStudioSidebar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color2));
+  color: var(--jp-ui-font-color0);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.jp-OrbitStudioSidebar-item:hover {
+  border-color: var(--orbit-t-accent, var(--jp-brand-color1));
+  background: var(--orbit-t-row-hover, var(--jp-layout-color2));
+}
+
+.jp-OrbitStudioSidebar-itemTitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitStudioSidebar-itemDesc {
+  font-size: 10.5px;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitStudioSidebar-host {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jp-ui-font-color1);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jp-OrbitStudioSidebar-host:hover {
+  border-color: var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color2));
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitBatch-lockBanner {
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  margin-bottom: 12px;
+}
+
+.jp-OrbitBatch-card {
+  margin-bottom: 14px;
+}
+
+.jp-OrbitBatch-subHead {
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitBatch-headLinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.jp-OrbitBatch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 12px 14px;
+}
+
+.jp-OrbitBatch-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card-head, var(--jp-layout-color2));
+}
+
+.jp-OrbitBatch-proxySel {
+  min-width: 200px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.jp-OrbitBatch-launchBtn {
+  margin-left: auto;
+}
+
+.jp-OrbitBatch-taskWrap {
+  border-bottom: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitBatch-taskWrap:last-child {
+  border-bottom: none;
+}
+
+.jp-OrbitBatch-log {
+  margin: 0 14px 12px 14px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-canvas, var(--jp-layout-color2));
+  color: var(--jp-ui-font-color1);
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.jp-OrbitClean-navBtnRich {
+  align-items: center;
+  padding: 7px 10px;
+}
+
+.jp-OrbitClean-navText {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+
+.jp-OrbitClean-navTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.jp-OrbitClean-navHint {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--jp-ui-font-color2);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 158px;
+}
+
+.jp-OrbitClean-pathPill {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 7px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card-head, var(--jp-layout-color2));
+  color: var(--jp-ui-font-color2);
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.jp-OrbitStudioSidebar-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color2));
+}
+
+/* Calm Overview Home & Quiet Path Notes */
+.jp-OrbitClean-pathNote {
+  margin-top: 5px;
+  font-family: var(--jp-code-font-family);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--jp-ui-font-color2);
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.jp-OrbitClean-pathNote.is-inline {
+  margin-top: 0;
+}
+
+.jp-OrbitOverview-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.jp-OrbitOverview-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--orbit-t-border, var(--jp-border-color2));
+  background: var(--orbit-t-card, var(--jp-layout-color2));
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.jp-OrbitOverview-stat:hover {
+  border-color: var(--orbit-t-accent, var(--jp-brand-color1));
+  background: var(--orbit-t-row-hover, var(--jp-layout-color2));
+}
+
+.jp-OrbitOverview-statLbl {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--jp-ui-font-color2);
+}
+
+.jp-OrbitOverview-statVal {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--jp-ui-font-color0);
+}
+
+.jp-OrbitOverview-statHint {
+  font-size: 11.5px;
+  color: var(--jp-ui-font-color2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.jp-OrbitOverview-icons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.jp-OrbitOverview-agentChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: var(--orbit-t-card-head, var(--jp-layout-color1));
+}
+
+.jp-OrbitDefaults-autoSync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--jp-ui-font-color1);
+  margin-right: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.jp-OrbitDefaults-advWrap {
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitDefaults-advToggle {
+  width: 100%;
+}
+
+.jp-OrbitDefaults-advBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--orbit-t-card-head, var(--jp-layout-color2));
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+}
+
+.jp-OrbitDefaults-advRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.jp-OrbitDefaults-permsInner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jp-OrbitDefaults-syncRow.is-clean {
+  padding: 8px 0 0;
+  border-top: 1px solid var(--orbit-t-border-soft, var(--jp-border-color2));
+  background: transparent;
+}
+
+@media (max-width: 720px) {
+  .jp-OrbitOverview-stats {
+    grid-template-columns: 1fr;
+  }
 }

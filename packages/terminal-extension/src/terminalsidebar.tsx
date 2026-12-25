@@ -33,19 +33,36 @@ import {
   resolveProgramIconKind
 } from './programicons';
 
-export type OrbitUiTheme = 'classic' | 'rex';
+export type OrbitUiTheme =
+  | 'breeze'
+  | 'paper'
+  | 'nord'
+  | 'sakura'
+  | 'rex'
+  | 'classic';
 const UI_THEME_STORAGE_KEY = 'orbitterm:ui-theme';
+
+function isOrbitUiTheme(raw: string | null | undefined): raw is OrbitUiTheme {
+  return (
+    raw === 'breeze' ||
+    raw === 'paper' ||
+    raw === 'nord' ||
+    raw === 'sakura' ||
+    raw === 'rex' ||
+    raw === 'classic'
+  );
+}
 
 export function readStoredUiTheme(): OrbitUiTheme {
   try {
     const raw = window.localStorage.getItem(UI_THEME_STORAGE_KEY);
-    if (raw === 'rex' || raw === 'classic') {
+    if (isOrbitUiTheme(raw)) {
       return raw;
     }
   } catch {
     // Ignore storage access errors.
   }
-  return 'classic';
+  return 'breeze';
 }
 
 export function applyUiThemeToDocument(theme: OrbitUiTheme): void {
@@ -318,7 +335,7 @@ function TerminalSidebarComponent({
   useEffect(() => {
     const onUiThemeChanged = (event: Event): void => {
       const detail = (event as CustomEvent<OrbitUiTheme>).detail;
-      if (detail === 'rex' || detail === 'classic') {
+      if (isOrbitUiTheme(detail)) {
         setUiTheme(detail);
       }
     };
@@ -370,6 +387,7 @@ function TerminalSidebarComponent({
   const [isCreating, setIsCreating] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [showSplitMenu, setShowSplitMenu] = useState(false);
+  const [confirmClearUngrouped, setConfirmClearUngrouped] = useState(false);
 
   const creatingRef = useRef(false);
   const dragPayloadRef = useRef<DragPayload | null>(null);
@@ -682,6 +700,61 @@ function TerminalSidebarComponent({
     setContextMenu({ ...state, x, y });
   };
 
+  const formatCleanTitle = (
+    name: string,
+    rawTitle: string,
+    nodeId?: string
+  ): string => {
+    const prefix = nodeId ? `n__${nodeId}__` : null;
+    if (prefix && name.startsWith(prefix)) {
+      const shortId = name.slice(prefix.length);
+      if (rawTitle === `Terminal ${name}` || rawTitle === name) {
+        return trans.__('Terminal #%1', shortId);
+      }
+      if (rawTitle.includes(name)) {
+        return rawTitle.replace(name, `#${shortId}`);
+      }
+    }
+    if (rawTitle.startsWith('Terminal n__')) {
+      const rest = rawTitle.slice('Terminal n__'.length);
+      const sepIdx = rest.lastIndexOf('__');
+      if (sepIdx > 0 && sepIdx + 2 < rest.length) {
+        return trans.__('Terminal #%1', rest.slice(sepIdx + 2));
+      }
+    }
+    return rawTitle;
+  };
+
+  const gitLabelOf = (name: string): string => {
+    const info = actions.getAgentInfo?.(name);
+    if (!info?.branch) {
+      return '';
+    }
+    return (info.added ?? 0) > 0 || (info.deleted ?? 0) > 0
+      ? `${info.branch} +${info.added ?? 0} -${info.deleted ?? 0}`
+      : info.branch;
+  };
+
+  const allListedNames = visibleGroups.reduce<string[]>(
+    (acc, entry) => acc.concat(entry.members),
+    [...visibleUngrouped]
+  );
+  const gitLabelCounts = new Map<string, number>();
+  const displayTitleCounts = new Map<string, number>();
+  for (const tName of allListedNames) {
+    const info = actions.getAgentInfo?.(tName);
+    const gl = gitLabelOf(tName);
+    if (gl && !info?.isWorktree) {
+      gitLabelCounts.set(gl, (gitLabelCounts.get(gl) ?? 0) + 1);
+    }
+    const cleaned = formatCleanTitle(
+      tName,
+      model.getDisplayTitle(tName),
+      info?.nodeId
+    );
+    displayTitleCounts.set(cleaned, (displayTitleCounts.get(cleaned) ?? 0) + 1);
+  }
+
   // --- Render a single terminal row (for Groups & Today) ---
   const renderTerminalRow = (
     name: string,
@@ -692,14 +765,20 @@ function TerminalSidebarComponent({
     const status = actions.getStatus(name);
     const agentInfo = actions.getAgentInfo?.(name);
     const agentState = agentInfo?.state ?? 'idle';
-    const displayTitle = model.getDisplayTitle(name);
+    const rawDisplayTitle = model.getDisplayTitle(name);
+    const displayTitle = formatCleanTitle(
+      name,
+      rawDisplayTitle,
+      agentInfo?.nodeId
+    );
     const customTitle = model.getCustomTitle(name);
     const shellTitle = model.getShellTitle(name);
-    const gitLabel =
-      agentInfo?.branch &&
-      ((agentInfo.added ?? 0) > 0 || (agentInfo.deleted ?? 0) > 0)
-        ? `${agentInfo.branch} +${agentInfo.added ?? 0} -${agentInfo.deleted ?? 0}`
-        : (agentInfo?.branch ?? '');
+    const gitLabel = gitLabelOf(name);
+    const showGitInMeta =
+      Boolean(gitLabel) &&
+      (Boolean(agentInfo?.isWorktree) ||
+        (gitLabelCounts.get(gitLabel) ?? 0) < 2);
+    const isDuplicateTitle = (displayTitleCounts.get(displayTitle) ?? 0) >= 2;
     const shortTermLabel =
       agentInfo?.nodeId && name.startsWith(`n__${agentInfo.nodeId}__`)
         ? name.slice(`n__${agentInfo.nodeId}__`.length)
@@ -713,8 +792,12 @@ function TerminalSidebarComponent({
           : agentState === 'error'
             ? trans.__('error')
             : agentInfo?.foregroundProcess
-              ? agentInfo.foregroundProcess
-              : gitLabel || `#${shortTermLabel}`);
+              ? isDuplicateTitle
+                ? `${agentInfo.foregroundProcess} · #${shortTermLabel}`
+                : agentInfo.foregroundProcess
+              : showGitInMeta
+                ? gitLabel
+                : `#${shortTermLabel}`);
     const hostPrefix = agentInfo?.nodeId
       ? `${agentInfo.nodeName || agentInfo.nodeId} · `
       : '';
@@ -725,7 +808,7 @@ function TerminalSidebarComponent({
       agentInfo?.summary ??
       (customTitle && shellTitle && shellTitle !== customTitle
         ? shellTitle
-        : gitLabel || `#${name}`);
+        : gitLabel || `#${shortTermLabel}`);
     const isEditing = editingTerminal === name;
     const isDragging =
       dragPayload?.kind === 'terminal' && dragPayload.name === name;
@@ -967,7 +1050,12 @@ function TerminalSidebarComponent({
   // --- Render a pinned favorite card (Arc top Favorites/Pinned grid) ---
   const renderPinnedCard = (name: string, index: number) => {
     const status = actions.getStatus(name);
-    const displayTitle = model.getDisplayTitle(name);
+    const agentInfo = actions.getAgentInfo?.(name);
+    const displayTitle = formatCleanTitle(
+      name,
+      model.getDisplayTitle(name),
+      agentInfo?.nodeId
+    );
     const isEditing = editingTerminal === name;
     const isDragging =
       dragPayload?.kind === 'terminal' && dragPayload.name === name;
@@ -2087,38 +2175,41 @@ function TerminalSidebarComponent({
                   {trans.__('Workspace Style')}
                 </span>
                 <div
-                  className="jp-TerminalSidebar-themeSwitch"
+                  className="jp-TerminalSidebar-themeSwitch is-grid"
                   role="radiogroup"
                   aria-label={trans.__('Workspace UI Theme')}
                 >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={uiTheme === 'classic'}
-                    className={[
-                      'jp-TerminalSidebar-themeOpt',
-                      uiTheme === 'classic' ? 'jp-mod-active' : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={() => handleSelectUiTheme('classic')}
-                  >
-                    {trans.__('Orbit Classic')}
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={uiTheme === 'rex'}
-                    className={[
-                      'jp-TerminalSidebar-themeOpt',
-                      uiTheme === 'rex' ? 'jp-mod-active' : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={() => handleSelectUiTheme('rex')}
-                  >
-                    {trans.__('Rex Studio')}
-                  </button>
+                  {(
+                    [
+                      ['breeze', trans.__('Breeze'), '#0d9488'],
+                      ['paper', trans.__('Paper'), '#c25e28'],
+                      ['nord', trans.__('Nord'), '#2563eb'],
+                      ['sakura', trans.__('Sakura'), '#db2777'],
+                      ['rex', trans.__('Rex'), '#64748b'],
+                      ['classic', trans.__('Classic'), '#6366f1']
+                    ] as const
+                  ).map(([id, label, swatch]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={uiTheme === id}
+                      className={[
+                        'jp-TerminalSidebar-themeOpt',
+                        uiTheme === id ? 'jp-mod-active' : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => handleSelectUiTheme(id)}
+                    >
+                      <span
+                        className="jp-TerminalSidebar-themeDot"
+                        style={{ backgroundColor: swatch }}
+                        aria-hidden="true"
+                      />
+                      <span>{label}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -3126,18 +3217,44 @@ function TerminalSidebarComponent({
                   </span>
                 )}
                 <span className="jp-TerminalSidebar-sectionSpacer" />
-                {visibleUngrouped.length > 0 && (
-                  <button
-                    type="button"
-                    className="jp-TerminalSidebar-textAction"
-                    title={trans.__('Shut down all ungrouped terminals')}
-                    onClick={() =>
-                      void actions.shutdownTerminals([...ungroupedNames])
-                    }
-                  >
-                    {trans.__('Clear')}
-                  </button>
-                )}
+                {visibleUngrouped.length > 0 &&
+                  (confirmClearUngrouped ? (
+                    <span className="jp-TerminalSidebar-confirmRow">
+                      <button
+                        type="button"
+                        className="jp-TerminalSidebar-confirmBtn is-danger"
+                        title={trans.__(
+                          'Confirm shutting down all %1 ungrouped terminals',
+                          ungroupedNames.length
+                        )}
+                        onClick={() => {
+                          setConfirmClearUngrouped(false);
+                          void actions.shutdownTerminals([...ungroupedNames]);
+                        }}
+                      >
+                        {trans.__('Close %1?', ungroupedNames.length)}
+                      </button>
+                      <button
+                        type="button"
+                        className="jp-TerminalSidebar-confirmBtn"
+                        onClick={() => setConfirmClearUngrouped(false)}
+                      >
+                        {trans.__('Cancel')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="jp-TerminalSidebar-textAction"
+                      title={trans.__(
+                        'Shut down all %1 ungrouped terminals (asks confirmation)',
+                        ungroupedNames.length
+                      )}
+                      onClick={() => setConfirmClearUngrouped(true)}
+                    >
+                      {trans.__('Close all')}
+                    </button>
+                  ))}
                 <button
                   type="button"
                   className="jp-TerminalSidebar-microBtn"

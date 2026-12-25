@@ -13,15 +13,29 @@ import React, {
   useRef,
   useState
 } from 'react';
-import type { IRouterAgentRoute } from './agentapi';
+import type {
+  IAgentDoctorItem,
+  IAgentDoctorResponse,
+  ILaunchProfile,
+  IProxyInspectResponse,
+  IRouterAgentRoute
+} from './agentapi';
 import {
   closeJupyterTerminal,
   connectJupyterNode,
   createJupyterTerminal,
+  deleteLaunchProfileApi,
   deleteRemoteNode,
   deleteRouterPeer,
-  operateRouterRoute
+  fetchAgentDoctor,
+  fetchAgentProxy,
+  fetchLaunchProfiles,
+  fetchSharedResources,
+  launchProfileOnNodeApi,
+  operateRouterRoute,
+  saveLaunchProfileApi
 } from './agentapi';
+import { ProgramIconCapsule, resolveProgramIconKind } from './programicons';
 import type {
   IInspectSnapshot,
   ITopologyActions,
@@ -34,8 +48,11 @@ import {
   getGpuPercent,
   getMemPercent,
   getTransportClass,
+  HarnessKeyGlyph,
+  NodeHarnessesStrip,
   nodeMatchesSearch,
   orbitTopologyIcon,
+  readinessClass,
   RouteItemCard,
   TelemetryBar,
   useTopologyData
@@ -43,6 +60,19 @@ import {
 
 type CanvasMode = 'mesh' | 'clusters' | 'fleet';
 type FleetSort = 'priority' | 'gpu' | 'cpu' | 'latency' | 'name';
+type InspectorTab = 'launch' | 'sessions' | 'node';
+
+const LAUNCH_HARNESS_OPTIONS = [
+  'claude',
+  'codex',
+  'agy',
+  'gemini',
+  'opencode',
+  'cursor',
+  'aider',
+  'copilot',
+  'shell'
+] as const;
 
 interface IPoint {
   x: number;
@@ -51,8 +81,8 @@ interface IPoint {
 
 const WORLD_CENTER = 2000;
 const WORLD_SIZE = 4000;
-const CARD_W = 228;
-const CARD_H = 114;
+const CARD_W = 296;
+const CARD_H = 198;
 
 function computeMeshPositions(
   nodes: ITopologyNodeItem[],
@@ -82,17 +112,17 @@ function computeMeshPositions(
 
   // Balanced horizontal Hub -> Satellites layout for small fleets (1-4 remote nodes)
   if (satellites.length <= 4) {
-    const hubPos = { x: WORLD_CENTER - 210, y: WORLD_CENTER };
+    const hubPos = { x: WORLD_CENTER - 255, y: WORLD_CENTER };
     if (local) {
       result.set(local.id, overrides[local.id] ?? hubPos);
     }
-    const pitchY = 148;
+    const pitchY = 228;
     const totalH = (satellites.length - 1) * pitchY;
     satellites.forEach((sat, idx) => {
       result.set(
         sat.id,
         overrides[sat.id] ?? {
-          x: WORLD_CENTER + 210,
+          x: WORLD_CENTER + 255,
           y: WORLD_CENTER - totalH / 2 + idx * pitchY
         }
       );
@@ -110,8 +140,8 @@ function computeMeshPositions(
   let idx = 0;
   let ring = 0;
   while (idx < satellites.length) {
-    const radius = 330 + ring * 255;
-    const capacity = Math.max(6, Math.floor((2 * Math.PI * radius) / 268));
+    const radius = 400 + ring * 315;
+    const capacity = Math.max(6, Math.floor((2 * Math.PI * radius) / 332));
     const slice = satellites.slice(idx, idx + capacity);
     const angleOffset = ring % 2 === 1 ? Math.PI / slice.length : -Math.PI / 2;
     slice.forEach((sat, i) => {
@@ -196,10 +226,36 @@ function TopologyCanvasPanel(
   const [connectToken, setConnectToken] = useState<string>('');
   const [connecting, setConnecting] = useState<boolean>(false);
 
-  // Inspector spawn & route action state
-  const [newTermCwd, setNewTermCwd] = useState<string>('');
-  const [newTermCmd, setNewTermCmd] = useState<string>('');
-  const [newTermAlias, setNewTermAlias] = useState<string>('');
+  // Inspector spawn, launch profiles & host intel state
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('launch');
+  const [launchProfiles, setLaunchProfiles] = useState<ILaunchProfile[]>([]);
+  const [globalProxies, setGlobalProxies] = useState<
+    Array<{ id: string; name: string; displayUrl: string }>
+  >([]);
+  const [nodeDoctorMap, setNodeDoctorMap] = useState<
+    Record<string, IAgentDoctorResponse>
+  >({});
+  const [nodeProxyMap, setNodeProxyMap] = useState<
+    Record<string, IProxyInspectResponse>
+  >({});
+  const fetchedIntelRef = useRef<Set<string>>(new Set());
+
+  const [showProfileEditor, setShowProfileEditor] = useState<boolean>(false);
+  const [editProfId, setEditProfId] = useState<string>('');
+  const [editProfName, setEditProfName] = useState<string>('');
+  const [editProfHarness, setEditProfHarness] = useState<string>('claude');
+  const [editProfCmd, setEditProfCmd] = useState<string>('');
+  const [editProfCwd, setEditProfCwd] = useState<string>('');
+  const [editProfAlias, setEditProfAlias] = useState<string>('');
+  const [editProfProxyMode, setEditProfProxyMode] = useState<
+    'inherit' | 'direct' | 'custom'
+  >('inherit');
+  const [editProfProxyPresetId, setEditProfProxyPresetId] =
+    useState<string>('');
+  const [editProfProxyUrl, setEditProfProxyUrl] = useState<string>('');
+  const [editProfEnvText, setEditProfEnvText] = useState<string>('');
+  const [savingProfile, setSavingProfile] = useState<boolean>(false);
+
   const [spawningNode, setSpawningNode] = useState<string | null>(null);
   const [busyRoute, setBusyRoute] = useState<string | null>(null);
   const [inspectData, setInspectData] = useState<IInspectSnapshot | null>(null);
@@ -242,12 +298,212 @@ function TopologyCanvasPanel(
     }
   }, [focusNodeId, focusNonce]);
 
+  // Load saved reusable launch profiles & global proxy pool once
+  useEffect(() => {
+    void fetchLaunchProfiles(serverSettings)
+      .then(profs => setLaunchProfiles(profs))
+      .catch(() => {
+        // Ignore if server not yet ready
+      });
+    void fetchSharedResources(serverSettings)
+      .then(snap => {
+        if (snap.ok) {
+          setGlobalProxies(snap.proxies);
+        }
+      })
+      .catch(() => {
+        // Ignore if server not yet ready
+      });
+  }, [serverSettings, refreshToken]);
+
+  // Auto-load lightweight harness + proxy intel for online mesh nodes (up to 12)
+  useEffect(() => {
+    const inspectable = nodes
+      .filter(n => n.kind === 'local' || (n.kind === 'remote' && n.online))
+      .slice(0, 12);
+    for (const node of inspectable) {
+      if (fetchedIntelRef.current.has(node.id)) {
+        continue;
+      }
+      fetchedIntelRef.current.add(node.id);
+      void fetchAgentDoctor(serverSettings, node.id, false, false)
+        .then(res => {
+          if (res.ok) {
+            setNodeDoctorMap(prev => ({ ...prev, [node.id]: res }));
+          }
+        })
+        .catch(() => {
+          // Best-effort enrichment
+        });
+      void fetchAgentProxy(serverSettings, node.id)
+        .then(res => {
+          if (res.ok) {
+            setNodeProxyMap(prev => ({ ...prev, [node.id]: res }));
+          }
+        })
+        .catch(() => {
+          // Best-effort enrichment
+        });
+    }
+  }, [nodes, serverSettings]);
+
   const showTransientNotice = useCallback((msg: string) => {
     setNoticeMsg(msg);
     window.setTimeout(() => {
       setNoticeMsg(prev => (prev === msg ? null : prev));
     }, 3200);
   }, []);
+
+  const parseEnvLines = useCallback((raw: string): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) {
+        continue;
+      }
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        const k = trimmed.slice(0, eq).trim();
+        const v = trimmed.slice(eq + 1).trim();
+        if (/^[a-z_]\w*$/i.test(k)) {
+          out[k] = v;
+        }
+      }
+    }
+    return out;
+  }, []);
+
+  const loadProfileIntoEditor = useCallback((prof: ILaunchProfile | null) => {
+    if (!prof) {
+      setEditProfId('');
+      setEditProfName('');
+      setEditProfHarness('claude');
+      setEditProfCmd('claude');
+      setEditProfCwd('');
+      setEditProfAlias('');
+      setEditProfProxyMode('inherit');
+      setEditProfProxyPresetId('');
+      setEditProfProxyUrl('');
+      setEditProfEnvText('');
+      setShowProfileEditor(true);
+      return;
+    }
+    setEditProfId(prof.builtin ? '' : prof.id);
+    setEditProfName(prof.builtin ? `${prof.name} (Custom)` : prof.name);
+    setEditProfHarness(prof.harness || 'shell');
+    setEditProfCmd(prof.command || '');
+    setEditProfCwd(prof.cwd || '');
+    setEditProfAlias(prof.alias || '');
+    setEditProfProxyMode(prof.proxyMode || 'inherit');
+    setEditProfProxyPresetId(prof.proxyPresetId || '');
+    setEditProfProxyUrl(prof.proxyUrl || '');
+    setEditProfEnvText(
+      Object.entries(prof.env || {})
+        .map(([k, v]) => `${k}=${v}`)
+        .join('\n')
+    );
+    setShowProfileEditor(true);
+  }, []);
+
+  const handleSaveLaunchProfile = useCallback(async () => {
+    const pname = editProfName.trim();
+    if (!pname) {
+      setErrorMsg(trans.__('Enter a name for this launch profile first.'));
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      const res = await saveLaunchProfileApi(serverSettings, {
+        id: editProfId || undefined,
+        name: pname,
+        harness: editProfHarness,
+        command: editProfCmd.trim(),
+        cwd: editProfCwd.trim(),
+        alias: editProfAlias.trim(),
+        proxyMode: editProfProxyMode,
+        proxyPresetId:
+          editProfProxyMode === 'custom' ? editProfProxyPresetId : '',
+        proxyUrl:
+          editProfProxyMode === 'custom' && !editProfProxyPresetId
+            ? editProfProxyUrl.trim()
+            : '',
+        env: parseEnvLines(editProfEnvText)
+      });
+      if (!res.ok) {
+        throw new Error(trans.__('Failed to save launch profile'));
+      }
+      setLaunchProfiles(res.profiles);
+      setShowProfileEditor(false);
+      setErrorMsg(null);
+      showTransientNotice(
+        trans.__('Saved launch profile "%1" for reuse across all hosts.', pname)
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingProfile(false);
+    }
+  }, [
+    editProfAlias,
+    editProfCmd,
+    editProfCwd,
+    editProfEnvText,
+    editProfHarness,
+    editProfId,
+    editProfName,
+    editProfProxyMode,
+    editProfProxyPresetId,
+    editProfProxyUrl,
+    parseEnvLines,
+    serverSettings,
+    setErrorMsg,
+    showTransientNotice,
+    trans
+  ]);
+
+  const handleDeleteLaunchProfile = useCallback(
+    async (pid: string) => {
+      try {
+        const res = await deleteLaunchProfileApi(serverSettings, pid);
+        setLaunchProfiles(res.profiles);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [serverSettings, setErrorMsg]
+  );
+
+  const handleRunLaunchProfile = useCallback(
+    async (nodeId: string, profile: Partial<ILaunchProfile>) => {
+      setSpawningNode(nodeId);
+      setErrorMsg(null);
+      try {
+        const res = await launchProfileOnNodeApi(serverSettings, {
+          node: nodeId,
+          id: profile.id,
+          profile: profile.id ? undefined : profile
+        });
+        if (!res.ok || !res.terminal) {
+          throw new Error(res.error || trans.__('Failed to launch profile'));
+        }
+        actions.openTerminal(res.terminal);
+        showTransientNotice(
+          trans.__(
+            'Launched "%1" on %2 → %3',
+            profile.name || profile.command || 'shell',
+            nodeId,
+            res.terminal
+          )
+        );
+        void refreshAll(true);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSpawningNode(null);
+      }
+    },
+    [actions, refreshAll, serverSettings, setErrorMsg, showTransientNotice, trans]
+  );
 
   const nodePassesFilter = useCallback(
     (node: ITopologyNodeItem): boolean => {
@@ -590,8 +846,6 @@ function TopologyCanvasPanel(
             trans.__('Opened terminal %1 on %2', res.terminal, nodeId)
           );
         }
-        setNewTermCmd('');
-        setNewTermAlias('');
         await refreshAll(true);
       } catch (err) {
         setErrorMsg(
@@ -954,6 +1208,24 @@ function TopologyCanvasPanel(
             ))}
           </div>
 
+          {actions.openHarnessSetup && (
+            <button
+              type="button"
+              className="jp-OrbitTopo-topBtn is-studio"
+              title={trans.__(
+                'Open full-screen Agent Studio (Accounts, Proxy, Base URL & Harnesses)'
+              )}
+              onClick={() =>
+                void actions.openHarnessSetup?.(
+                  selectedNodeId ?? 'local',
+                  'harnesses'
+                )
+              }
+            >
+              <HarnessKeyGlyph />
+              <span>{trans.__('Agent Studio')}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`jp-OrbitTopo-topBtn ${showConnect ? 'is-active' : ''}`}
@@ -964,8 +1236,11 @@ function TopologyCanvasPanel(
           <button
             type="button"
             className="jp-OrbitTopo-iconBtn"
-            onClick={() => void refreshAll(false)}
-            title={trans.__('Refresh topology')}
+            onClick={() => {
+              fetchedIntelRef.current.clear();
+              void refreshAll(false);
+            }}
+            title={trans.__('Refresh topology & host intel')}
           >
             <refreshIcon.react tag="span" className="jp-OrbitTopo-svgIcon" />
           </button>
@@ -1238,6 +1513,27 @@ function TopologyCanvasPanel(
                   const canSpawn =
                     (node.kind === 'local' || node.kind === 'remote') &&
                     node.online;
+                  const doc = nodeDoctorMap[node.id];
+                  const prx = nodeProxyMap[node.id];
+                  const installedHarnesses: IAgentDoctorItem[] = doc
+                    ? doc.agents
+                        .filter(a => a.installed)
+                        .sort((a, b) =>
+                          a.status === b.status
+                            ? 0
+                            : a.status === 'ready'
+                              ? -1
+                              : 1
+                        )
+                    : [];
+                  const proxyUrlShort =
+                    prx?.mode === 'direct'
+                      ? trans.__('Direct')
+                      : prx?.managed.httpsProxy ||
+                        prx?.claude.httpsProxy ||
+                        prx?.env.httpsProxy ||
+                        prx?.env.httpProxy ||
+                        '';
 
                   return (
                     <div
@@ -1270,6 +1566,25 @@ function TopologyCanvasPanel(
                         >
                           {node.name}
                         </span>
+                        {actions.openHarnessSetup && canSpawn && (
+                          <button
+                            type="button"
+                            className="jp-OrbitCanvas-nodeIconBtn"
+                            title={trans.__(
+                              'Open Agent Studio for %1 (Accounts, Proxy & Harnesses)',
+                              node.name
+                            )}
+                            onClick={e => {
+                              e.stopPropagation();
+                              void actions.openHarnessSetup?.(
+                                node.id,
+                                'harnesses'
+                              );
+                            }}
+                          >
+                            <HarnessKeyGlyph />
+                          </button>
+                        )}
                         {canSpawn && (
                           <button
                             type="button"
@@ -1298,6 +1613,24 @@ function TopologyCanvasPanel(
                         <span className="jp-OrbitCanvas-nodeCounts">
                           {`${agCount}A · ${tCount}T`}
                         </span>
+                        {proxyUrlShort && (
+                          <button
+                            type="button"
+                            className={`jp-OrbitCanvas-proxyTag ${prx?.mode === 'direct' ? 'is-direct' : 'is-proxy'}`}
+                            title={trans.__(
+                              'Proxy: %1 — click to configure in Agent Studio',
+                              proxyUrlShort
+                            )}
+                            onClick={e => {
+                              e.stopPropagation();
+                              void actions.openHarnessSetup?.(node.id, 'proxy');
+                            }}
+                          >
+                            {prx?.mode === 'direct'
+                              ? trans.__('Direct')
+                              : trans.__('Proxy')}
+                          </button>
+                        )}
                         {waitCount > 0 && (
                           <span className="jp-OrbitCanvas-waitPill">
                             {`${waitCount}!`}
@@ -1313,7 +1646,12 @@ function TopologyCanvasPanel(
                         )}
                         {memPct !== null && (
                           <div className="jp-OrbitCanvas-barItem">
-                            <span>{`RAM ${memPct}%`}</span>
+                            <span>
+                              {typeof node.stats?.memUsedGb === 'number' &&
+                              typeof node.stats?.memTotalGb === 'number'
+                                ? `RAM ${node.stats.memUsedGb.toFixed(0)}/${node.stats.memTotalGb.toFixed(0)}G`
+                                : `RAM ${memPct}%`}
+                            </span>
                             <span className="jp-OrbitTopo-miniTrack">
                               <span
                                 className="jp-OrbitTopo-miniFill is-ram"
@@ -1324,7 +1662,13 @@ function TopologyCanvasPanel(
                         )}
                         {gpuPct !== null && (
                           <div className="jp-OrbitCanvas-barItem">
-                            <span>{`GPU ${gpuPct}%`}</span>
+                            <span>
+                              {typeof node.stats?.gpu?.vramUsedGb ===
+                                'number' &&
+                              typeof node.stats?.gpu?.vramTotalGb === 'number'
+                                ? `GPU ${node.stats.gpu.vramUsedGb.toFixed(0)}/${node.stats.gpu.vramTotalGb.toFixed(0)}G`
+                                : `GPU ${gpuPct}%`}
+                            </span>
                             <span className="jp-OrbitTopo-miniTrack">
                               <span
                                 className="jp-OrbitTopo-miniFill is-gpu"
@@ -1333,13 +1677,127 @@ function TopologyCanvasPanel(
                             </span>
                           </div>
                         )}
-                        {typeof node.stats?.cpuPercent !== 'number' &&
-                          memPct === null &&
-                          gpuPct === null && (
-                            <span className="jp-OrbitCanvas-nodeSubUrl">
-                              {node.url ?? trans.__('No telemetry')}
-                            </span>
-                          )}
+                      </div>
+
+                      {/* Installed Harness Icons Row right on the Canvas Node Card */}
+                      {installedHarnesses.length > 0 && (
+                        <div className="jp-OrbitCanvas-nodeHarnesses">
+                          <div className="jp-OrbitCanvas-harnessIcons">
+                            {installedHarnesses.slice(0, 7).map(ag => (
+                              <button
+                                key={ag.id}
+                                type="button"
+                                className="jp-OrbitCanvas-miniHarness"
+                                title={
+                                  ag.status === 'ready'
+                                    ? trans.__(
+                                        '%1 (Ready) — click to launch on %2',
+                                        ag.name,
+                                        node.name
+                                      )
+                                    : trans.__(
+                                        '%1 (Needs sign-in) — click to set up',
+                                        ag.name
+                                      )
+                                }
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  if (ag.status === 'ready') {
+                                    void handleCreateTerminalOnNode(node.id, {
+                                      command: ag.cli
+                                    });
+                                  } else {
+                                    void actions.openHarnessSetup?.(
+                                      node.id,
+                                      'harnesses'
+                                    );
+                                  }
+                                }}
+                              >
+                                <ProgramIconCapsule
+                                  kind={resolveProgramIconKind({
+                                    agentKind: ag.id
+                                  })}
+                                  size="xs"
+                                />
+                                <span
+                                  className={`jp-OrbitTopo-harnessDot is-${ag.status}`}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                          <span className="jp-OrbitCanvas-harnessCnt">
+                            {trans.__('%1 agents', installedHarnesses.length)}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Live Sessions Preview right inside the Canvas Node Card */}
+                      <div className="jp-OrbitCanvas-nodeSessions">
+                        {node.routes.length === 0 ? (
+                          <span className="jp-OrbitCanvas-nodeSubUrl">
+                            {node.url ?? trans.__('No live terminals — click to launch')}
+                          </span>
+                        ) : (
+                          <>
+                            {node.routes.slice(0, 2).map(rt => {
+                              const canOpen =
+                                (rt.source === 'local' ||
+                                  rt.source === 'node') &&
+                                Boolean(rt.terminal);
+                              const cwdShort = rt.cwd
+                                ? rt.cwd.split('/').filter(Boolean).pop() ?? ''
+                                : '';
+                              return (
+                                <button
+                                  key={rt.address}
+                                  type="button"
+                                  className="jp-OrbitCanvas-sessRow"
+                                  title={trans.__(
+                                    'Open %1 (%2)',
+                                    rt.alias ?? rt.terminal,
+                                    rt.cwd ?? rt.address
+                                  )}
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    if (canOpen && rt.terminal) {
+                                      actions.openTerminal(rt.terminal);
+                                    } else {
+                                      setSelectedNodeId(node.id);
+                                      setInspectorTab('sessions');
+                                    }
+                                  }}
+                                >
+                                  <ProgramIconCapsule
+                                    kind={resolveProgramIconKind({
+                                      agentKind: rt.agentKind,
+                                      foregroundProcess: rt.foregroundProcess,
+                                      title: rt.alias ?? rt.terminal
+                                    })}
+                                    size="xs"
+                                  />
+                                  <span
+                                    className={`jp-OrbitCanvas-sessDot ${readinessClass(rt.readiness)}`}
+                                  />
+                                  <span className="jp-OrbitCanvas-sessName">
+                                    {rt.alias ??
+                                      rt.address.replace(/^agent:\/\//, '')}
+                                  </span>
+                                  {cwdShort && (
+                                    <span className="jp-OrbitCanvas-sessCwd">
+                                      {cwdShort}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {node.routes.length > 2 && (
+                              <span className="jp-OrbitCanvas-sessMore">
+                                {trans.__('+%1 more', node.routes.length - 2)}
+                              </span>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -1719,150 +2177,511 @@ function TopologyCanvasPanel(
                 )}
               </div>
 
-              {selectedNode.url && (
-                <div className="jp-OrbitTopo-nodeUrl" title={selectedNode.url}>
-                  {selectedNode.url}
-                </div>
-              )}
-
-              {!selectedNode.online && selectedNode.error && (
-                <div className="jp-OrbitTopo-errorText">
-                  {selectedNode.error}
-                </div>
-              )}
-
               <TelemetryBar stats={selectedNode.stats} trans={trans} />
-              {selectedNode.stats?.gpu?.name && (
-                <div className="jp-OrbitTopo-nodeUrl">
-                  {selectedNode.stats.gpu.name}
-                </div>
-              )}
 
-              {(selectedNode.kind === 'local' ||
-                selectedNode.kind === 'remote') &&
-                selectedNode.online && (
-                  <div className="jp-OrbitTopo-spawnPanel">
-                    <div className="jp-OrbitTopo-spawnHead">
-                      <span>
-                        {trans.__('New Terminal on %1', selectedNode.name)}
-                      </span>
-                      <div className="jp-OrbitTopo-quickLaunch">
-                        {(['claude', 'agy', 'codex'] as const).map(agentCmd => (
-                          <button
-                            key={agentCmd}
-                            type="button"
-                            className="jp-OrbitTopo-presetBtn"
-                            disabled={spawningNode === selectedNode.id}
-                            onClick={() =>
-                              void handleCreateTerminalOnNode(selectedNode.id, {
-                                cwd: newTermCwd,
-                                command: agentCmd,
-                                alias: newTermAlias || undefined
-                              })
-                            }
-                          >
-                            {`+ ${agentCmd}`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="jp-OrbitTopo-spawnFields">
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__('Working dir / CWD (optional)')}
-                        value={newTermCwd}
-                        onChange={e => setNewTermCwd(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__(
-                          'Initial command (optional, e.g. nvidia-smi)'
-                        )}
-                        value={newTermCmd}
-                        onChange={e => setNewTermCmd(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        className="jp-OrbitTopo-input"
-                        placeholder={trans.__(
-                          'Alias (optional, e.g. @gpu/train)'
-                        )}
-                        value={newTermAlias}
-                        onChange={e => setNewTermAlias(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="jp-OrbitTopo-actBtn is-primary jp-OrbitTopo-spawnSubmit"
-                        disabled={spawningNode === selectedNode.id}
-                        onClick={() =>
-                          void handleCreateTerminalOnNode(selectedNode.id, {
-                            cwd: newTermCwd,
-                            command: newTermCmd,
-                            alias: newTermAlias
-                          })
-                        }
-                      >
-                        {spawningNode === selectedNode.id
-                          ? trans.__('Creating…')
-                          : trans.__('Create & Open Terminal')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-              <div className="jp-OrbitCanvas-sectionTitle">
-                {trans.__(
-                  'Live Agents & Terminals (%1)',
-                  selectedNode.routes.length
-                )}
+              {/* 3-Tab Organized Node Inspector */}
+              <div className="jp-OrbitCanvas-inspTabs" role="tablist">
+                {(
+                  [
+                    ['launch', trans.__('Launch (%1)', launchProfiles.length)],
+                    [
+                      'sessions',
+                      trans.__('Sessions (%1)', selectedNode.routes.length)
+                    ],
+                    ['node', trans.__('Node & Net')]
+                  ] as const
+                ).map(([tk, lbl]) => (
+                  <button
+                    key={tk}
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorTab === tk}
+                    className={`jp-OrbitCanvas-inspTab ${inspectorTab === tk ? 'is-active' : ''}`}
+                    onClick={() => setInspectorTab(tk)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
               </div>
 
-              <div className="jp-OrbitTopo-routesList">
-                {selectedNode.routes.length === 0 ? (
-                  <div className="jp-OrbitTopo-nodeEmpty">
-                    <span>{trans.__('No active terminals on this node.')}</span>
-                    {(selectedNode.kind === 'local' ||
-                      selectedNode.kind === 'remote') &&
-                      selectedNode.online && (
+              {inspectorTab === 'launch' &&
+                (selectedNode.kind === 'local' ||
+                  selectedNode.kind === 'remote') &&
+                selectedNode.online && (
+                  <div className="jp-OrbitCanvas-launchWrap">
+                    <div className="jp-OrbitTopo-spawnHead">
+                      <span>
+                        {trans.__('Reusable Launch Profiles')}
+                      </span>
+                      <div className="jp-OrbitTopo-harnessActions">
                         <button
                           type="button"
-                          className="jp-OrbitTopo-linkBtn"
+                          className="jp-OrbitTopo-harnessCfgBtn"
+                          disabled={spawningNode === selectedNode.id}
                           onClick={() =>
                             void handleCreateTerminalOnNode(selectedNode.id)
                           }
                         >
-                          {trans.__('+ Create first terminal')}
+                          {trans.__('+ Shell')}
                         </button>
-                      )}
-                  </div>
-                ) : (
-                  selectedNode.routes.map(route => (
-                    <RouteItemCard
-                      key={route.address}
-                      route={route}
-                      trans={trans}
-                      busyRoute={busyRoute}
-                      inspectData={inspectData}
-                      onOpenTerminal={actions.openTerminal}
-                      onAction={(r, act) => void handleRouteAction(r, act)}
-                      onClearInspect={() => setInspectData(null)}
-                    />
-                  ))
-                )}
-              </div>
+                        <button
+                          type="button"
+                          className={`jp-OrbitTopo-harnessCfgBtn ${showProfileEditor ? 'is-accent' : ''}`}
+                          onClick={() => {
+                            if (showProfileEditor) {
+                              setShowProfileEditor(false);
+                            } else {
+                              loadProfileIntoEditor(null);
+                            }
+                          }}
+                        >
+                          {showProfileEditor
+                            ? trans.__('Close Editor')
+                            : trans.__('+ New Preset')}
+                        </button>
+                      </div>
+                    </div>
 
-              {selectedNode.kind !== 'local' && (
-                <div className="jp-OrbitTopo-nodeFooter">
-                  <button
-                    type="button"
-                    className="jp-OrbitTopo-actBtn is-danger"
-                    onClick={() => void handleDisconnectNode(selectedNode)}
-                  >
-                    {trans.__('Disconnect Node')}
-                  </button>
+                    {showProfileEditor && (
+                      <div className="jp-OrbitTopo-spawnPanel">
+                        <div className="jp-OrbitDoctor-cfgChips">
+                          {LAUNCH_HARNESS_OPTIONS.map(hid => (
+                            <button
+                              key={hid}
+                              type="button"
+                              className={`jp-OrbitDoctor-targetChip ${editProfHarness === hid ? 'is-active' : ''}`}
+                              onClick={() => {
+                                setEditProfHarness(hid);
+                                if (
+                                  !editProfCmd ||
+                                  (LAUNCH_HARNESS_OPTIONS as readonly string[]).includes(
+                                    editProfCmd
+                                  )
+                                ) {
+                                  setEditProfCmd(hid === 'shell' ? '' : hid);
+                                }
+                              }}
+                            >
+                              <ProgramIconCapsule
+                                kind={resolveProgramIconKind({
+                                  agentKind: hid
+                                })}
+                                size="xs"
+                              />
+                              <span>{hid}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="jp-OrbitTopo-spawnFields">
+                          <input
+                            type="text"
+                            className="jp-OrbitTopo-input"
+                            placeholder={trans.__(
+                              'Profile name (e.g. Claude · GPU Train Direct)'
+                            )}
+                            value={editProfName}
+                            onChange={e => setEditProfName(e.target.value)}
+                          />
+                          <input
+                            type="text"
+                            className="jp-OrbitTopo-input"
+                            placeholder={trans.__(
+                              'Command & flags (e.g. claude --model claude-opus-4-8)'
+                            )}
+                            value={editProfCmd}
+                            onChange={e => setEditProfCmd(e.target.value)}
+                          />
+                          <input
+                            type="text"
+                            className="jp-OrbitTopo-input"
+                            placeholder={trans.__(
+                              'Working dir / CWD (optional)'
+                            )}
+                            value={editProfCwd}
+                            onChange={e => setEditProfCwd(e.target.value)}
+                          />
+                          <input
+                            type="text"
+                            className="jp-OrbitTopo-input"
+                            placeholder={trans.__(
+                              'Alias (optional, e.g. @gpu/claude)'
+                            )}
+                            value={editProfAlias}
+                            onChange={e => setEditProfAlias(e.target.value)}
+                          />
+                          <div className="jp-OrbitStudio-proxyModeRow">
+                            {(
+                              [
+                                ['inherit', trans.__('Inherit Proxy')],
+                                ['direct', trans.__('Bypass Proxy (Direct)')],
+                                ['custom', trans.__('Custom Proxy')]
+                              ] as const
+                            ).map(([pm, plbl]) => (
+                              <button
+                                key={pm}
+                                type="button"
+                                className={`jp-OrbitTopo-pill ${editProfProxyMode === pm ? 'is-active' : ''}`}
+                                onClick={() => setEditProfProxyMode(pm)}
+                              >
+                                {plbl}
+                              </button>
+                            ))}
+                          </div>
+                          {editProfProxyMode === 'custom' && (
+                            <>
+                              {globalProxies.length > 0 && (
+                                <select
+                                  className="jp-OrbitDoctor-select"
+                                  value={editProfProxyPresetId}
+                                  onChange={e =>
+                                    setEditProfProxyPresetId(e.target.value)
+                                  }
+                                >
+                                  <option value="">
+                                    {trans.__('Or enter custom URL below…')}
+                                  </option>
+                                  {globalProxies.map(gp => (
+                                    <option key={gp.id} value={gp.id}>
+                                      {`${gp.name} (${gp.displayUrl})`}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              {!editProfProxyPresetId && (
+                                <input
+                                  type="text"
+                                  className="jp-OrbitTopo-input"
+                                  placeholder={trans.__(
+                                    'Proxy URL (e.g. http://127.0.0.1:7890)'
+                                  )}
+                                  value={editProfProxyUrl}
+                                  onChange={e =>
+                                    setEditProfProxyUrl(e.target.value)
+                                  }
+                                />
+                              )}
+                            </>
+                          )}
+                          <textarea
+                            className="jp-OrbitTopo-input jp-OrbitCanvas-envArea"
+                            rows={2}
+                            placeholder={trans.__(
+                              'Extra env vars (optional, one KEY=VALUE per line)'
+                            )}
+                            value={editProfEnvText}
+                            onChange={e => setEditProfEnvText(e.target.value)}
+                          />
+                          <div className="jp-OrbitCanvas-editorBtns">
+                            <button
+                              type="button"
+                              className="jp-OrbitTopo-actBtn is-primary"
+                              disabled={savingProfile}
+                              onClick={() => void handleSaveLaunchProfile()}
+                            >
+                              {savingProfile
+                                ? trans.__('Saving…')
+                                : trans.__('Save & Reuse')}
+                            </button>
+                            <button
+                              type="button"
+                              className="jp-OrbitTopo-actBtn"
+                              disabled={spawningNode === selectedNode.id}
+                              onClick={() =>
+                                void handleRunLaunchProfile(selectedNode.id, {
+                                  name: editProfName || editProfHarness,
+                                  harness: editProfHarness,
+                                  command: editProfCmd.trim(),
+                                  cwd: editProfCwd.trim(),
+                                  alias: editProfAlias.trim(),
+                                  proxyMode: editProfProxyMode,
+                                  proxyUrl: editProfProxyUrl.trim(),
+                                  env: parseEnvLines(editProfEnvText)
+                                })
+                              }
+                            >
+                              {trans.__('▶ Run Once')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="jp-OrbitCanvas-profList">
+                      {launchProfiles.map(prof => {
+                        const doc = nodeDoctorMap[selectedNode.id];
+                        const hid = (prof.harness || 'shell').toLowerCase();
+                        const matchedAgent =
+                          hid === 'shell'
+                            ? null
+                            : doc?.agents.find(a => a.id === hid);
+                        const isRemoteNode = selectedNode.id !== 'local';
+                        let acctTone: 'ok' | 'warn' | 'muted' = 'muted';
+                        let acctLabel = trans.__('Plain shell · no account');
+                        if (hid !== 'shell') {
+                          if (!doc) {
+                            acctLabel = trans.__('Checking account…');
+                          } else if (!matchedAgent?.installed) {
+                            acctTone = 'warn';
+                            acctLabel = isRemoteNode
+                              ? trans.__('Not installed · no Mac auth')
+                              : trans.__('Not installed');
+                          } else if (matchedAgent.auth.authenticated) {
+                            acctTone = 'ok';
+                            const auth = matchedAgent.auth;
+                            const idText =
+                              auth.baseUrl ||
+                              auth.account ||
+                              auth.keyPreview ||
+                              auth.method;
+                            acctLabel = trans.__(
+                              'Account: %1',
+                              idText || trans.__('Signed in')
+                            );
+                          } else {
+                            acctTone = 'warn';
+                            acctLabel = isRemoteNode
+                              ? trans.__('Not signed in · no Mac auth')
+                              : trans.__('Not signed in');
+                          }
+                        }
+                        return (
+                        <div key={prof.id} className="jp-OrbitCanvas-profCard">
+                          <ProgramIconCapsule
+                            kind={resolveProgramIconKind({
+                              agentKind: prof.harness,
+                              app: prof.command
+                            })}
+                            size="sm"
+                          />
+                          <div className="jp-OrbitCanvas-profInfo">
+                            <div className="jp-OrbitCanvas-profTop">
+                              <span className="jp-OrbitCanvas-profName">
+                                {prof.name}
+                              </span>
+                              {prof.proxyMode === 'direct' && (
+                                <span className="jp-OrbitDoctor-chip is-authed">
+                                  {trans.__('Direct')}
+                                </span>
+                              )}
+                              {prof.proxyMode === 'custom' && (
+                                <span className="jp-OrbitDoctor-chip is-key">
+                                  {trans.__('Proxy')}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="jp-OrbitCanvas-profCmd"
+                              title={prof.command || prof.cwd}
+                            >
+                              {[prof.command || trans.__('shell'), prof.cwd]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                            <div
+                              className={`jp-OrbitCanvas-profAcct is-${acctTone}`}
+                              title={acctLabel}
+                            >
+                              {acctLabel}
+                            </div>
+                          </div>
+                          <div className="jp-OrbitCanvas-profBtns">
+                            <button
+                              type="button"
+                              className="jp-OrbitTopo-actBtn is-primary"
+                              disabled={spawningNode === selectedNode.id}
+                              title={trans.__(
+                                'Run "%1" on %2',
+                                prof.name,
+                                selectedNode.name
+                              )}
+                              onClick={() =>
+                                void handleRunLaunchProfile(
+                                  selectedNode.id,
+                                  prof
+                                )
+                              }
+                            >
+                              {trans.__('▶ Run')}
+                            </button>
+                            <button
+                              type="button"
+                              className="jp-OrbitTopo-actBtn"
+                              title={trans.__('Edit / Clone preset')}
+                              onClick={() => loadProfileIntoEditor(prof)}
+                            >
+                              {trans.__('Edit')}
+                            </button>
+                            {!prof.builtin && (
+                              <button
+                                type="button"
+                                className="jp-OrbitTopo-actBtn is-danger"
+                                title={trans.__('Delete preset')}
+                                onClick={() =>
+                                  void handleDeleteLaunchProfile(prof.id)
+                                }
+                              >
+                                {'×'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+              {inspectorTab === 'sessions' && (
+                <div className="jp-OrbitTopo-routesList">
+                  {selectedNode.routes.length === 0 ? (
+                    <div className="jp-OrbitTopo-nodeEmpty">
+                      <span>
+                        {trans.__('No active terminals on this node.')}
+                      </span>
+                      {(selectedNode.kind === 'local' ||
+                        selectedNode.kind === 'remote') &&
+                        selectedNode.online && (
+                          <button
+                            type="button"
+                            className="jp-OrbitTopo-linkBtn"
+                            onClick={() =>
+                              void handleCreateTerminalOnNode(selectedNode.id)
+                            }
+                          >
+                            {trans.__('+ Create first terminal')}
+                          </button>
+                        )}
+                    </div>
+                  ) : (
+                    selectedNode.routes.map(route => (
+                      <RouteItemCard
+                        key={route.address}
+                        route={route}
+                        trans={trans}
+                        busyRoute={busyRoute}
+                        inspectData={inspectData}
+                        onOpenTerminal={actions.openTerminal}
+                        onAction={(r, act) => void handleRouteAction(r, act)}
+                        onClearInspect={() => setInspectData(null)}
+                      />
+                    ))
+                  )}
+                </div>
+              )}
+
+              {inspectorTab === 'node' && (
+                <div className="jp-OrbitCanvas-nodeDetails">
+                  {selectedNode.url && (
+                    <div
+                      className="jp-OrbitTopo-nodeUrl"
+                      title={selectedNode.url}
+                    >
+                      {selectedNode.url}
+                    </div>
+                  )}
+                  {selectedNode.stats?.gpu?.name && (
+                    <div className="jp-OrbitTopo-nodeUrl">
+                      {selectedNode.stats.gpu.name}
+                    </div>
+                  )}
+                  {!selectedNode.online && selectedNode.error && (
+                    <div className="jp-OrbitTopo-errorText">
+                      {selectedNode.error}
+                    </div>
+                  )}
+
+                  <NodeHarnessesStrip
+                    node={selectedNode}
+                    serverSettings={serverSettings}
+                    trans={trans}
+                    disabled={spawningNode === selectedNode.id}
+                    onLaunchAgent={agentCmd =>
+                      void handleCreateTerminalOnNode(selectedNode.id, {
+                        command: agentCmd
+                      })
+                    }
+                    onOpenHarnessSetup={actions.openHarnessSetup}
+                  />
+
+                  {nodeProxyMap[selectedNode.id] && (
+                    <div className="jp-OrbitTopo-harnessBar">
+                      <div className="jp-OrbitTopo-harnessHead">
+                        <span className="jp-OrbitTopo-harnessLabel">
+                          {trans.__('PROXY')}
+                        </span>
+                        <span className="jp-OrbitTopo-harnessCount">
+                          {nodeProxyMap[selectedNode.id].mode}
+                        </span>
+                        {actions.openHarnessSetup && (
+                          <button
+                            type="button"
+                            className="jp-OrbitTopo-harnessCfgBtn is-accent"
+                            onClick={() =>
+                              void actions.openHarnessSetup?.(
+                                selectedNode.id,
+                                'proxy'
+                              )
+                            }
+                          >
+                            {trans.__('Configure ↗')}
+                          </button>
+                        )}
+                      </div>
+                      <div className="jp-OrbitTopo-nodeUrl">
+                        {nodeProxyMap[selectedNode.id].mode === 'direct'
+                          ? trans.__('Direct (Bypassing inherited proxy)')
+                          : nodeProxyMap[selectedNode.id].managed.httpsProxy ||
+                            nodeProxyMap[selectedNode.id].env.httpsProxy ||
+                            nodeProxyMap[selectedNode.id].env.httpProxy ||
+                            trans.__('System Direct')}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="jp-OrbitTopo-nodeFooter">
+                    {actions.openHarnessSetup &&
+                      (selectedNode.kind === 'local' ||
+                        (selectedNode.kind === 'remote' &&
+                          selectedNode.online)) && (
+                        <>
+                          <button
+                            type="button"
+                            className="jp-OrbitTopo-actBtn is-primary"
+                            onClick={() =>
+                              void actions.openHarnessSetup?.(
+                                selectedNode.id,
+                                'harnesses'
+                              )
+                            }
+                          >
+                            <HarnessKeyGlyph />
+                            <span>{trans.__('Agent Studio')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="jp-OrbitTopo-actBtn"
+                            onClick={() =>
+                              void actions.openHarnessSetup?.(
+                                selectedNode.id,
+                                'accounts'
+                              )
+                            }
+                          >
+                            <span>{trans.__('Accounts')}</span>
+                          </button>
+                        </>
+                      )}
+                    {selectedNode.kind !== 'local' && (
+                      <button
+                        type="button"
+                        className="jp-OrbitTopo-actBtn is-danger"
+                        onClick={() => void handleDisconnectNode(selectedNode)}
+                      >
+                        {trans.__('Disconnect Node')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

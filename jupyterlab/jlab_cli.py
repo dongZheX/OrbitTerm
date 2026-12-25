@@ -1850,6 +1850,253 @@ def _cmd_upload(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_agent_config(args: argparse.Namespace) -> int:
+    """Configure custom base_url / api_key / model for agents on local or remote nodes."""
+    node = (args.node or "local").strip() or "local"
+    agents = [a.strip() for part in (args.agents or ["claude"]) for a in part.split(",") if a.strip()]
+    if node == "local" and not args.via_hub:
+        from jupyterlab.handlers.agent_config import configure_agent_provider
+
+        res = configure_agent_provider(
+            agents,
+            base_url=args.base_url or "",
+            api_key=args.api_key or "",
+            model=args.model or "",
+            provider_name=args.provider or "",
+            wire_api=args.wire_api or "responses",
+            clear_api_key_helper=bool(args.clear_helper),
+        )
+    else:
+        res = _api_request(
+            "POST",
+            "/lab/api/agent-doctor/configure",
+            {
+                "node": node,
+                "agents": agents,
+                "baseUrl": args.base_url or "",
+                "apiKey": args.api_key or "",
+                "model": args.model or "",
+                "providerName": args.provider or "",
+                "wireApi": args.wire_api or "responses",
+                "clearApiKeyHelper": bool(args.clear_helper),
+            },
+            timeout=25.0,
+        )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+    for item in res.get("configured") or []:
+        if item.get("ok"):
+            print(f"  ✓ {item.get('id'):<10} -> {item.get('configPath')} (node={node})")
+        else:
+            print(f"  ✗ {item.get('id'):<10} -> {item.get('error')}", file=sys.stderr)
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_agent_test(args: argparse.Namespace) -> int:
+    """Test custom LLM gateway base_url reachability & /v1/models."""
+    from jupyterlab.handlers.agent_config import test_provider_endpoint
+
+    res = test_provider_endpoint(args.base_url, args.api_key or "", protocol=args.protocol or "auto")
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res.get("ok") else 1
+    if res.get("ok"):
+        print(f"✓ Reachable ({res.get('status')}) in {res.get('latencyMs')}ms — {res.get('modelCount', 0)} model(s) at {res.get('probedUrl')}")
+        models = res.get("models") or []
+        if models:
+            print("  Sample models:", ", ".join(models[:10]))
+        return 0
+    print(f"✗ Failed ({res.get('status')}) — {res.get('error')}", file=sys.stderr)
+    return 1
+
+
+def _cmd_agent_profile(args: argparse.Namespace) -> int:
+    """Manage Orca/Cockpit-Tools multi-account profiles (ls/save/use/push/rm)."""
+    from jupyterlab.handlers.agent_config import (
+        activate_account_profile_local,
+        delete_account_profile,
+        list_account_profiles,
+        save_account_profile,
+    )
+
+    sub = args.profile_action
+    if sub == "ls":
+        items = list_account_profiles()
+        if args.json:
+            print(json.dumps({"ok": True, "profiles": items}, ensure_ascii=False, indent=2))
+            return 0
+        if not items:
+            print("No saved account profiles yet. Save one with: jlab agent-cfg profile save claude work")
+            return 0
+        for p in items:
+            meta = " · ".join(
+                x
+                for x in [p.get("method"), p.get("account"), p.get("model"), p.get("keyPreview"), p.get("baseUrl")]
+                if x
+            )
+            print(f"  {p['id']:<24} {meta}")
+        return 0
+    if sub == "save":
+        res = save_account_profile(args.agent_id, args.name)
+    elif sub in ("use", "push"):
+        node = (args.node or "local").strip() or "local"
+        if node == "local" and sub == "use":
+            res = activate_account_profile_local(args.agent_id, args.name)
+        else:
+            res = _api_request(
+                "POST",
+                "/lab/api/agent-doctor/profiles",
+                {"action": "activate", "agentId": args.agent_id, "name": args.name, "node": node},
+                timeout=25.0,
+            )
+    elif sub == "rm":
+        res = delete_account_profile(args.agent_id, args.name)
+    else:
+        print(f"Unknown profile action: {sub}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"✓ profile {sub}: {args.agent_id}/{args.name}" + (f" -> {args.node}" if getattr(args, 'node', None) else ""))
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_agent_proxy(args: argparse.Namespace) -> int:
+    """Inspect, test, or apply proxy / direct-bypass settings on local or remote node."""
+    act = args.proxy_action
+    node = (args.node or "local").strip() or "local"
+    if act == "show":
+        if node == "local":
+            from jupyterlab.handlers.agent_proxy import inspect_local_proxy
+
+            res = inspect_local_proxy()
+        else:
+            qs = f"?node={urllib.parse.quote(node, safe='')}"
+            res = _api_request("GET", f"/lab/api/agent-doctor/proxy{qs}", timeout=22.0)
+    elif act == "test":
+        mode = "proxy" if args.url else ("direct" if args.direct else "current")
+        if node == "local":
+            from jupyterlab.handlers.agent_proxy import test_local_proxy_connectivity
+
+            res = test_local_proxy_connectivity(mode=mode, proxy_url=args.url or "")
+        else:
+            res = _api_request(
+                "POST",
+                "/lab/api/agent-doctor/proxy/test",
+                {"node": node, "mode": mode, "proxyUrl": args.url or ""},
+                timeout=30.0,
+            )
+    elif act in ("set", "direct", "clear"):
+        mode = "proxy" if act == "set" else act
+        if node == "local":
+            from jupyterlab.handlers.agent_proxy import apply_local_proxy
+
+            res = apply_local_proxy(
+                mode=mode,
+                http_proxy=args.url or "",
+                https_proxy=args.url or "",
+                no_proxy=args.no_proxy or "",
+            )
+        else:
+            res = _api_request(
+                "POST",
+                "/lab/api/agent-doctor/proxy",
+                {
+                    "node": node,
+                    "mode": mode,
+                    "httpProxy": args.url or "",
+                    "httpsProxy": args.url or "",
+                    "noProxy": args.no_proxy or "",
+                },
+                timeout=25.0,
+            )
+    else:
+        print(f"Unknown proxy action: {act}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif act == "test":
+        for item in res.get("results") or []:
+            mark = "✓" if item.get("reachable") else "✗"
+            print(f"  {mark} {item.get('name')}: {item.get('detail')} ({item.get('latencyMs')}ms)")
+    elif act == "show":
+        print(f"Host: {node} | mode: {res.get('mode')}")
+        env = res.get("env") or {}
+        print(f"  env HTTPS_PROXY : {env.get('httpsProxy') or '(unset)'}")
+        print(f"  env HTTP_PROXY  : {env.get('httpProxy') or '(unset)'}")
+        ports = res.get("discoveredPorts") or []
+        if ports:
+            print("  discovered ports: " + ", ".join(f"{p['label']} ({p['url']})" for p in ports))
+    else:
+        print(f"✓ proxy {act} applied on {node}")
+    return 0 if res.get("ok") else 1
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    """Inspect installed AI coding agents, accounts, and masked API keys (local or remote node)."""
+    node = (args.node or "local").strip() or "local"
+    if node == "local" and not args.via_hub:
+        from jupyterlab.handlers.agent_doctor import inspect_agent_environment
+
+        data = inspect_agent_environment(
+            include_versions=not args.no_versions,
+            node_id="local",
+            force_refresh=True,
+        )
+    else:
+        qs = f"?node={urllib.parse.quote(node, safe='')}&refresh={'1' if args.refresh else '0'}&versions={'0' if args.no_versions else '1'}"
+        data = _api_request("GET", f"/lab/api/agent-doctor{qs}", timeout=28.0)
+
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0 if data.get("ok", True) else 1
+
+    host = data.get("host") or {}
+    summary = data.get("summary") or {}
+    print(
+        f"Account : {host.get('user', '?')}@{host.get('hostname', '?')} "
+        f"({host.get('os', '?')}/{host.get('arch', '?')})  node={data.get('nodeId', node)}"
+    )
+    print(
+        f"Summary : {summary.get('installed', 0)}/{summary.get('total', 0)} installed · "
+        f"{summary.get('ready', 0)} ready · {summary.get('needsAuth', 0)} needs auth · "
+        f"{summary.get('mcpConfigured', 0)} MCP wired · "
+        f"{summary.get('providersConfigured', 0)} API providers configured"
+    )
+    print("\nAgents:")
+    for a in data.get("agents") or []:
+        st = str(a.get("status") or "unknown").upper()
+        ver = f"v{a['version']}" if a.get("version") else "-"
+        auth = a.get("auth") or {}
+        bits: list[str] = []
+        if auth.get("method") and auth["method"] != "none":
+            bits.append(str(auth["method"]))
+        if auth.get("account"):
+            bits.append(str(auth["account"]))
+        if auth.get("model"):
+            bits.append(f"model={auth['model']}")
+        if auth.get("keyPreview"):
+            bits.append(f"key={auth['keyPreview']}")
+        if auth.get("baseUrl"):
+            bits.append(f"url={auth['baseUrl']}")
+        mcp_tag = " [MCP]" if a.get("mcpConfigured") else ""
+        detail = " · ".join(bits) if bits else (a.get("installCmd") if not a.get("installed") else "run login or set API key")
+        print(f"  {a.get('id', ''):<10} [{st:<13}] {ver:<10} {detail}{mcp_tag}")
+
+    configured_providers = [p for p in (data.get("providers") or []) if p.get("configured") or p.get("baseUrl")]
+    print("\nConfigured API Keys & Providers (masked):")
+    if not configured_providers:
+        print("  (none detected in environment or agent config files)")
+    else:
+        for p in configured_providers:
+            key_s = p.get("maskedKey") or "(url only)"
+            url_s = f"  url={p['baseUrl']}" if p.get("baseUrl") else ""
+            src_s = f"  src={p['source']}" if p.get("source") else ""
+            print(f"  {p.get('name', p.get('id', '')):<26} {key_s:<18}{url_s}{src_s}")
+    return 0
+
+
 def _cmd_setup(args: argparse.Namespace) -> int:
     """One-click configure OrbitTerm MCP + Skill for installed AI Agent harnesses."""
     from jupyterlab.handlers.harness_setup import (
@@ -2840,6 +3087,60 @@ def main(argv: list[str] | None = None) -> int:
     p_join.add_argument("--jlab", action="store_true", help="Print short `jlab agent` command instead of zero-install curl|bash")
     p_join.add_argument("--json", action="store_true")
     p_join.set_defaults(func=_cmd_join_cmd)
+
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="Detect installed AI agents, active accounts/subscriptions, and masked API keys on local or remote nodes",
+    )
+    p_doctor.add_argument("--node", "-n", default="local", help="Target nodeId or 'local' (default: local)")
+    p_doctor.add_argument("--via-hub", action="store_true", help="Query Hub API even for local node")
+    p_doctor.add_argument("--refresh", action="store_true", help="Force fresh scan bypassing cache")
+    p_doctor.add_argument("--no-versions", action="store_true", help="Skip CLI --version probes for faster scan")
+    p_doctor.add_argument("--json", action="store_true")
+    p_doctor.set_defaults(func=_cmd_doctor)
+
+    p_acfg = sub.add_parser(
+        "agent-cfg",
+        help="Configure custom base_url / api_key / model, test endpoints, or switch multi-account profiles",
+    )
+    acfg_sub = p_acfg.add_subparsers(dest="acfg_cmd", required=True)
+
+    p_ac_set = acfg_sub.add_parser("set", help="Set base_url / api_key / model for one or more agents")
+    p_ac_set.add_argument("agents", nargs="+", help="Agent IDs: claude, codex, opencode, gemini, aider, or all")
+    p_ac_set.add_argument("--base-url", default="", help="Custom OpenAI/Anthropic/OneAPI gateway base URL")
+    p_ac_set.add_argument("--api-key", default="", help="API key or bearer token")
+    p_ac_set.add_argument("--model", default="", help="Default model name")
+    p_ac_set.add_argument("--provider", default="", help="Provider slug for Codex/OpenCode (e.g. oneapi)")
+    p_ac_set.add_argument("--wire-api", default="responses", choices=["responses", "chat"])
+    p_ac_set.add_argument("--clear-helper", action="store_true", help="Remove apiKeyHelper in Claude settings")
+    p_ac_set.add_argument("--node", "-n", default="local", help="Target nodeId or 'local'")
+    p_ac_set.add_argument("--via-hub", action="store_true")
+    p_ac_set.add_argument("--json", action="store_true")
+    p_ac_set.set_defaults(func=_cmd_agent_config)
+
+    p_ac_test = acfg_sub.add_parser("test", help="Test a custom base_url endpoint (/v1/models)")
+    p_ac_test.add_argument("--base-url", required=True)
+    p_ac_test.add_argument("--api-key", default="")
+    p_ac_test.add_argument("--protocol", default="auto", choices=["auto", "openai", "anthropic"])
+    p_ac_test.add_argument("--json", action="store_true")
+    p_ac_test.set_defaults(func=_cmd_agent_test)
+
+    p_ac_prof = acfg_sub.add_parser("profile", help="Save, hot-swap, or push multi-account profiles")
+    p_ac_prof.add_argument("profile_action", choices=["ls", "save", "use", "push", "rm"])
+    p_ac_prof.add_argument("agent_id", nargs="?", default="")
+    p_ac_prof.add_argument("name", nargs="?", default="")
+    p_ac_prof.add_argument("--node", "-n", default="local")
+    p_ac_prof.add_argument("--json", action="store_true")
+    p_ac_prof.set_defaults(func=_cmd_agent_profile)
+
+    p_ac_proxy = acfg_sub.add_parser("proxy", help="Inspect, test, or apply HTTP/HTTPS/SOCKS proxy or direct bypass")
+    p_ac_proxy.add_argument("proxy_action", choices=["show", "set", "direct", "clear", "test"])
+    p_ac_proxy.add_argument("--url", default="", help="Proxy URL (e.g. http://127.0.0.1:7890)")
+    p_ac_proxy.add_argument("--no-proxy", default="", help="Comma-separated NO_PROXY list")
+    p_ac_proxy.add_argument("--direct", action="store_true", help="For test: bypass current env proxy")
+    p_ac_proxy.add_argument("--node", "-n", default="local")
+    p_ac_proxy.add_argument("--json", action="store_true")
+    p_ac_proxy.set_defaults(func=_cmd_agent_proxy)
 
     p_setup = sub.add_parser(
         "setup",
